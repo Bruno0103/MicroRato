@@ -1,0 +1,456 @@
+% ==============================================================================
+% manual_microrato.tex — Manual de Operação em Campo do Robô MicroRato
+% ==============================================================================
+% Projeto    : Micromouse MicroRato — X Torneio Universitário de Robótica (X TUR)
+% Instituição: Universidade Federal de Uberlândia (UFU)
+% Hardware   : ESP32-WROVER-E (Waveshare ESP32-DEV-KIT-XX) + LSM6DS3 + 3x APDS-9960
+% Compilação : lualatex manual_microrato.tex (2 passos para sumário/referências)
+% ==============================================================================
+
+\documentclass[11pt,a4paper]{article}
+
+% ------------------------------------------------------------------------------
+% 1. Tipografia, Idioma e Geometria (LuaLaTeX nativo em UTF-8)
+% ------------------------------------------------------------------------------
+\usepackage[no-math]{fontspec}
+\setmainfont{Times New Roman}
+\setsansfont{Arial}
+\setmonofont{Consolas}[Scale=0.88]
+
+\usepackage[brazil]{babel}
+\usepackage{microtype}
+\usepackage[a4paper,top=2.2cm,bottom=2.2cm,left=2.0cm,right=2.0cm]{geometry}
+\usepackage{setspace}
+\onehalfspacing
+
+% ------------------------------------------------------------------------------
+% 2. Pacotes Matemáticos, Unidades, Tabelas, Cores e Caixas Visuais
+% ------------------------------------------------------------------------------
+\usepackage{amsmath,amssymb}
+\usepackage{siunitx}
+\sisetup{
+  output-decimal-marker = {,},
+  per-mode = symbol,
+  group-separator = {\,},
+  group-minimum-digits = 4
+}
+
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{enumitem}
+\setlist[itemize]{topsep=3pt,itemsep=2pt,parsep=0pt}
+\setlist[enumerate]{topsep=3pt,itemsep=2pt,parsep=0pt}
+
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,calc}
+
+\usepackage[most]{tcolorbox}
+\usepackage{fancyhdr}
+\usepackage{hyperref}
+
+% ------------------------------------------------------------------------------
+% 3. Paleta Institucional e Cores Reais do LED RGB WS2812B (hmi_manager.c)
+% ------------------------------------------------------------------------------
+\definecolor{mrNavy}{RGB}{18, 48, 88}
+\definecolor{mrSteel}{RGB}{44, 94, 138}
+\definecolor{mrBgLight}{RGB}{244, 247, 251}
+\definecolor{mrWarnBg}{RGB}{255, 248, 232}
+\definecolor{mrWarnBorder}{RGB}{210, 130, 10}
+\definecolor{mrDangerBg}{RGB}{254, 240, 240}
+\definecolor{mrDangerBorder}{RGB}{195, 35, 35}
+\definecolor{mrOkBg}{RGB}{238, 250, 242}
+\definecolor{mrOkBorder}{RGB}{25, 135, 65}
+
+% Cores exatas do LED WS2812B conforme prv_render_rgb() em hmi_manager.c
+\definecolor{ledWhite}{RGB}{180, 180, 180}
+\definecolor{ledYellow}{RGB}{255, 190, 0}
+\definecolor{ledBlue}{RGB}{0, 60, 255}
+\definecolor{ledPurple}{RGB}{180, 0, 255}
+\definecolor{ledOrange}{RGB}{255, 90, 0}
+\definecolor{ledCyan}{RGB}{0, 215, 225}
+\definecolor{ledMagenta}{RGB}{235, 0, 235}
+\definecolor{ledGreen}{RGB}{0, 200, 0}
+\definecolor{ledRed}{RGB}{240, 20, 20}
+
+% Macro para desenhar uma amostra circular (swatch) da cor do LED na tabela
+\newcommand{\ledswatch}[1]{%
+  \tikz[baseline=-0.6ex]\draw[fill=#1,draw=black!50,line width=0.5pt] (0,0) circle (0.9ex);%
+}
+
+% Macro para dois círculos lado a lado (ex.: Azul/Verde ou Verde/Branco)
+\newcommand{\ledswatchdual}[2]{%
+  \tikz[baseline=-0.6ex]{%
+    \draw[fill=#1,draw=black!50,line width=0.5pt] (0,0) circle (0.85ex);%
+    \draw[fill=#2,draw=black!50,line width=0.5pt] (2.1ex,0) circle (0.85ex);%
+  }%
+}
+
+% Macro para badge de código/pino
+\newcommand{\code}[1]{\texttt{#1}}
+
+% Configuração de caixas tcolorbox
+\newtcolorbox{dica}[1][Dica Operacional]{
+  colback=mrBgLight,
+  colframe=mrSteel,
+  fonttitle=\bfseries\sffamily,
+  title=#1,
+  boxrule=0.8pt,
+  arc=3pt,
+  left=8pt,right=8pt,top=5pt,bottom=5pt
+}
+
+\newtcolorbox{atencao}[1][Atenção]{
+  colback=mrWarnBg,
+  colframe=mrWarnBorder,
+  fonttitle=\bfseries\sffamily,
+  title=#1,
+  boxrule=0.9pt,
+  arc=3pt,
+  left=8pt,right=8pt,top=5pt,bottom=5pt
+}
+
+\newtcolorbox{emergencia}[1][Segurança e Parada de Emergência]{
+  colback=mrDangerBg,
+  colframe=mrDangerBorder,
+  fonttitle=\bfseries\sffamily,
+  title=#1,
+  boxrule=0.9pt,
+  arc=3pt,
+  left=8pt,right=8pt,top=5pt,bottom=5pt
+}
+
+% Configuração de cabeçalho/rodapé
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\sffamily\color{mrNavy}\textbf{Manual de Operação — Robô MicroRato}}
+\fancyhead[R]{\small\sffamily\color{black!65}X TUR (UFU 2026)}
+\fancyfoot[C]{\small\sffamily Página \thepage}
+\renewcommand{\headrulewidth}{0.5pt}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=mrNavy,
+  urlcolor=mrSteel,
+  pdftitle={Manual de Operação do Robô MicroRato},
+  pdfauthor={Projeto MicroRato — UFU 2026}
+}
+
+% ==============================================================================
+% 4. Início do Documento
+% ==============================================================================
+\begin{document}
+\frenchspacing
+
+% ------------------------------------------------------------------------------
+% Cabeçalho / Capa Compacta de Manual Técnico
+% ------------------------------------------------------------------------------
+\begin{titlepage}
+  \centering
+  \vspace*{1.5cm}
+  {\small\sffamily\color{mrSteel}\textbf{UNIVERSIDADE FEDERAL DE UBERLÂNDIA (UFU)}\\
+  X TORNEIO UNIVERSITÁRIO DE ROBÓTICA (X TUR 2026)\par}
+
+  \vspace{1.2cm}
+  \rule{\textwidth}{1.5pt}\\[0.5cm]
+  {\Huge\bfseries\sffamily\color{mrNavy} MANUAL DE OPERAÇÃO EM CAMPO\\[0.25cm]
+  \LARGE ROBÔ MICROMOUSE \textit{MICRORATO}\par}
+  \vspace{0.3cm}
+  \rule{\textwidth}{1.5pt}
+
+  \vspace{1.0cm}
+  {\large\sffamily Guia Prático de Cores do LED RGB, Comandos do Botão \code{Key1},\\
+  Aceno Frontal, Rotina de Autocalibração, Mapeamento e Corrida Rápida\par}
+
+  \vspace{1.5cm}
+  \begin{tcolorbox}[colback=mrBgLight,colframe=mrNavy,boxrule=1pt,arc=4pt,width=0.92\textwidth]
+    \centering
+    \sffamily\small
+    \begin{tabular}{@{}ll@{}}
+      \textbf{Controlador:} & ESP32-WROVER-E (Waveshare ESP32-DEV-KIT-XX, Dual-Core \SI{240}{\mega\hertz}) \\
+      \textbf{Sensores:} & IMU LSM6DS3 (I2C0) + 3$\times$ IR APDS-9960 (Frontal, Esq., Dir.) + Encoders N20 \\
+      \textbf{Interface IHM:} & Botão \code{Key1} (\code{GPIO0}) + LED RGB WS2812B (\code{GPIO27}) + Aceno Frontal \\
+      \textbf{Telemetria:} & Console ANSI VT100 via UART0 a \SI{921600}{bps} (somente visualização) \\
+      \textbf{Regulamento:} & Arena \SI{6x6}{} ou \SI{16x16}{} (célula \SI{180}{\milli\meter}, vão \SI{165}{\milli\meter}, teto \SI{10}{\minute}) \\
+    \end{tabular}
+  \end{tcolorbox}
+
+  \vfill
+  {\small\sffamily Firmware: \code{ESP-IDF v6.1.0} / C17 (FreeRTOS SMP)\\
+  Documento gerado a partir dos módulos \code{mm\_hmi}, \code{mm\_supervisor} e \code{mm\_kinematics}.\par}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+% ==============================================================================
+% SEÇÃO 1: VISÃO GERAL DA INTERFACE HOMEM-MÁQUINA (IHM)
+% ==============================================================================
+\section{Visão Geral da Interface de Controle}
+
+O robô \textbf{MicroRato} opera de forma totalmente autônoma em arena, sem comunicação sem fio durante as provas (Bluetooth e Wi-Fi desabilitados em firmware). Toda a interação do operador com o carrinho é realizada por meio de apenas três elementos físicos:
+
+\begin{enumerate}
+  \item \textbf{Botão \code{Key1} (\code{PIN\_BTN\_BOOT} = \code{GPIO0}):} botão único onboard (ativo em nível \code{LOW}), com filtragem de \textit{debounce} de \SI{25}{\milli\second}. O firmware reconhece:
+  \begin{itemize}
+    \item \textbf{1, 2, 3 ou 4 cliques rápidos:} agrupados dentro de uma janela de \SI{380}{\milli\second} entre toques.
+    \item \textbf{Pressão longa (\textit{Long Press}):} manter o botão pressionado continuamente por pelo menos \SI{1,0}{\second} (\SI{1000}{\milli\second}).
+  \end{itemize}
+  \item \textbf{LED RGB Endereçável (\code{PIN\_RGB\_WS2812} = \code{GPIO27}):} LED modelo \code{XL-0807RGBC-WS2812B}, com brilho limitado por segurança a no máximo \SI{25}{\percent} (\code{64/255}), que indica em tempo real o estado da máquina de estados, o tamanho da arena, o modo de objetivo e eventuais falhas.
+  \item \textbf{Sensor Frontal sem Toque (\code{APDS-9960} Frontal):} além de medir paredes durante a navegação, detecta o \textbf{aceno de largada} à frente do robô para iniciar a contagem regressiva sem necessidade de tocar ou empurrar o chassi na pista.
+\end{enumerate}
+
+\begin{dica}[Console Serial (Opcional para Bancada)]
+  A porta USB/UART0 (\SI{921600}{bps}) exibe um painel ANSI VT100 em tempo real com o mapa do labirinto, pose estimada e telemetria de motores (\code{mm\_console\_viz}). Esse canal é \textbf{exclusivamente de saída} — não há comandos de texto via terminal; todos os comandos operacionais são feitos pelo botão \code{Key1} e pelo aceno frontal.
+\end{dica}
+
+% ==============================================================================
+% SEÇÃO 2: DICIONÁRIO COMPLETO DE CORES DO LED RGB
+% ==============================================================================
+\section{Tabela de Cores e Padrões do LED RGB}
+
+O LED RGB reflete instantaneamente o estado atual do supervisor (\code{TOPIC\_SYSTEM\_STATE}) e confirmações temporárias de objetivo. A Tabela~\ref{tab:cores-led} apresenta todas as cores implementadas no firmware.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Significado de todas as cores e animações do LED RGB WS2812B.}
+  \label{tab:cores-led}
+  \small
+  \renewcommand{\arraystretch}{1.28}
+  \begin{tabularx}{\textwidth}{@{}c l l l X@{}}
+    \toprule
+    \textbf{Cor} & \textbf{Padrão / Ritmo} & \textbf{Estado do Firmware} & \textbf{RGB Nominal} & \textbf{Significado Operacional} \\
+    \midrule
+    \ledswatch{ledWhite} & Branco suave fixo & \code{STATE\_IDLE} & \code{(90, 90, 90)} & Robô em repouso, pronto para receber comandos. \\
+    \ledswatch{ledYellow} & Amarelo pulsante (\SI{2}{\hertz}) & \code{STATE\_CALIBRATING} & \code{(255, 190, 0)} & Autocalibração em 4 fases em execução. Não mover manualmente! \\
+    \ledswatch{ledBlue} & Azul sólido & \code{STATE\_ARMED\_EXPLORE} & \code{(0, 60, 255)} & Armado para mapeamento em arena \textbf{6$\times$6}. Aguardando aceno frontal. \\
+    \ledswatch{ledPurple} & Roxo sólido & \code{STATE\_ARMED\_EXPLORE} & \code{(180, 0, 255)} & Armado para mapeamento em arena \textbf{16$\times$16}. Aguardando aceno frontal. \\
+    \ledswatch{ledCyan} & \textbf{Flash} Ciano (3$\times$ em \SI{480}{\milli\second}) & \textit{Overlay} de objetivo & \code{(0, 255, 255)} & Confirmação visual: meta configurada no \textbf{Centro (2$\times$2)}. \\
+    \ledswatch{ledMagenta} & \textbf{Flash} Magenta (3$\times$ em \SI{480}{\milli\second}) & \textit{Overlay} de objetivo & \code{(255, 0, 255)} & Confirmação visual: meta configurada na \textbf{Quina Oposta}. \\
+    \ledswatch{ledOrange} & Laranja piscando (\SI{5}{\hertz}) & \code{STATE\_COUNTDOWN} & \code{(255, 90, 0)} & Contagem regressiva de \SI{2,0}{\second} antes da largada. \\
+    \ledswatch{ledCyan} & Ciano respirando (\SI{0,83}{\hertz}) & \code{STATE\_EXPLORING} & \code{(0, 255, 255)} & Mapeamento ativo: explorando o labirinto até a meta. \\
+    \ledswatchdual{ledBlue}{ledGreen} & Azul $\leftrightarrow$ Verde suave (\SI{1,4}{\hertz}) & \code{STATE\_RETURNING\_HOME} & \code{0,80..255,255..0} & Retornando à célula inicial \code{(0,0)} após encontrar a meta. \\
+    \ledswatch{ledGreen} & Verde pulsante lento (\SI{0,45}{\hertz}) & \code{STATE\_READY\_FAST\_RUN} & \code{(0, 255, 0)} & Mapa validado e salvo na NVS. Pronto para Corrida Rápida (acenar). \\
+    \ledswatch{ledGreen} & Verde sólido & \code{STATE\_FAST\_RUNNING} & \code{(0, 255, 0)} & Corrida Rápida em andamento em alta velocidade. \\
+    \ledswatchdual{ledGreen}{ledWhite} & Strobe Verde/Branco (\SI{1,5}{\second}) $\rightarrow$ Verde fixo & \code{STATE\_GOAL\_STOPPED} & \code{(0, 220, 0)} & Chegada na meta confirmada e parada segura concluída. \\
+    \ledswatch{ledRed} & Vermelho piscando (\SI{4}{\hertz}) & \code{STATE\_FAULT} & \code{(255, 0, 0)} & Falha crítica (calibração, timeout \SI{10}{\minute}, stall ou boot). \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+% ==============================================================================
+% SEÇÃO 3: REFERÊNCIA RÁPIDA DE COMANDOS (BOTÃO KEY1 + ACENO)
+% ==============================================================================
+\section{Comandos do Botão \code{Key1} e Aceno Frontal}
+
+A Tabela~\ref{tab:comandos} resume a ação exata de cada gesto ou sequência de cliques dependendo do estado em que o carrinho se encontra.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Mapa de comandos do botão \code{Key1} (\code{GPIO0}) e do sensor frontal \code{APDS-9960}.}
+  \label{tab:comandos}
+  \small
+  \renewcommand{\arraystretch}{1.28}
+  \begin{tabularx}{\textwidth}{@{}l l X@{}}
+    \toprule
+    \textbf{Comando} & \textbf{Estados Válidos} & \textbf{Ação Executada pelo Supervisor} \\
+    \midrule
+    \textbf{1 Clique} & \code{IDLE}, \code{ARMED\_EXPLORE}, \code{READY\_FAST\_RUN} & Alterna o modo de objetivo entre \textbf{Centro (2$\times$2)} (flash Ciano) e \textbf{Quina Oposta} (flash Magenta). \\
+    \textbf{1 Clique} & \code{COUNTDOWN} & Cancela a contagem regressiva com segurança e retorna para o estado armado anterior. \\
+    \textbf{1 Clique} & \code{GOAL\_STOPPED}, \code{FAULT} & Limpa o código de falha/parada e retorna ao repouso (\code{IDLE} — Branco suave). \\
+    \midrule
+    \textbf{2 Cliques} & Qualquer estado parado (exceto \code{CALIBRATING}) & Arma nova exploração em arena \textbf{6$\times$6} (\code{ARMED\_EXPLORE} — Azul). Apaga o mapa em RAM e zera a pose. \\
+    \textbf{3 Cliques} & Qualquer estado parado (exceto \code{CALIBRATING}) & Arma nova exploração em arena \textbf{16$\times$16} (\code{ARMED\_EXPLORE} — Roxo). Apaga o mapa em RAM e zera a pose. \\
+    \textbf{4 Cliques} & \code{IDLE}, \code{ARMED\_EXPLORE}, \code{GOAL\_STOPPED} & Carrega o último mapa salvo na memória \textbf{NVS} e, se houver rota válida, entra em \code{READY\_FAST\_RUN} (Verde pulsante lento). \\
+    \midrule
+    \textbf{Segurar $\ge$ \SI{1}{\second}} & \code{IDLE}, \code{ARMED\_EXPLORE}, \code{READY\_FAST\_RUN} & Inicia a rotina completa de \textbf{Autocalibração em 4 fases} (\code{STATE\_CALIBRATING} — Amarelo pulsante). \\
+    \textbf{Segurar $\ge$ \SI{1}{\second}} & Em movimento ou \code{COUNTDOWN} & \textbf{Abort de emergência:} desliga motores imediatamente e volta para \code{IDLE}. \\
+    \textbf{Segurar $\ge$ \SI{1}{\second}} & \code{GOAL\_STOPPED}, \code{FAULT} & Limpa o estado/falha e retorna para \code{IDLE}. \\
+    \midrule
+    \textbf{Aceno Frontal} & \code{ARMED\_EXPLORE}, \code{READY\_FAST\_RUN} & Inicia a contagem regressiva de \SI{2,0}{\second} (Laranja piscando) seguida da largada automática. \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Como Executar o Aceno Frontal Corretamente}
+
+Para evitar largadas acidentais por ruído ou sombra, o detector de aceno (\code{prv\_process\_wave\_detector}) exige uma sequência precisa de três etapas:
+\begin{enumerate}
+  \item \textbf{Campo aberto inicial:} a frente do robô deve estar livre ($d > \SI{80}{\milli\meter}$) por pelo menos \SI{200}{\milli\second}.
+  \item \textbf{Aproximação da mão:} posicione a mão ou um anteparo a menos de \SI{60}{\milli\meter} do sensor frontal e mantenha por cerca de \SI{300}{\milli\second} ($\ge \SI{280}{\milli\second}$).
+  \item \textbf{Retirada:} afaste a mão completamente ($d > \SI{80}{\milli\meter}$) em até \SI{3}{\second}. Assim que a mão é retirada, o LED começa a piscar em \textbf{Laranja} (\SI{2,0}{\second} de contagem regressiva).
+\end{enumerate}
+
+\begin{emergencia}
+  Durante a contagem regressiva (LED Laranja), ainda é possível cancelar a largada dando \textbf{1 clique} em \code{Key1}. Com o carrinho já em movimento (Ciano, Azul/Verde ou Verde sólido), segure \code{Key1} por \textbf{\SI{1}{\second} ou mais} para acionar o \textbf{Abort de Emergência} e retornar imediatamente a \code{IDLE}.
+\end{emergencia}
+
+% ==============================================================================
+% SEÇÃO 4: FLUXO DE ESTADOS DO FIRMWARE
+% ==============================================================================
+\section{Diagrama de Estados Operacionais}
+
+A Figura~\ref{fig:fsm} ilustra as transições principais entre os modos de calibração, mapeamento e corrida rápida.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[
+    node distance=1.4cm and 1.8cm,
+    state/.style={
+      rectangle, rounded corners=4pt, draw=mrNavy, line width=0.9pt,
+      fill=mrBgLight, minimum width=3.1cm, minimum height=0.95cm,
+      align=center, font=\sffamily\footnotesize
+    },
+    arrow/.style={-{Stealth[length=2.4mm]}, thick, color=mrNavy},
+    lbl/.style={font=\sffamily\scriptsize, fill=white, inner sep=1.5pt}
+  ]
+    \node[state] (idle) {\textbf{IDLE}\\{\color{black!65}Branco suave}};
+    \node[state, left=2.2cm of idle] (calib) {\textbf{CALIBRATING}\\{\color{ledYellow!80!black}Amarelo pulsante}};
+    \node[state, below=1.4cm of idle] (armed) {\textbf{ARMED\_EXPLORE}\\{\color{ledBlue}Azul (6$\times$6)} / {\color{ledPurple}Roxo (16$\times$16)}};
+    \node[state, right=2.4cm of armed] (ready) {\textbf{READY\_FAST\_RUN}\\{\color{ledGreen!75!black}Verde pulsante}};
+    \node[state, below=1.4cm of armed] (cd1) {\textbf{COUNTDOWN}\\{\color{ledOrange}Laranja piscando (2 s)}};
+    \node[state, below=1.4cm of cd1] (exp) {\textbf{EXPLORING}\\{\color{ledCyan!80!black}Ciano respirando}};
+    \node[state, right=2.4cm of exp] (ret) {\textbf{RETURNING\_HOME}\\{\color{ledBlue}Azul} $\leftrightarrow$ {\color{ledGreen!75!black}Verde}};
+    \node[state, below=1.4cm of ready, xshift=3.4cm] (cd2) {\textbf{COUNTDOWN}\\{\color{ledOrange}Laranja piscando (2 s)}};
+    \node[state, below=1.4cm of cd2] (fast) {\textbf{FAST\_RUNNING}\\{\color{ledGreen!75!black}Verde sólido}};
+    \node[state, below=1.4cm of fast] (stop) {\textbf{GOAL\_STOPPED}\\{\color{ledGreen!75!black}Strobe $\rightarrow$ Verde fixo}};
+
+    \draw[arrow] (idle.west) to[bend right=15] node[lbl, above] {Segurar $\ge$ 1 s} (calib.east);
+    \draw[arrow] (calib.east) to[bend right=15] node[lbl, below] {OK (salva NVS)} (idle.west);
+
+    \draw[arrow] (idle) -- node[lbl, right] {2 cliques (6$\times$6) / 3 cliques (16$\times$16)} (armed);
+    \draw[arrow] (idle.east) -| node[lbl, above, pos=0.25] {4 cliques (carrega NVS)} (ready.north);
+
+    \draw[arrow] (armed) -- node[lbl, right] {Aceno frontal} (cd1);
+    \draw[arrow] (cd1) -- node[lbl, right] {2,0 s} (exp);
+    \draw[arrow] (exp) -- node[lbl, above] {Meta / Budget} (ret);
+    \draw[arrow] (ret.north) -- node[lbl, right] {Chegou em (0,0) + salva NVS} (ready.south);
+
+    \draw[arrow] (ready.east) -| node[lbl, above, pos=0.25] {Aceno frontal} (cd2.north);
+    \draw[arrow] (cd2) -- node[lbl, right] {2,0 s} (fast);
+    \draw[arrow] (fast) -- node[lbl, right] {Meta ($v < 25$ mm/s)} (stop);
+    \draw[arrow] (stop.east) -- ++(0.6,0) |- node[lbl, right, pos=0.25] {1 clique ou $\ge$ 1 s} (idle.east);
+  \end{tikzpicture}
+  \caption{Fluxo principal de operação entre calibração, mapeamento e corrida rápida.}
+  \label{fig:fsm}
+\end{figure}
+
+% ==============================================================================
+% SEÇÃO 5: PROCEDIMENTO DE CALIBRAÇÃO
+% ==============================================================================
+\section{Como Calibrar o Carrinho (\code{STATE\_CALIBRATING})}
+
+A rotina de autocalibração (\code{imu\_auto\_calib\_run}) determina automaticamente a matriz de rotação 3D da IMU para o chassi ($R_{\text{imu}\to\text{body}} \in SO(3)$), o \textit{bias} do giroscópio, a gravidade local, o vetor alavanca da IMU e as curvas de distância dos três sensores infravermelhos \code{APDS-9960}, persistindo tudo na NVS (\code{calib\_v1}).
+
+\subsection{Preparação Antes de Calibrar}
+\begin{itemize}
+  \item Coloque o carrinho sobre uma \textbf{superfície perfeitamente plana e nivelada} (preferencialmente dentro da própria pista/arena).
+  \item Garanta pelo menos \SI{10}{\centi\meter} livres à frente e atrás do robô, além de espaço lateral para um giro de \SI{90}{\degree} no próprio eixo.
+  \item Se possível, posicione o robô em uma célula com parede frontal/laterais para melhorar o ajuste óptico dos sensores IR (caso não haja paredes próximas, o firmware aplica automaticamente um \textit{fallback} seguro).
+\end{itemize}
+
+\subsection{Passo a Passo e Comportamento nas 4 Fases}
+\begin{enumerate}
+  \item Com o robô parado em \code{IDLE} (Branco suave), \code{ARMED\_EXPLORE} ou \code{READY\_FAST\_RUN}, \textbf{pressione e segure o botão \code{Key1} por $\ge \SI{1,0}{\second}$}.
+  \item O LED passará para \textbf{Amarelo pulsante} (\SI{2}{\hertz}). Solte o botão imediatamente e \textbf{não toque no robô}.
+  \item O carrinho executará automaticamente 4 fases:
+  \begin{itemize}
+    \item \textbf{Fase 1 — Repouso (\SI{1,0}{\second}):} mede o \textit{bias} estacionário do giroscópio e o módulo da gravidade local. Se houver vibração ou movimento externo (variância angular $\ge 10^{-4}\,\text{rad}^2/\text{s}^2$), a calibração falha por segurança.
+    \item \textbf{Fase 2 — Pulso Linear ($\pm\SI{50}{\milli\meter}$):} o robô avança e recua brevemente com proteção frontal IR para identificar o eixo frontal $+X$ do chassi.
+    \item \textbf{Fase 3 — Giro In-Place ($\pm\SI{90}{\degree}$):} o robô gira no próprio eixo para validar a polaridade e o ganho do giroscópio frente aos encoders e estimar o braço de alavanca da IMU.
+    \item \textbf{Fase 4 — Ajuste Óptico IR e Salvamento:} ajusta as curvas dos 3 sensores \code{APDS-9960} (5 iterações Gauss-Newton) e grava os parâmetros na NVS.
+  \end{itemize}
+  \item Ao concluir com sucesso, o LED retorna ao \textbf{Branco suave} (\code{STATE\_IDLE}).
+\end{enumerate}
+
+\begin{atencao}[Se o LED Piscar em Vermelho após Calibrar]
+  Isso indica falha na calibração (\code{SUP\_FAULT\_CALIB\_FAILED}), geralmente causada por movimento durante a Fase 1, piso escorregadio/inclinado ou obstrução mecânica nas Fases 2 e 3. Dê \textbf{1 clique} em \code{Key1} para limpar o erro (Branco suave), reposicione o robô em local plano e repita a calibração.
+\end{atencao}
+
+% ==============================================================================
+% SEÇÃO 6: PROCEDIMENTO DE MAPEAMENTO (EXPLORAÇÃO)
+% ==============================================================================
+\section{Como Iniciar o Mapeamento (Exploração)}
+
+No modo de mapeamento (\code{PROFILE\_EXPLORE}), o robô navega de forma conservadora ($v_{\max} = \SI{450}{\milli\meter\per\second}$, $v_{\text{curva}} = \SI{260}{\milli\meter\per\second}$) utilizando mapeamento Bayesiano e algoritmo \textit{Flood Fill} com detecção automática de quiralidade (esquerda/direita).
+
+\subsection{Passo a Passo para Mapear}
+\begin{enumerate}
+  \item \textbf{Posicionamento inicial:} coloque o robô na célula de largada \code{(0,0)}, centralizado e apontando para a direção de saída (Norte lógico $+Y$).
+  \item \textbf{Seleção do tamanho da arena:}
+  \begin{itemize}
+    \item Dê \textbf{2 cliques rápidos} em \code{Key1} para arena \textbf{6$\times$6} $\rightarrow$ LED fica \textbf{Azul sólido}.
+    \item Dê \textbf{3 cliques rápidos} em \code{Key1} para arena \textbf{16$\times$16} $\rightarrow$ LED fica \textbf{Roxo sólido}.
+  \end{itemize}
+  \item \textbf{Conferência do modo de objetivo (opcional):}
+  \begin{itemize}
+    \item Sempre que armar a exploração, o LED piscará 3 vezes indicando a meta ativa: \textbf{Ciano} = Centro (\SI{2x2}{}) ou \textbf{Magenta} = Quina Oposta.
+    \item Se precisar trocar o objetivo, dê \textbf{1 clique} em \code{Key1} enquanto estiver armado e observe o flash de confirmação (Ciano ou Magenta).
+  \end{itemize}
+  \item \textbf{Largada por aceno frontal:} passe a mão a menos de \SI{60}{\milli\meter} da frente do robô por \SI{300}{\milli\second} e retire-a.
+  \item \textbf{Contagem regressiva:} o LED piscará em \textbf{Laranja} por \SI{2,0}{\second}. Afaste-se da pista.
+  \item \textbf{Exploração e Retorno:}
+  \begin{itemize}
+    \item Durante a busca pela meta, o LED fica em \textbf{Ciano respirando}.
+    \item Ao encontrar a meta (ou atingir o orçamento de tempo alvo: \SI{90}{\second} em 6$\times$6 ou \SI{240}{\second} em 16$\times$16), o robô entra em retorno à base (\textbf{Azul $\leftrightarrow$ Verde}), podendo explorar células extras no caminho de volta se ainda houver tempo.
+    \item Ao chegar de volta à célula \code{(0,0)}, o robô se alinha para o Norte, \textbf{salva o mapa na NVS} e entra automaticamente em \textbf{Verde pulsante lento} (\code{STATE\_READY\_FAST\_RUN}).
+  \end{itemize}
+\end{enumerate}
+
+% ==============================================================================
+% SEÇÃO 7: PROCEDIMENTO DE CORRIDA RÁPIDA (FAST RUN)
+% ==============================================================================
+\section{Como Iniciar o Modo Corrida Rápida (\code{FAST\_RUN})}
+
+No modo Corrida Rápida (\code{PROFILE\_FAST\_RUN}), o planejador compila a melhor rota conhecida em segmentos contínuos de alta velocidade com curvas em clotoide e diagonais ($v_{\max} = \SI{1400}{\milli\meter\per\second}$, curvas de \SI{90}{\degree} a \SI{550}{\milli\meter\per\second}, diagonais a \SI{1100}{\milli\meter\per\second}).
+
+\subsection{Cenário A — Imediatamente Após o Mapeamento}
+Quando o robô conclui o retorno à célula \code{(0,0)}, ele já fica alinhado para o Norte com o LED em \textbf{Verde pulsante lento} (\code{STATE\_READY\_FAST\_RUN}):
+\begin{enumerate}
+  \item Verifique se o carrinho está bem alinhado na célula inicial \code{(0,0)} (se precisar ajustar a mão, faça-o com cuidado antes de acenar).
+  \item Execute o \textbf{aceno frontal} no sensor \code{APDS-9960}.
+  \item O LED piscará \textbf{Laranja} por \SI{2,0}{\second} e o robô disparará em \textbf{Verde sólido}.
+\end{enumerate}
+
+\subsection{Cenário B — Após Desligar ou Reiniciar o Robô (Via NVS)}
+Como o mapa validado fica gravado na memória não-volátil (NVS), você pode desligar o carrinho, trocar a bateria ou reiniciar e ainda assim rodar a Corrida Rápida:
+\begin{enumerate}
+  \item Ligue o robô (LED inicia em \textbf{Branco suave} — \code{IDLE}).
+  \item Posicione o robô exatamente na célula inicial \code{(0,0)} apontando para o Norte (mesma orientação usada no início do mapeamento).
+  \item Dê \textbf{4 cliques rápidos} no botão \code{Key1}.
+  \item O firmware carregará o mapa da NVS, validará a rota ótima e mudará o LED para \textbf{Verde pulsante lento} (\code{STATE\_READY\_FAST\_RUN}).
+  \item Execute o \textbf{aceno frontal} para iniciar a contagem de \SI{2,0}{\second} e largar.
+\end{enumerate}
+
+\begin{dica}[Chegada na Meta]
+  Ao cruzar a meta na Corrida Rápida, o robô executa uma parada controlada (\code{SEG\_STOP\_GOAL}). Quando a velocidade cai abaixo de \SI{25}{\milli\meter\per\second}, o LED faz um \textbf{strobe Verde/Branco por \SI{1,5}{\second}} e depois permanece em \textbf{Verde brilhante fixo} (\code{STATE\_GOAL\_STOPPED}). Para preparar uma nova corrida com o mesmo mapa NVS, dê \textbf{4 cliques} diretamente a partir de \code{GOAL\_STOPPED} (ou \textbf{1 clique} para voltar a \code{IDLE}).
+\end{dica}
+
+% ==============================================================================
+% SEÇÃO 8: RECUPERAÇÃO DE TRAVAMENTO (STALL) E FALHAS
+% ==============================================================================
+\section{Proteções Automáticas e Diagnóstico de Falhas}
+
+O supervisor de \SI{50}{\hertz} (\code{task\_supervisor}) monitora continuamente a segurança da rodada:
+
+\begin{itemize}
+  \item \textbf{Recuperação Autônoma de \textit{Stall} (Colisão/Travamento):} se um motor receber esforço elevado ($\ge \SI{45}{\percent}$ de PWM) sem deslocamento ($v < \SI{15}{\milli\meter\per\second}$) por mais de \SI{250}{\milli\second}, o robô aborta o segmento atual, recua automaticamente \SI{45}{\milli\meter} e replaneja a rota. Se ocorrerem \textbf{3 travamentos seguidos} sem \SI{6}{\second} de navegação limpa entre eles (ou travamento durante o próprio recuo), o robô entra em \code{STATE\_FAULT} (\code{SUP\_FAULT\_STALL\_UNRECOVERABLE}).
+  \item \textbf{Orçamento Regulamentar (X TUR):} caso a tentativa atinja o limite total de \textbf{\SI{10}{\minute} (\SI{600}{\second})}, o supervisor interrompe os motores e entra em \code{STATE\_FAULT} (\code{SUP\_FAULT\_ROUND\_TIMEOUT}).
+  \item \textbf{Códigos de Falha (\code{fault\_code} no console):}
+  \begin{itemize}
+    \item \code{0x0001} (\code{BOOT\_HW}): falha na inicialização de periférico crítico no boot (I2C, IMU, IR, encoders ou ponte-H).
+    \item \code{0x0002} (\code{ROUND\_TIMEOUT}): tempo total de \SI{600}{\second} excedido.
+    \item \code{0x0004} (\code{STALL\_UNRECOVERABLE}): travamento persistente após tentativas de recuperação.
+    \item \code{0x0008} (\code{CALIB\_FAILED}): falha durante a rotina de autocalibração.
+    \item \code{0x0010} (\code{NO\_VALID\_PATH}): nenhuma rota conhecida válida encontrada.
+    \item \code{0x0020} (\code{TRAJ\_COMPILE}): falha ao compilar segmentos contínuos de \textit{Fast Run}.
+  \end{itemize}
+\end{itemize}
+
+\begin{atencao}[Como Sair de \code{STATE\_FAULT} (LED Vermelho Piscando)]
+  Remova o carrinho de qualquer obstáculo, verifique se as rodas giram livremente e dê \textbf{1 clique} (ou segure \SI{1}{\second}) em \code{Key1} para limpar o erro e retornar a \code{STATE\_IDLE} (Branco suave). Se o erro for \code{BOOT\_HW} (\code{0x0001}) logo ao ligar, verifique as conexões dos barramentos I2C e a bateria antes de reiniciar.
+\end{atencao}
+
+\end{document}

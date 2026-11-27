@@ -1,0 +1,197 @@
+% ==============================================================================
+% cap10_conclusao.tex — Síntese Integradora, Métricas Verificadas e Perspectivas
+% ==============================================================================
+% Projeto   : Micromouse MicroRato — X Torneio Universitário de Robótica (X TUR)
+% Instituição: Universidade Federal de Uberlândia (UFU)
+% Fontes    : PROJECT_MAP.md (idf.py size / size-components)
+%             Todos os componentes mm_* (Capítulos 1 a 9 e Apêndices A e B)
+% ==============================================================================
+
+\chapter{Síntese Integradora e Perspectivas Futuras}
+\label{cap:conclusao}
+
+Este tratado estabeleceu a fundamentação analítica, o projeto físico de
+hardware e a arquitetura de tempo real embarcado do robô autônomo Micromouse
+\textit{MicroRato}, concebido segundo as exigências regulamentares do X~Torneio
+Universitário de Robótica (X~TUR 2026) \cite{xtur_ufu_2026}. Ao longo de nove
+capítulos técnicos e dois apêndices formais, cada decisão implementada em
+linguagem C17 sobre o \texttt{ESP-IDF v6.1.0} foi deduzida a partir de
+primeiros princípios físicos, algébricos e computacionais, preservando
+rastreabilidade estrita entre equações, parâmetros e código-fonte.
+
+% ==============================================================================
+\section{Articulação Teórico-Algorítmica da Arquitetura Completa}
+\label{sec:cap10_sintese_modelos}
+% ==============================================================================
+
+A arquitetura do \textit{MicroRato} opera como uma cadeia fechada de estimação,
+decisão e atuação em que a saída matemática de cada camada alimenta
+formalmente as hipóteses de estabilidade e otimalidade da camada seguinte:
+
+\begin{enumerate}
+  \item \textbf{Restrições de arena e interface física (\capref{introducao} e \capref{eletromecanica}):}
+    A formulação do problema X~TUR impôs envoltória máxima de
+    \SI{160}{\milli\metre} (atendida em \SI{108}{\milli\metre} por
+    \SI{118}{\milli\metre}), tolerância construtiva de
+    \SI{\pm 30,0}{\milli\metre}, ausência de telemetria sem fio em prova e
+    parada integral na zona objetivo. A ponte~H \texttt{DRV8833} modulada a
+    \SI{25}{\kilo\hertz} em modo \textit{Slow Decay} assegura condução contínua e
+    ganho de tensão médio linear, enquanto os contadores \texttt{PCNT} em
+    quadratura $4\times$ (\SI{1400}{\tick\per\text{volta}}) e o modelo
+    radiométrico calibrado dos sensores \texttt{APDS-9960} (protegidos por
+    mediana-3 e \textit{gate} cinemático) fornecem medições limpas na origem
+    da cadeia sensorial.
+
+  \item \textbf{Autocalibração $\SOthree$ e fusão EKF no domínio espacial (\capref{so3_calibracao} e \capref{ekf_espacial}):}
+    Sem exigir alinhamento mecânico perfeito da placa inercial, a rotina de
+    quatro fases identifica o viés via algoritmo de Welford, constrói $\RimuToBody
+    \in \SOthree$ por correlação de fase casada, estima o braço de alavanca
+    $\vetrIMU$ por mínimos quadrados ordinários de matriz normal exatamente
+    diagonal ($\kappa_2 = 1$) com derivador de Savitzky--Golay de 5 pontos
+    (\apendref{deducoes}) e ajusta as curvas ópticas por Gauss--Newton amortecido.
+    Em operação a \SI{1000}{\hertz}, o EKF de seis estados com propagação RK2 e
+    atualização sequencial na forma estabilizada de Joseph (\citeonline{barshalom_2001};
+    \apendref{deducoes}) funde giroscópio, encoders e paredes, inflacionando em
+    $25\times$ a covariância da odometria sob escorregamento e corrigindo deriva
+    longitudinal a partir de bordas detectadas em passos espaciais
+    $\dsStep = \SI{2,0}{\milli\metre}$.
+
+  \item \textbf{Controle cascata e aprendizado adaptativo (\capref{controle_ml}):}
+    O controlador unificado a \SI{1000}{\hertz} emprega derivada filtrada sobre
+    a medição (\SI{40}{\hertz}) e \textit{anti-windup} por
+    \textit{back-calculation}, compensação lateral tolerante a
+    \SI{\pm 30,0}{\milli\metre} e lei cross-track de Stanley em trechos sem
+    paredes. Em paralelo a \SI{100}{\hertz}, o estimador RLS $3\times 3$ com
+    fator de esquecimento $\lambdaForget = \num{0,995}$ e atualização de
+    Sherman--Morrison (\citeonline{sherman_1950,ljung_1999}; \apendref{deducoes})
+    adapta o \textit{feedforward} de cada motor à descarga da bateria, enquanto
+    o escalonador Fuzzy-PID Sugeno de nove regras ajusta os ganhos em caixa
+    limitada e o estimador de atrito $\muFloor \in [\num{0,35};\, \num{1,15}]$
+    calibra os limites centrípetos em curva.
+
+  \item \textbf{Mapeamento Bayesiano, grafos e trajetórias contínuas (\capref{mapeamento_bayesiano}, \capref{grafos_planejamento} e \capref{trajetorias}):}
+    A representação aditiva em \textit{log-odds} com resolução unívoca de
+    quiralidade (\texttt{HANDEDNESS\_RIGHT} versus \texttt{LEFT}) e medição
+    geométrica real das células alimenta o algoritmo \textit{Flood Fill}
+    exploratório ($O(N^2)$) e a busca informada Dijkstra/A* em \num{1024}
+    estados com heurística admissível. Comprovada a condição
+    $\tOpt \ge \num{0,98}\,\tKnown$, o planejador compila retas colineares,
+    diagonais alternadas ($g_{\min} \ge \SI{152}{\milli\metre}$) e curvas
+    suaves clotoide--arco--clotoide ($C^0$ em curvatura e $C^1$ em orientação),
+    além do perfil de velocidade \textit{Forward--Backward} em $O(M)$
+    \cite{bobrow_1985} que impõe $v_{\mathrm{exit},M-1} = 0$ na meta
+    (\texttt{SEG\_STOP\_GOAL}).
+
+  \item \textbf{Determinismo em tempo real FreeRTOS SMP e I\textsuperscript{2}C (\capref{tempo_real}):}
+    O particionamento dual-core isola a malha crítica no Core~1
+    ($\utilCPU_{\mathrm{Core1}} = \SI{52,8}{\percent}$ sob orçamentos alvo de
+    WCET, escalonável por RTA) da lógica tática no Core~0
+    ($\utilCPU_{\mathrm{Core0}} = \SI{24,25}{\percent}$), comunicando-se via
+    \texttt{mm\_topic\_bus} estático sem inversão de prioridade e operando a
+    multiplexação SDA em \texttt{I2C1} com isolação elétrica comprovada de
+    condição \texttt{START}.
+\end{enumerate}
+
+% ==============================================================================
+\section{Métricas Verificadas do Firmware Compilado}
+\label{sec:cap10_metricas_compilacao}
+% ==============================================================================
+
+A compilação completa do sistema no ambiente \texttt{ESP-IDF v6.1.0}
+(\texttt{-std=gnu17 -Wall -Wextra -O2}) para o alvo \texttt{esp32}
+(\texttt{ESP32-WROVER-E}) obteve êxito integral com \textbf{zero erros} e
+\textbf{zero avisos de compilação}. A \tabref{metricas_globais_build} consolida
+as medições estáticas reais reportadas por \texttt{idf.py size} e registradas em
+\texttt{PROJECT\_MAP.md}, enquanto o detalhamento completo componente a
+componente encontra-se catalogado no \apendref{parametros}.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Métricas reais de ocupação de memória do firmware compilado (\texttt{idf.py size}).}
+  \label{tab:metricas_globais_build}
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}>{\raggedright\arraybackslash}p{6.0cm}rrr@{}}
+    \toprule
+    \textbf{Métrica / Segmento de Memória} & \textbf{Ocupação} & \textbf{Capacidade} & \textbf{Percentual / Folga} \\
+    \midrule
+    Imagem binária total                   & \SI{364604}{\byte} & \SI{4194304}{\byte} & \SI{8,69}{\percent} (\texttt{factory}) \\
+    DRAM estática total (\texttt{.bss} + \texttt{.data}) & \SI{81606}{\byte} & \SI{180736}{\byte} & \SI{45,15}{\percent} ($< \SI{55}{\percent}$) \\
+    \quad $\hookrightarrow$ Seção \texttt{.bss} estática & \SI{68816}{\byte} & \SI{180736}{\byte} & \SI{38,08}{\percent} \\
+    \quad $\hookrightarrow$ Seção \texttt{.data} inicializada & \SI{12790}{\byte} & \SI{180736}{\byte} & \SI{7,08}{\percent} \\
+    IRAM interna (\texttt{.text} + \texttt{.vectors}) & \SI{57815}{\byte} & \SI{131072}{\byte} & \SI{44,11}{\percent} (\SI{73257}{\byte} livres) \\
+    Código em Flash (\texttt{.text} XiP)   & \SI{215827}{\byte} & --- & --- \\
+    Dados constantes em Flash (\texttt{.rodata}) & \SI{78132}{\byte} & --- & \SI{256}{\byte} \texttt{appdesc}, \SI{16}{\byte} \texttt{tdata} \\
+    PSRAM estática (\texttt{.ext\_ram.bss}) & \SI{50224}{\byte} & \SI{8388608}{\byte} & \SI{0,60}{\percent} (3 módulos) \\
+    Memória \texttt{RTC SLOW}               & \SI{64}{\byte} & \SI{8192}{\byte} & \SI{0,78}{\percent} \\
+    \bottomrule
+  \end{tabular}
+  \fonte{Métricas reais de compilação obtidas via \texttt{idf.py size} registradas em \texttt{PROJECT\_MAP.md} (2026).}
+\end{table}
+
+Cumpre demarcar com rigor metodológico a fronteira entre as garantias
+verificadas estaticamente e as validações experimentais dependentes de bancada e
+pista. Os resultados comprovados neste tratado compreendem: (i) todas as
+deduções matemáticas e teoremas fechados dos Capítulos~1 a~9; (ii) a
+conformidade estrita com as APIs não legadas do \texttt{ESP-IDF v6.1.0}, zero
+erros/avisos em compilação rigorosa e todos os invariantes de alocação estática
+e particionamento DRAM/PSRAM; e (iii) os cálculos exatos de ocupação de
+barramento I\textsuperscript{2}C e convergência RTA sob orçamentos alvo de
+WCET. Por outro lado, o levantamento empírico dos tempos reais de execução
+(\texttt{CCOUNT}) de cada tarefa, o ajuste fino em pista dos parâmetros
+nominais iniciais (como $\muFloor$ e curvas ópticas por superfície de prova) e
+os tempos cronometrados completos em labirintos oficiais $6\times 6$ e
+$16\times 16$ permanecem como etapas de validação física em pista utilizando a
+infraestrutura já embarcada.
+
+% ==============================================================================
+\section{Perspectivas Futuras de Evolução Científica e de Engenharia}
+\label{sec:cap10_perspectivas}
+% ==============================================================================
+
+A modularidade estritamente acíclica em \num{16} componentes (\texttt{mm\_*})
+viabiliza extensões de alto impacto sem alterar as interfaces do núcleo em
+tempo real:
+
+\begin{enumerate}
+  \item \textbf{Fechamento de laço global por SLAM em grafo de fatores (\textit{Pose-Graph SLAM}):}
+    No estimador atual (\capref{ekf_espacial}), as correções longitudinais
+    ocorrem localmente por bordas sob janela de admissão de
+    \SI{\pm 35,0}{\milli\metre}. Em percursos prolongados de exploração em grades
+    $16\times 16$ com baixa densidade de paredes, a acumulação de deriva
+    residual poderia beneficiar-se de uma formulação de otimização não linear
+    sobre poses-chave $\mathcal{X} = \{\vet{x}_k\}$ no grupo de Lie $\SEtwo$
+    \cite{barfoot_2024,thrun_2005}, minimizando fatores de odometria, restrições
+    de paredes paralelas e fechamentos de laço ao revisitar células conhecidas:
+    \[
+      \mathcal{X}^{\star} = \argmin_{\mathcal{X}} \sum_{(i,j)\in\mathcal{E}}
+      \norma{\log_{\SEtwo}\!\left(\mat{T}_{ij}\inv \mat{T}_i\inv \mat{T}_j\right)}_{\mat{\Sigma}_{ij}\inv}^2,
+    \]
+    resolvida de modo assíncrono em PSRAM no Core~0 durante intervalos entre
+    células.
+
+  \item \textbf{Controle Preditivo Baseado em Modelo (MPC) embarcado:}
+    Embora a arquitetura atual desacopla o gerador de velocidade
+    \textit{Forward--Backward} da malha cascata PID + Stanley, a incorporação de
+    um controlador MPC linearizado ao longo da trajetória de referência
+    (\textit{Linear Time-Varying MPC}) sobre um horizonte curto $N_p \in [8,\, 12]$
+    passos permitiria otimizar simultaneamente o esforço de atuação
+    $\Delta\vet{u}_k$, a centralização no corredor e a restrição quadrática
+    acoplada do círculo de atrito $(a_{\mathrm{lon}}^2 + a_{\mathrm{lat}}^2) \le
+    (\muFloor g)^2$ em tempo real a \SI{200}{\hertz}--\SI{500}{\hertz} no Core~1.
+
+  \item \textbf{Compensação térmica online da IMU e alimentação \textit{feedforward} da tensão de bateria:}
+    O driver \texttt{drv\_lsm6ds3.c} já amostra a temperatura interna do silício
+    a \SI{10}{\hertz} (\texttt{OUT\_TEMP\_L/H}, \cite{st_lsm6ds3_2017}) e o mapa
+    de pinos reserva o canal analógico \texttt{PIN\_BAT\_ADC\_OPT}
+    (\texttt{GPIO35}, \texttt{ADC1\_CH7}) para monitorar a bateria LiPo~2S. O
+    acoplamento da temperatura a um polinômio de compensação de deriva térmica
+    do viés $\biasWz(T)$ e a normalização direta dos comandos PWM por
+    $V_{\mathrm{bat}}$ medida reduziriam ainda mais a variância transitória do
+    estimador RLS durante corridas consecutivas.
+\end{enumerate}
+
+Com a entrega integral da modelagem matemática, da verificação estrutural do
+código e do catálogo consolidado de parâmetros no \apendref{parametros}, o
+sistema \textit{MicroRato} encontra-se formalmente especificado para validação
+experimental e competição no X~TUR 2026.

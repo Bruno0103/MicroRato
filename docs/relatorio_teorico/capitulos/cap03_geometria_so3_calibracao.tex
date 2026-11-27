@@ -1,0 +1,759 @@
+% ==============================================================================
+% cap03_geometria_so3_calibracao.tex — Capítulo 3: Geometria SO(3) e Calibração 3D
+% ==============================================================================
+% Projeto   : Micromouse MicroRato — X Torneio Universitário de Robótica (X TUR)
+% Instituição: Universidade Federal de Uberlândia (UFU)
+% Escopo    : Álgebra de SO(3), operador antissimétrico [.]_x, dedução da equação
+%             de transporte de aceleração em corpo rígido para IMU deslocada
+%             (r_imu = [r_x, r_y, r_z]^T) e autocalibração autônoma em 4 fases
+%             (imu_auto_calib.c): Welford online, pulso linear com IIR a 15 Hz
+%             e Gram-Schmidt em SO(3), giro in-place com Savitzky-Golay + OLS
+%             ortogonal exato (kappa_2 = 1) e ajuste IR via Gauss-Newton / LM.
+% ==============================================================================
+
+\chapter{Geometria de Corpo Rígido em \texorpdfstring{$\SOthree$}{SO(3)} e Autocalibração Tridimensional}
+\label{cap:so3_calibracao}
+
+A fusão inercial em robôs móveis miniaturizados exige conhecimento preciso de
+três grandezas geométricas e metrológicas: o alinhamento ortogonal entre os
+eixos internos do circuito integrado da unidade de medição inercial (IMU) e o
+referencial cinemático do chassi, o vetor de deslocamento físico (braço de
+alavanca) entre o centro de rotação das rodas motrizes e o elemento sísmico do
+acelerômetro, e o ganho de sensibilidade de cada sensor infravermelho sob a
+refletância específica das paredes da arena. Em plataformas compactas como o
+\textit{MicroRato}, pequenas tolerâncias de soldagem na placa de circuito
+impresso ou desalinhamentos angulares de alguns graus acoplam aceleração
+gravitacional nos canais horizontais e contaminam as medições de aceleração
+centrífuga e tangencial durante curvas rápidas \cite{barfoot_2024,siegwart_2011}.
+
+Para eliminar a dependência de gabaritos mecânicos de alta precisão ou
+calibrações manuais em bancada antes de cada bateria do torneio X~TUR
+\cite{xtur_ufu_2026}, o firmware embarca uma rotina autônoma em quatro fases
+implementada no módulo \texttt{imu\_auto\_calib.c} (componente
+\texttt{mm\_kinematics}). Este capítulo desenvolve integralmente a base
+geométrica sobre o grupo especial ortogonal $\SOthree$, deduz a equação de
+transporte de aceleração em corpo rígido e demonstra a exatidão numérica e
+algébrica de cada etapa da autocalibração.
+
+% ==============================================================================
+\section{Álgebra do Grupo \texorpdfstring{$\SOthree$}{SO(3)} e Transporte de Aceleração em Corpo Rígido}
+\label{sec:cap3_so3_transporte}
+% ==============================================================================
+
+Adotam-se dois referenciais cartesianos dextrógiros solidários ao robô e um
+referencial inercial de laboratório $\mathcal{W}$ fixo ao plano horizontal do
+labirinto. O \emph{referencial do corpo} $\mathcal{B} = \{O;\,\hat{\vet{x}}_b,
+\hat{\vet{y}}_b,\hat{\vet{z}}_b\}$ possui origem $O$ exatamente no ponto médio
+do eixo que conecta as rodas motrizes esquerda e direita, com $+\hat{\vet{x}}_b$
+apontando para a frente do chassi, $+\hat{\vet{y}}_b$ para o lado esquerdo e
+$+\hat{\vet{z}}_b = \hat{\vet{x}}_b \times \hat{\vet{y}}_b$ orientado
+verticalmente para cima. O \emph{referencial nativo do chip} $\mathcal{I} =
+\{P;\,\hat{\vet{x}}_i,\hat{\vet{y}}_i,\hat{\vet{z}}_i\}$ coincide com os eixos
+de sensibilidade do sensor MEMS \texttt{LSM6DS3} \cite{st_lsm6ds3_2017}, cuja
+origem $P$ encontra-se deslocada de $O$ por um vetor rígido constante $\vetrIMU
+= [r_x,\, r_y,\, r_z]\transp \in \R^3$ expresso na base $\mathcal{B}$.
+
+No driver \texttt{drv\_lsm6ds3.c}, cada leitura em janela de \SI{400}{\hertz}
+(taxa interna do sensor de \SI{416}{\hertz}, fundo de escala configurado em
+$\pm\SI{1000}{\dps}$ e $\pm 4\,g$) converte os registradores inteiros de
+\num{16} bits para unidades do Sistema Internacional no referencial $\mathcal{I}$
+pelos fatores nominais de fábrica \SI{6,108652e-4}{\radian\per\second\per\lsb}
+no giroscópio e \SI{0,00119641}{\metre\per\second\squared\per\lsb} no
+acelerômetro. O acoplamento entre os referenciais $\mathcal{I}$ e $\mathcal{B}$
+é governado pelo grupo de Lie $\SOthree$ \cite{lynch_2017,murray_1994}.
+
+\begin{definicao}{Grupo Especial Ortogonal $\SOthree$ e Operador Antissimétrico $\skewmat{\cdot}$}{so3-skew}
+O grupo especial ortogonal tridimensional $\SOthree$ é o conjunto das matrizes
+ortogonais reais de rotação própria:
+\begin{equation}
+  \label{eq:cap3_def_so3}
+  \SOthree = \left\{\mat{R} \in \R^{3\times 3} \;\middle|\; \mat{R}\transp\mat{R} = \identidade{3},\quad \detmat{\mat{R}} = +1\right\}.
+\end{equation}
+Sua álgebra de Lie associada $\sothree$ é o espaço vetorial das matrizes
+antissimétricas $3\times 3$, isomorfo a $\R^3$ por meio do operador chapéu ou
+antissimétrico $\skewmat{\cdot} : \R^3 \to \sothree$:
+\begin{equation}
+  \label{eq:cap3_def_skew}
+  \skewmat{\vet{u}} = \begin{bmatrix}
+    0    & -u_3 &  u_2 \\
+    u_3  &  0   & -u_1 \\
+   -u_2  &  u_1 &  0
+  \end{bmatrix}, \qquad
+  \vet{u} = \begin{bmatrix} u_1 \\ u_2 \\ u_3 \end{bmatrix} \in \R^3,
+\end{equation}
+o qual satisfaz $\skewmat{\vet{u}}\transp = -\skewmat{\vet{u}}$ e realiza o
+produto vetorial matricialmente via $\skewmat{\vet{u}}\vet{v} = \vet{u}\times\vet{v}$
+para todo $\vet{v} \in \R^3$.
+\end{definicao}
+
+Se $\hat{\vet{x}}_b^{(\mathcal{I})}, \hat{\vet{y}}_b^{(\mathcal{I})},
+\hat{\vet{z}}_b^{(\mathcal{I})} \in \R^3$ denotam os versores da base do corpo
+expressos nas coordenadas do referencial $\mathcal{I}$, a matriz de mudança de
+base do referencial do corpo para o chip escreve-se por colunas como
+$\mat{R}_{\mathrm{b}\to\mathrm{imu}} = [\hat{\vet{x}}_b^{(\mathcal{I})},\,
+\hat{\vet{y}}_b^{(\mathcal{I})},\,\hat{\vet{z}}_b^{(\mathcal{I})}] \in \SOthree$.
+Como a inversa em $\SOthree$ coincide com a transposta, a matriz de rotação
+armazenada no firmware em \texttt{calib\_blob\_t::R\_imu\_to\_body} possui os
+versores do corpo dispostos em suas três linhas:
+\begin{equation}
+  \label{eq:cap3_r_imu_to_body}
+  \RimuToBody
+  = \left(\mat{R}_{\mathrm{b}\to\mathrm{imu}}\right)\transp
+  = \begin{bmatrix}
+      \left(\hat{\vet{x}}_b^{(\mathcal{I})}\right)\transp \\[3pt]
+      \left(\hat{\vet{y}}_b^{(\mathcal{I})}\right)\transp \\[3pt]
+      \left(\hat{\vet{z}}_b^{(\mathcal{I})}\right)\transp
+    \end{bmatrix} \in \SOthree.
+\end{equation}
+Dessa forma, dada uma medição bruta de velocidade angular $\omegaChip \in \R^3$ e
+aceleração específica $\accelChip \in \R^3$ no referencial do silício, a função
+\texttt{imu\_auto\_calib\_transform\_imu} projeta ambas para o referencial do
+chassi após remover o vetor de \textit{bias} estacionário $\vetBiasGyro$ e a
+gravidade local $\glocal$ no eixo vertical $+\hat{\vet{z}}_b$:
+\begin{equation}
+  \label{eq:cap3_transform_imu}
+  \omegaBody = \RimuToBody\left(\omegaChip - \vetBiasGyro\right), \qquad
+  \accelBody = \RimuToBody\,\accelChip - \begin{bmatrix} 0 \\ 0 \\ \glocal \end{bmatrix}.
+\end{equation}
+
+Observe-se que o vetor $\accelBody = [a_{b,x},\, a_{b,y},\, a_{b,z}]\transp$
+obtido em \eqref{eq:cap3_transform_imu} representa a aceleração linear
+instantânea do ponto $P$ onde reside o acelerômetro, mas não a aceleração
+translacional do centro $O$ do eixo das rodas ($\accelCM$). A relação exata entre
+ambas decorre da cinemática diferencial de corpo rígido \cite{siciliano_2009,lynch_2017},
+conforme ilustrado na \figref{referenciais_so3_leverarm} e formalizado no
+\teoref{transporte-aceleracao}.
+
+\begin{figure}[htbp]
+  \centering
+  \caption{Referenciais tridimensionais $\mathcal{B}$ e $\mathcal{I}$ em $\SOthree$ e decomposição planar do transporte de aceleração com braço de alavanca $\vetrIMU$.}
+  \label{fig:referenciais_so3_leverarm}
+  \input{figuras/fig_referenciais_so3_leverarm}
+  \vspace{2pt}
+  \par\small\textbf{Fonte:} Elaborada pelo autor com base em \texttt{imu\_auto\_calib.c} e \texttt{state\_estimator.c}.
+\end{figure}
+
+\begin{teorema}{Equação de Transporte de Aceleração e Especialização Planar}{transporte-aceleracao}
+Seja $\mathcal{B}$ um corpo rígido com origem $O$ de aceleração linear
+$\accelCM \in \R^3$, velocidade angular $\omegaBody \in \R^3$ e aceleração
+angular $\vet{\alpha} = \dot{\omegaBody} \in \R^3$, todas expressas na base de
+$\mathcal{B}$. Para um ponto material $P$ rigidamente fixo ao corpo com posição
+relativa constante $\vetrIMU = [r_x,\, r_y,\, r_z]\transp$ a partir de $O$, a
+aceleração linear $\accelBody$ em $P$ satisfaz:
+\begin{equation}
+  \label{eq:cap3_transporte_3d}
+  \accelBody = \accelCM + \vet{\alpha} \times \vetrIMU + \omegaBody \times \left(\omegaBody \times \vetrIMU\right).
+\end{equation}
+Em movimento planar sobre o solo ($r_z \approx 0$, $\omegaBody = [0,\, 0,\, \omega_z]\transp$
+e $\vet{\alpha} = [0,\, 0,\, \alphaz]\transp$), a recuperação exata das
+componentes longitudinais e laterais de $\accelCM$ a partir de $\accelBody$ é
+dada por:
+\begin{equation}
+  \label{eq:cap3_acm_planar}
+  a_{\mathrm{cm},x} = a_{b,x} + \alphaz r_y + \omega_z^2 r_x, \qquad
+  a_{\mathrm{cm},y} = a_{b,y} - \alphaz r_x + \omega_z^2 r_y.
+\end{equation}
+\end{teorema}
+
+\begin{demonstracao}
+Denote por $\mat{R}(t) = \mat{R}_{\mathcal{B}}^{\mathcal{W}}(t) \in \SOthree$ a
+matriz que orienta o referencial do corpo $\mathcal{B}$ em relação ao referencial
+inercial $\mathcal{W}$. Como o vetor $\vetrIMU$ é constante quando expresso na
+base $\mathcal{B}$, a trajetória inercial do ponto $P$ escreve-se como:
+\[
+  \vet{p}_P^{(\mathcal{W})}(t) = \vet{p}_O^{(\mathcal{W})}(t) + \mat{R}(t)\,\vetrIMU.
+\]
+Derivando em relação ao tempo $t$ e utilizando a identidade fundamental da
+cinemática em $\SOthree$, $\dot{\mat{R}}(t) = \mat{R}(t)\skewmat{\omegaBody(t)}$,
+obtém-se o campo de velocidades:
+\[
+  \dot{\vet{p}}_P^{(\mathcal{W})}(t)
+  = \dot{\vet{p}}_O^{(\mathcal{W})}(t) + \dot{\mat{R}}(t)\,\vetrIMU
+  = \dot{\vet{p}}_O^{(\mathcal{W})}(t) + \mat{R}(t)\skewmat{\omegaBody}\vetrIMU.
+\]
+Uma segunda diferenciação temporal, aplicando a regra do produto sobre
+$\mat{R}(t)\skewmat{\omegaBody(t)}$, resulta em:
+\begin{align*}
+  \ddot{\vet{p}}_P^{(\mathcal{W})}(t)
+  &= \ddot{\vet{p}}_O^{(\mathcal{W})}(t)
+   + \dot{\mat{R}}(t)\skewmat{\omegaBody}\vetrIMU
+   + \mat{R}(t)\skewmat{\dot{\omegaBody}}\vetrIMU \\
+  &= \ddot{\vet{p}}_O^{(\mathcal{W})}(t)
+   + \mat{R}(t)\skewmat{\omegaBody}\skewmat{\omegaBody}\vetrIMU
+   + \mat{R}(t)\skewmat{\vet{\alpha}}\vetrIMU.
+\end{align*}
+Como o acelerômetro em $P$ e o estimador de estado operam nas coordenadas do
+referencial $\mathcal{B}$, multiplica-se ambos os membros à esquerda por
+$\mat{R}(t)\transp$, identificando $\accelBody = \mat{R}\transp \ddot{\vet{p}}_P^{(\mathcal{W})}$
+(descontada a gravidade pelo bloco estático em \eqref{eq:cap3_transform_imu}) e
+$\accelCM = \mat{R}\transp \ddot{\vet{p}}_O^{(\mathcal{W})}$. Pelo isomorfismo
+$\skewmat{\vet{u}}\vet{v} = \vet{u}\times\vet{v}$ da \defref{so3-skew},
+conclui-se \eqref{eq:cap3_transporte_3d}.
+
+Para a especialização planar em torno do eixo vertical, substituem-se $\omegaBody = [0,\, 0,\, \omega_z]\transp$,
+$\vet{\alpha} = [0,\, 0,\, \alphaz]\transp$ e $\vetrIMU = [r_x,\, r_y,\, 0]\transp$
+nos dois produtos vetoriais de \eqref{eq:cap3_transporte_3d}. O termo tangencial
+de Euler avalia-se por:
+\[
+  \vet{\alpha} \times \vetrIMU
+  = \begin{bmatrix} 0 \\ 0 \\ \alphaz \end{bmatrix} \times \begin{bmatrix} r_x \\ r_y \\ 0 \end{bmatrix}
+  = \begin{bmatrix} -\alphaz r_y \\ \alphaz r_x \\ 0 \end{bmatrix}.
+\]
+O termo centrípeto calcula-se em duas etapas aninhadas:
+\[
+  \omegaBody \times \vetrIMU = \begin{bmatrix} -\omega_z r_y \\ \omega_z r_x \\ 0 \end{bmatrix}
+  \quad\Longrightarrow\quad
+  \omegaBody \times \left(\omegaBody \times \vetrIMU\right)
+  = \begin{bmatrix} 0 \\ 0 \\ \omega_z \end{bmatrix} \times \begin{bmatrix} -\omega_z r_y \\ \omega_z r_x \\ 0 \end{bmatrix}
+  = \begin{bmatrix} -\omega_z^2 r_x \\ -\omega_z^2 r_y \\ 0 \end{bmatrix}.
+\]
+Somando os dois vetores em \eqref{eq:cap3_transporte_3d}, obtém-se a forma
+matricial direta:
+\begin{equation}
+  \label{eq:cap3_transporte_planar_matriz}
+  \begin{bmatrix} a_{b,x} \\ a_{b,y} \end{bmatrix}
+  = \begin{bmatrix} a_{\mathrm{cm},x} \\ a_{\mathrm{cm},y} \end{bmatrix}
+  + \begin{bmatrix}
+      -\omega_z^2 & -\alphaz \\
+       \alphaz    & -\omega_z^2
+    \end{bmatrix}
+    \begin{bmatrix} r_x \\ r_y \end{bmatrix}.
+\end{equation}
+Isolando $[a_{\mathrm{cm},x},\, a_{\mathrm{cm},y}]\transp$ à esquerda, resulta
+imediatamente o sistema \eqref{eq:cap3_acm_planar}, idêntico às equações
+executadas a \SI{1000}{\hertz} em \texttt{state\_estimator.c}.
+\end{demonstracao}
+
+% ==============================================================================
+\section{Fase 1: Estabilidade em Repouso via Algoritmo Online de Welford}
+\label{sec:cap3_fase1_welford}
+% ==============================================================================
+
+A primeira etapa da autocalibração (\texttt{prv\_phase1\_rest}) mantém os
+motores desabilitados e freados enquanto coleta amostras da IMU durante
+\SI{1,0}{\second} ($\approx 400$ medições, exigindo mínimo de \num{50}). O
+objetivo é duplo: certificar que o robô permanece perfeitamente imóvel sobre uma
+superfície plana horizontal e extrair com estabilidade numérica o \textit{bias}
+tridimensional do giroscópio $\vetBiasGyro$, a aceleração gravitacional local
+$\glocal$ e o vetor vertical do chassi $\hat{\vet{z}}_b^{(\mathcal{I})}$.
+
+Uma implementação ingênua da variância amostral em uma única passagem acumula
+$\sum x_i^2$ e $(\sum x_i)^2/n$ para subtrair duas quantidades de grande
+magnitude. Quando a média do sinal é muito superior ao desvio padrão (caso
+típico de um giroscópio MEMS com \textit{bias} residual de ordem $10^{-2}\,\si{\radian\per\second}$
+e ruído de ordem $10^{-3}\,\si{\radian\per\second}$), a diferença entre dois
+números próximos aniquila dígitos significativos de mantissa e pode inclusive
+produzir variância negativa por arredondamento. O firmware elimina esse fenômeno
+adotando o algoritmo recursivo de Welford \cite{welford_1962} em aritmética
+IEEE~754 \texttt{float64} (\texttt{double}).
+
+\begin{teorema}{Exatidão Algébrica e Estabilidade Numérica do Algoritmo de Welford}{welford-estabilidade}
+Dada uma sequência de amostras reais $\{x_i\}_{i=1}^{n}$, definam-se as
+recorrências inicializadas com $\mu_0 = 0$ e $M_{2,0} = 0$:
+\begin{align}
+  \label{eq:cap3_welford_rec}
+  \delta_{1,n} &= x_n - \mu_{n-1}, &
+  \mu_n &= \mu_{n-1} + \frac{\delta_{1,n}}{n}, \nonumber \\
+  \delta_{2,n} &= x_n - \mu_n, &
+  M_{2,n} &= M_{2,n-1} + \delta_{1,n}\,\delta_{2,n}.
+\end{align}
+Para todo $n \ge 1$, verificam-se exatamente três propriedades:
+\begin{enumerate}
+  \item $\mu_n = \frac{1}{n}\sum_{i=1}^{n} x_i$ é a média aritmética exata;
+  \item $M_{2,n} = \sum_{i=1}^{n} (x_i - \mu_n)^2$ é a soma exata dos desvios quadráticos;
+  \item Todos os incrementos são não negativos: $\delta_{1,n}\delta_{2,n} = \frac{n-1}{n}(x_n - \mu_{n-1})^2 \ge 0$, garantindo monotonicidade e ausência de cancelamento catastrófico.
+\end{enumerate}
+\end{teorema}
+
+\begin{demonstracao}
+A propriedade~1 segue por indução imediata sobre $n \ge 1$. Para $n = 1$,
+$\mu_1 = 0 + (x_1 - 0)/1 = x_1$. Supondo $\mu_{n-1} = \frac{1}{n-1}\sum_{i=1}^{n-1} x_i$,
+calcula-se:
+\[
+  \mu_n
+  = \mu_{n-1} + \frac{x_n - \mu_{n-1}}{n}
+  = \frac{(n-1)\mu_{n-1} + x_n}{n}
+  = \frac{1}{n}\left(\sum_{i=1}^{n-1} x_i + x_n\right)
+  = \frac{1}{n}\sum_{i=1}^{n} x_i.
+\]
+
+Para demonstrar os itens~2 e~3, expressa-se $\delta_{2,n}$ exclusivamente em
+função de $\delta_{1,n} = x_n - \mu_{n-1}$:
+\begin{equation}
+  \label{eq:cap3_welford_delta2}
+  \delta_{2,n}
+  = x_n - \mu_n
+  = x_n - \left(\mu_{n-1} + \frac{x_n - \mu_{n-1}}{n}\right)
+  = \left(1 - \frac{1}{n}\right)(x_n - \mu_{n-1})
+  = \frac{n-1}{n}\,\delta_{1,n}.
+\end{equation}
+Multiplicando por $\delta_{1,n}$, obtém-se diretamente o incremento de $M_2$:
+\[
+  \delta_{1,n}\,\delta_{2,n} = \frac{n-1}{n}\,\delta_{1,n}^2 \ge 0,
+\]
+o que prova o item~3 e assegura que $M_{2,n}$ cresce monotonicamente sem nunca
+subtrair grandes somas quadráticas.
+
+Resta provar por indução que $M_{2,n} = \sum_{i=1}^{n} (x_i - \mu_n)^2$. Para
+$n=1$, $M_{2,1} = 0 + (x_1 - 0)(x_1 - x_1) = 0 = (x_1 - \mu_1)^2$. Assumindo a
+hipótese indutiva $M_{2,n-1} = \sum_{i=1}^{n-1}(x_i - \mu_{n-1})^2$, nota-se que
+$\mu_n - \mu_{n-1} = \frac{\delta_{1,n}}{n}$, logo cada desvio antigo escreve-se
+como $x_i - \mu_n = (x_i - \mu_{n-1}) - (\mu_n - \mu_{n-1})$. Expandindo a soma
+dos quadrados no instante $n$:
+\begin{align*}
+  \sum_{i=1}^{n} (x_i - \mu_n)^2
+  &= \sum_{i=1}^{n-1} \left[(x_i - \mu_{n-1}) - (\mu_n - \mu_{n-1})\right]^2 + (x_n - \mu_n)^2 \\
+  &= \sum_{i=1}^{n-1}(x_i - \mu_{n-1})^2
+   - 2(\mu_n - \mu_{n-1})\underbrace{\sum_{i=1}^{n-1}(x_i - \mu_{n-1})}_{=\,0} \\
+  &\quad + (n-1)(\mu_n - \mu_{n-1})^2 + \delta_{2,n}^2.
+\end{align*}
+O termo cruzado anula-se identicamente pela definição de média $\mu_{n-1}$.
+Substituindo $\mu_n - \mu_{n-1} = \frac{\delta_{1,n}}{n}$ e $\delta_{2,n} =
+\frac{n-1}{n}\delta_{1,n}$ de \eqref{eq:cap3_welford_delta2}:
+\begin{align*}
+  \sum_{i=1}^{n} (x_i - \mu_n)^2
+  &= M_{2,n-1} + (n-1)\frac{\delta_{1,n}^2}{n^2} + \frac{(n-1)^2}{n^2}\delta_{1,n}^2 \\
+  &= M_{2,n-1} + \frac{(n-1) + (n-1)^2}{n^2}\,\delta_{1,n}^2 \\
+  &= M_{2,n-1} + \frac{(n-1)n}{n^2}\,\delta_{1,n}^2
+   = M_{2,n-1} + \frac{n-1}{n}\,\delta_{1,n}^2 \\
+  &= M_{2,n-1} + \delta_{1,n}\,\delta_{2,n}
+   = M_{2,n},
+\end{align*}
+encerrando a demonstração.
+\end{demonstracao}
+
+Ao término da janela de \SI{1,0}{\second}, o estimador calcula a variância não
+enviesada de cada eixo do giroscópio $j \in \{1,2,3\}$ por $\hat{\sigma}_j^2 =
+\frac{M_{2,n,j}}{n - 1}$. A Fase~1 aprova o repouso se e somente se:
+\begin{equation}
+  \label{eq:cap3_fase1_criterio}
+  \max_{j \in \{1,2,3\}} \hat{\sigma}_j^2 < 10^{-4}\,\si{\radian\squared\per\second\squared},
+\end{equation}
+correspondendo a um desvio padrão máximo inferior a $\SI{0,01}{\radian\per\second}$
+($\approx \SI{0,57}{\dps}$). Caso a condição \eqref{eq:cap3_fase1_criterio} seja
+violada (por exemplo, se o operador tocou o robô ao soltá-lo), o algoritmo
+executa automaticamente uma segunda tentativa antes de retornar erro de estado.
+Aprovado o repouso, a média recursiva do giroscópio fornece o vetor de
+\textit{bias} estacionário $\vetBiasGyro = [\mu_{n,1},\,\mu_{n,2},\,\mu_{n,3}]\transp$,
+enquanto a média do acelerômetro $\bar{\mat{a}}_0 = \frac{1}{n}\sum_{i=1}^n \vet{a}_{\mathrm{chip}}[i]$
+(verificada na faixa física $\norma{\bar{\mat{a}}_0}_2 \in [7{,}5;\, 12{,}5]\,\si{\metre\per\second\squared}$)
+define simultaneamente a aceleração gravitacional local e o terceiro versor da
+base do corpo no referencial da IMU:
+\begin{equation}
+  \label{eq:cap3_fase1_zb}
+  \glocal = \norma{\bar{\mat{a}}_0}_2, \qquad
+  \hat{\vet{z}}_b^{(\mathcal{I})} = \frac{\bar{\mat{a}}_0}{\glocal}.
+\end{equation}
+Observe-se que em repouso sobre um plano horizontal, um acelerômetro MEMS mede a
+força específica $\mat{f} = -\vet{g}$ associada à reação normal de sustentação do
+piso para cima; portanto, $\bar{\mat{a}}_0 / \norma{\bar{\mat{a}}_0}_2$ aponta
+exatamente na direção e sentido de $+\hat{\vet{z}}_b$.
+
+% ==============================================================================
+\section{Fase 2: Descoberta de \texorpdfstring{$+\hat{\vet{x}}_b$}{+x\_b} por Pulso Linear e Ortonormalização em \texorpdfstring{$\SOthree$}{SO(3)}}
+\label{sec:cap3_fase2_pulso_so3}
+% ==============================================================================
+
+Conhecido apenas $\hat{\vet{z}}_b^{(\mathcal{I})}$, o plano horizontal do chassi
+está determinado, mas seu azimute de montagem em torno do eixo vertical permanece
+desconhecido. Na Fase~2 (\texttt{prv\_phase2\_linear\_pulse}), o robô executa um
+pulso translacional ida e volta de $\pm\SI{50,0}{\milli\metre}$ com perfil
+trapezoidal suave (velocidade limite \SI{260}{\milli\metre\per\second} e
+aceleração limite \SI{1600}{\milli\metre\per\second\squared}) sob controle de
+trim diferencial para preservar trajetória retilínea. Se o sensor infravermelho
+frontal detectar obstáculo abaixo de \SI{65,0}{\milli\metre}, o pulso inicia
+em marcha à ré ($-\SI{50,0}{\milli\metre}$) para retornar à origem, contando
+ainda com trava de emergência frontal em \SI{42,0}{\milli\metre}.
+
+Em cada instante de chegada de uma amostra inercial (\SI{400}{\hertz}), a
+diferença $\vet{\Delta a}[k] = \vet{a}_{\mathrm{chip}}[k] - \bar{\mat{a}}_0$
+elimina o vetor gravidade estática, e a remoção da projeção vertical isola a
+aceleração exclusivamente contida no plano do piso:
+\begin{equation}
+  \label{eq:cap3_a_horiz}
+  \vet{a}_{\mathrm{horiz}}[k]
+  = \vet{\Delta a}[k] - \prodint{\vet{\Delta a}[k]}{\hat{\vet{z}}_b^{(\mathcal{I})}}\,\hat{\vet{z}}_b^{(\mathcal{I})}.
+\end{equation}
+Paralelamente, a diferenciação da velocidade média das rodas nos encoders fornece
+a aceleração escalar de referência em unidades SI:
+\begin{equation}
+  \label{eq:cap3_a_enc}
+  a_{\mathrm{enc}}[k] = 10^{-3}\,\frac{v_{\mathrm{enc}}[k] - v_{\mathrm{enc}}[k-1]}{\Delta t_k}
+  \quad \left(\si{\metre\per\second\squared}\right),
+\end{equation}
+em que $v_{\mathrm{enc}} = \frac{1}{2}(v_L + v_R)$. Como a diferenciação numérica
+\eqref{eq:cap3_a_enc} amplifica ruído de quantização dos encoders e o
+acelerômetro MEMS apresenta vibração mecânica de alta frequência proveniente das
+engrenagens N20, ambos os sinais são processados pelo \emph{mesmo} filtro IIR
+passa-baixas de primeira ordem com frequência de corte $f_c = \SI{15,0}{\hertz}$:
+\begin{equation}
+  \label{eq:cap3_iir_15hz}
+  \alpha_{\mathrm{LPF}} = \frac{2\pi f_c \Delta t}{1 + 2\pi f_c \Delta t}, \qquad
+  y[k] = y[k-1] + \alpha_{\mathrm{LPF}}\left(u[k] - y[k-1]\right).
+\end{equation}
+Na sequência, acumula-se o vetor de correlação cruzada de atraso zero:
+\begin{equation}
+  \label{eq:cap3_corr_dx}
+  \vet{d}_x = \sum_{k=1}^{K} a_{\mathrm{enc,LPF}}[k]\,\vet{a}_{\mathrm{horiz,LPF}}[k] \in \R^3.
+\end{equation}
+
+\begin{proposicao}{Cancelamento do Atraso de Fase Relativo na Correlação IIR}{cancelamento-atraso-iir}
+Sejam $a_{\mathrm{enc}}[k]$ e $\vet{a}_{\mathrm{horiz}}[k] = a_{\mathrm{real}}[k]\,\hat{\vet{x}}_b^{(\mathcal{I})} + \vet{\eta}[k]$
+sinais processados por um filtro IIR causal idêntico de função de transferência
+$H_{\mathrm{LPF}}(z) = \frac{\alpha_{\mathrm{LPF}}}{1 - (1 - \alpha_{\mathrm{LPF}})z^{-1}}$
+(com passo médio $\Delta t$ aproximadamente uniforme e ruído $\vet{\eta}[k]$
+descorrelacionado de $a_{\mathrm{enc}}$). Embora cada canal sofra um atraso de
+grupo não nulo $\tau_g(\Omega) > 0$, a correlação cruzada \eqref{eq:cap3_corr_dx}
+apresenta \textbf{atraso de fase relativo identicamente nulo} entre os dois
+canais e alinha-se positivamente a $+\hat{\vet{x}}_b^{(\mathcal{I})}$.
+\end{proposicao}
+
+\begin{demonstracao}
+Assuma sinais de energia finita estendidos por zero fora do intervalo amostral
+$[1, K]$ com passo nominal $\Delta t$. Pelo Teorema de Parseval--Plancherel para
+a transformada de Fourier de tempo discreto (DTFT), o produto interno temporal
+\eqref{eq:cap3_corr_dx} reescreve-se no domínio da frequência normalizada $\omega
+= \Omega\Delta t \in [-\pi, \pi]$ como:
+\[
+  \vet{d}_x
+  = \sum_{k=-\infty}^{\infty} a_{\mathrm{enc,LPF}}[k]\,\vet{a}_{\mathrm{horiz,LPF}}[k]
+  = \frac{1}{2\pi}\int_{-\pi}^{\pi} A_{\mathrm{enc,LPF}}(e^{j\omega})\,\vet{A}_{\mathrm{horiz,LPF}}^{*}(e^{j\omega})\,\mathrm{d}\omega.
+\]
+Como ambos os canais atravessam o mesmo sistema linear invariante no tempo
+$H_{\mathrm{LPF}}(e^{j\omega}) = \absval{H_{\mathrm{LPF}}(e^{j\omega})} e^{j\phi(\omega)}$,
+tem-se $A_{\mathrm{enc,LPF}}(e^{j\omega}) = H_{\mathrm{LPF}}(e^{j\omega}) A_{\mathrm{enc}}(e^{j\omega})$
+e $\vet{A}_{\mathrm{horiz,LPF}}^{*}(e^{j\omega}) = H_{\mathrm{LPF}}^{*}(e^{j\omega}) \vet{A}_{\mathrm{horiz}}^{*}(e^{j\omega})$.
+Substituindo no integrando:
+\begin{align*}
+  A_{\mathrm{enc,LPF}}(e^{j\omega})\,\vet{A}_{\mathrm{horiz,LPF}}^{*}(e^{j\omega})
+  &= H_{\mathrm{LPF}}(e^{j\omega})\,H_{\mathrm{LPF}}^{*}(e^{j\omega})\,A_{\mathrm{enc}}(e^{j\omega})\,\vet{A}_{\mathrm{horiz}}^{*}(e^{j\omega}) \\
+  &= \absval{H_{\mathrm{LPF}}(e^{j\omega})}^2 A_{\mathrm{enc}}(e^{j\omega})\,\vet{A}_{\mathrm{horiz}}^{*}(e^{j\omega}).
+\end{align*}
+A resposta cruzada efetiva $\absval{H_{\mathrm{LPF}}(e^{j\omega})}^2 \in \R_{\ge 0}$
+possui fase identicamente igual a zero em todo o espectro $\omega \in [-\pi, \pi]$:
+os deslocamentos de fase $+\phi(\omega)$ e $-\phi(\omega)$ cancelam-se
+exatamente. Consequentemente, se apenas o acelerômetro fosse filtrado (ou se os
+filtros possuíssem frequências de corte distintas), restaria um fator complexo
+$e^{j(\phi_1(\omega) - \phi_2(\omega))}$ que atenuaria o produto interno em
+regimes oscilatórios de aceleração e frenagem. Aqui, pelo contrário,
+$A_{\mathrm{enc}}(e^{j\omega}) \approx A_{\mathrm{real}}(e^{j\omega})$ e
+$\vet{A}_{\mathrm{horiz}}^{*}(e^{j\omega}) \approx A_{\mathrm{real}}^{*}(e^{j\omega})\hat{\vet{x}}_b^{(\mathcal{I})}$,
+donde:
+\[
+  \vet{d}_x
+  \approx \left(\frac{1}{2\pi}\int_{-\pi}^{\pi} \absval{H_{\mathrm{LPF}}(e^{j\omega})}^2 \absval{A_{\mathrm{real}}(e^{j\omega})}^2\,\mathrm{d}\omega\right) \hat{\vet{x}}_b^{(\mathcal{I})},
+\]
+cujo escalar multiplicativo é estritamente positivo para qualquer pulso não
+nulo, recuperando diretamente a direção e o sentido de $+\hat{\vet{x}}_b^{(\mathcal{I})}$.
+\end{demonstracao}
+
+Após verificar energia mínima de correlação ($\norma{\vet{d}_x}_2 \ge 10^{-3}$),
+o firmware constrói uma tríade ortonormal dextrógira por ortonormalização de
+Gram--Schmidt seguida de produto vetorial:
+\begin{align}
+  \vet{x}_{\mathrm{ort}} &= \vet{d}_x - \prodint{\vet{d}_x}{\hat{\vet{z}}_b^{(\mathcal{I})}}\,\hat{\vet{z}}_b^{(\mathcal{I})}, &
+  \hat{\vet{x}}_b^{\prime} &= \frac{\vet{x}_{\mathrm{ort}}}{\norma{\vet{x}_{\mathrm{ort}}}_2}, \label{eq:cap3_gs_x} \\
+  \hat{\vet{y}}_b^{(\mathcal{I})} &= \frac{\hat{\vet{z}}_b^{(\mathcal{I})} \times \hat{\vet{x}}_b^{\prime}}{\norma{\hat{\vet{z}}_b^{(\mathcal{I})} \times \hat{\vet{x}}_b^{\prime}}_2}, &
+  \hat{\vet{x}}_b^{(\mathcal{I})} &= \frac{\hat{\vet{y}}_b^{(\mathcal{I})} \times \hat{\vet{z}}_b^{(\mathcal{I})}}{\norma{\hat{\vet{y}}_b^{(\mathcal{I})} \times \hat{\vet{z}}_b^{(\mathcal{I})}}_2}, \label{eq:cap3_gs_yz}
+\end{align}
+montando $\RimuToBody$ na forma \eqref{eq:cap3_r_imu_to_body}.
+
+\begin{proposicao}{Pertencimento Estrito de $\RimuToBody$ a $\SOthree$}{gram-schmidt-so3}
+A matriz $\RimuToBody$ construída pelas etapas \eqref{eq:cap3_gs_x}--\eqref{eq:cap3_gs_yz}
+e \eqref{eq:cap3_r_imu_to_body} pertence estritamente ao grupo $\SOthree$, ou
+seja, satisfaz $\RimuToBody\transp\RimuToBody = \identidade{3}$ e $\detmat{\RimuToBody} = +1$.
+\end{proposicao}
+
+\begin{demonstracao}
+Por construção da Fase~1 \eqref{eq:cap3_fase1_zb}, tem-se $\norma{\hat{\vet{z}}_b^{(\mathcal{I})}}_2 = 1$.
+Na etapa \eqref{eq:cap3_gs_x}, o produto interno $\prodint{\vet{x}_{\mathrm{ort}}}{\hat{\vet{z}}_b^{(\mathcal{I})}}
+= \prodint{\vet{d}_x}{\hat{\vet{z}}_b^{(\mathcal{I})}} - \prodint{\vet{d}_x}{\hat{\vet{z}}_b^{(\mathcal{I})}}\norma{\hat{\vet{z}}_b^{(\mathcal{I})}}_2^2 = 0$
+garante ortogonalidade entre $\hat{\vet{x}}_b^{\prime}$ e $\hat{\vet{z}}_b^{(\mathcal{I})}$.
+Como $\hat{\vet{y}}_b^{(\mathcal{I})}$ é proporcional ao produto vetorial de dois
+vetores unitários ortogonais, vale $\prodint{\hat{\vet{y}}_b^{(\mathcal{I})}}{\hat{\vet{z}}_b^{(\mathcal{I})}} = 0$
+e $\norma{\hat{\vet{y}}_b^{(\mathcal{I})}}_2 = 1$. Finalmente, a etapa
+\eqref{eq:cap3_gs_yz} define $\hat{\vet{x}}_b^{(\mathcal{I})}$ como o produto
+vetorial unitário entre $\hat{\vet{y}}_b^{(\mathcal{I})}$ e $\hat{\vet{z}}_b^{(\mathcal{I})}$,
+assegurando ortogonalidade mútua perfeita ($\hat{\vet{x}}_b^{(\mathcal{I})} \perp \hat{\vet{y}}_b^{(\mathcal{I})}$
+e $\hat{\vet{x}}_b^{(\mathcal{I})} \perp \hat{\vet{z}}_b^{(\mathcal{I})}$)
+mesmo na presença de arredondamentos \texttt{float32} ocorridos em
+\eqref{eq:cap3_gs_x}. Logo, as linhas de $\RimuToBody$ formam uma base
+ortonormal de $\R^3$, implicando $\RimuToBody\RimuToBody\transp = \identidade{3}$,
+que em dimensão finita equivale a $\RimuToBody\transp\RimuToBody = \identidade{3}$.
+
+Quanto ao determinante, usando o produto misto sobre as colunas de
+$\RimuToBody\transp = [\hat{\vet{x}}_b^{(\mathcal{I})},\,\hat{\vet{y}}_b^{(\mathcal{I})},\,\hat{\vet{z}}_b^{(\mathcal{I})}]$:
+\[
+  \detmat{\RimuToBody}
+  = \detmat{\RimuToBody\transp}
+  = \prodint{\hat{\vet{x}}_b^{(\mathcal{I})}}{\hat{\vet{y}}_b^{(\mathcal{I})} \times \hat{\vet{z}}_b^{(\mathcal{I})}}
+  = \prodint{\hat{\vet{x}}_b^{(\mathcal{I})}}{\hat{\vet{x}}_b^{(\mathcal{I})}}
+  = \norma{\hat{\vet{x}}_b^{(\mathcal{I})}}_2^2
+  = +1,
+\]
+pois $\hat{\vet{y}}_b^{(\mathcal{I})} \perp \hat{\vet{z}}_b^{(\mathcal{I})}$ e
+ambos são unitários, donde $\norma{\hat{\vet{y}}_b^{(\mathcal{I})} \times \hat{\vet{z}}_b^{(\mathcal{I})}}_2 = 1$.
+\end{demonstracao}
+
+Adicionalmente, o firmware impõe validação defensiva em \texttt{imu\_auto\_calib\_set\_active}
+rejeitando qualquer matriz com $\absval{\detmat{\RimuToBody} - 1} > \num{0,05}$.
+
+% ==============================================================================
+\section{Fase 3: Braço de Alavanca \texorpdfstring{$\vetrIMU$}{r\_imu} via OLS Ortogonal e Bitola Efetiva}
+\label{sec:cap3_fase3_leverarm_ols}
+% ==============================================================================
+
+Com $\RimuToBody$ e $\vetBiasGyro$ calibrados, a Fase~3
+(\texttt{prv\_phase3\_inplace\_rotation}) comanda uma rotação estacionária
+(\textit{in-place}) de $+\SI{90}{\deg}$ ($\pi/2\,\si{\radian}$) seguida do
+retorno a $0\,\si{\radian}$. Um controlador auxiliar de translação mantém o
+deslocamento acumulado e a velocidade linear do centro do eixo próximos de zero,
+impondo $\accelCM \approx \zeros$ na equação \eqref{eq:cap3_transporte_planar_matriz}.
+Sob essa condição de rotação pura, toda aceleração medida pela IMU no plano
+horizontal provém exclusivamente dos termos de transporte rotacional
+proporcionais ao vetor alavanca desconhecido $\vetrIMU = [r_x,\, r_y,\, 0]\transp$.
+
+Para obter a aceleração angular $\alphaz = \dot{\omega}_z$ sem amplificar ruído
+bruto nem introduzir defasagem temporal em relação aos canais do acelerômetro,
+o algoritmo armazena cinco amostras consecutivas de $\omega_{b,z}$, $a_{b,x}$,
+$a_{b,y}$ e $\Delta t$ em janelas deslizantes $[0..4]$ e aplica o filtro
+derivador quadrático de Savitzky--Golay de \num{5} pontos \cite{savitzky_1964},
+demonstrado integralmente no \teoref{sg-5pts} do \apendref{deducoes}:
+\begin{equation}
+  \label{eq:cap3_sg_fase3}
+  \hat{\alpha}_z[k-2]
+  = \frac{-2\,\omega_z[k-4] - \omega_z[k-3] + \omega_z[k-1] + 2\,\omega_z[k]}{10\,\overline{\Delta t}},
+  \qquad
+  \overline{\Delta t} = \frac{1}{5}\sum_{j=0}^{4} \Delta t[k-j].
+\end{equation}
+Conforme provado na \propref{sg-espectro} (\apendref{deducoes}), quando
+$\hat{\alpha}_z[k-2]$ é pareado exatamente às amostras centrais $\omega_z[k-2]$,
+$a_{b,x}[k-2]$ e $a_{b,y}[k-2]$ armazenadas no índice \texttt{[2]} do
+\textit{buffer}, o atraso de grupo relativo entre a derivada angular e os sinais
+inerciais é \textbf{identicamente nulo}.
+
+Substituindo $\accelCM = \zeros$ em \eqref{eq:cap3_transporte_planar_matriz} para
+cada instante central válido $m = k - 2$, resulta o sistema linear sobredeterminado
+nas incógnitas $\vet{r} = [r_x,\, r_y]\transp \in \R^2$:
+\begin{equation}
+  \label{eq:cap3_ols_modelo}
+  \underbrace{\begin{bmatrix}
+    -\omega_z[m]^2 & -\hat{\alpha}_z[m] \\
+     \hat{\alpha}_z[m] & -\omega_z[m]^2
+  \end{bmatrix}}_{\mat{H}_m}
+  \begin{bmatrix} r_x \\ r_y \end{bmatrix}
+  =
+  \underbrace{\begin{bmatrix} a_{b,x}[m] \\ a_{b,y}[m] \end{bmatrix}}_{\vet{y}_m},
+  \qquad m \in \mathcal{M}.
+\end{equation}
+Empilhando as $M = \absval{\mathcal{M}}$ observações em $\mat{H} \in \R^{2M\times 2}$
+e $\vet{y} \in \R^{2M}$, o estimador de Mínimos Quadrados Ordinários (OLS)
+minimiza $\norma{\vet{y} - \mat{H}\vet{r}}_2^2$ pelas equações normais
+$\left(\mat{H}\transp\mat{H}\right)\hat{\vet{r}} = \mat{H}\transp\vet{y}$. A
+estrutura antissimétrica-escalar de cada bloco $\mat{H}_m$ confere a esse
+problema uma propriedade numérica notável, estabelecida no teorema seguinte.
+
+\begin{teorema}{Diagonalidade Exata da Matriz Normal e Condicionamento Unitário no OLS de $\vetrIMU$}{diagonalidade-ols-leverarm}
+Seja $\mat{H} \in \R^{2M\times 2}$ a matriz regressora empilhada dos blocos
+$\mat{H}_m$ definidos em \eqref{eq:cap3_ols_modelo} sobre um conjunto finito de
+amostras $\mathcal{M}$ com excitação angular não nula $D = \sum_{m \in \mathcal{M}}
+\left(\omega_z[m]^4 + \hat{\alpha}_z[m]^2\right) > 0$. Então:
+\begin{enumerate}
+  \item A matriz normal é exatamente um múltiplo escalar da identidade:
+    \begin{equation}
+      \label{eq:cap3_hth_diag}
+      \mat{H}\transp\mat{H}
+      = \left[\sum_{m \in \mathcal{M}} \left(\omega_z[m]^4 + \hat{\alpha}_z[m]^2\right)\right]\identidade{2}
+      = D\,\identidade{2};
+    \end{equation}
+  \item O número de condicionamento espectral é $\kappa_2(\mat{H}\transp\mat{H}) = 1$ (condicionamento ótimo absoluto);
+  \item A estimativa OLS fechada de $(\hat{r}_x, \hat{r}_y)$ reduz-se a três acumuladores escalares:
+    \begin{align}
+      \label{eq:cap3_r_ols_fechado}
+      \hat{r}_x &= \frac{\sum_{m \in \mathcal{M}}\left(-\omega_z[m]^2\,a_{b,x}[m] + \hat{\alpha}_z[m]\,a_{b,y}[m]\right)}{D}, \nonumber \\
+      \hat{r}_y &= \frac{\sum_{m \in \mathcal{M}}\left(-\hat{\alpha}_z[m]\,a_{b,x}[m] - \omega_z[m]^2\,a_{b,y}[m]\right)}{D}.
+    \end{align}
+\end{enumerate}
+\end{teorema}
+
+\begin{demonstracao}
+Escrevendo $\mat{H} = [\mat{H}_1\transp,\dots,\mat{H}_M\transp]\transp$ e
+$\vet{y} = [\vet{y}_1\transp,\dots,\vet{y}_M\transp]\transp$, o produto normal
+decompõe-se aditivamente como $\mat{H}\transp\mat{H} = \sum_{m \in \mathcal{M}} \mat{H}_m\transp\mat{H}_m$.
+Calculando explicitamente cada bloco $2\times 2$:
+\begin{align*}
+  \mat{H}_m\transp\mat{H}_m
+  &= \begin{bmatrix} -\omega_z[m]^2 & \hat{\alpha}_z[m] \\ -\hat{\alpha}_z[m] & -\omega_z[m]^2 \end{bmatrix}
+     \begin{bmatrix} -\omega_z[m]^2 & -\hat{\alpha}_z[m] \\ \hat{\alpha}_z[m] & -\omega_z[m]^2 \end{bmatrix} \\
+  &= \begin{bmatrix}
+       \omega_z[m]^4 + \hat{\alpha}_z[m]^2 &
+       \omega_z[m]^2\hat{\alpha}_z[m] - \hat{\alpha}_z[m]\omega_z[m]^2 \\[4pt]
+       \hat{\alpha}_z[m]\omega_z[m]^2 - \omega_z[m]^2\hat{\alpha}_z[m] &
+       \hat{\alpha}_z[m]^2 + \omega_z[m]^4
+     \end{bmatrix} \\
+  &= \left(\omega_z[m]^4 + \hat{\alpha}_z[m]^2\right)\identidade{2}.
+\end{align*}
+Os elementos fora da diagonal anulam-se identicamente em cada instante $m$ por
+ortogonalidade entre as duas colunas de $\mat{H}_m$. Somando sobre $\mathcal{M}$,
+obtém-se \eqref{eq:cap3_hth_diag}. Como todos os autovalores de $D\,\identidade{2}$
+são iguais a $\lambda_1 = \lambda_2 = D > 0$, o número de condicionamento na
+norma espectral vale $\kappa_2(\mat{H}\transp\mat{H}) = \lambda_{\max} / \lambda_{\min}
+= D / D = 1$, demonstrando o item~2 e provando que os estimadores de $r_x$ e
+$r_y$ são completamente desacoplados.
+
+Para o item~3, computa-se o vetor do lado direito $\mat{H}\transp\vet{y} = \sum_{m\in\mathcal{M}} \mat{H}_m\transp\vet{y}_m$:
+\[
+  \mat{H}_m\transp\vet{y}_m
+  = \begin{bmatrix} -\omega_z[m]^2 & \hat{\alpha}_z[m] \\ -\hat{\alpha}_z[m] & -\omega_z[m]^2 \end{bmatrix}
+    \begin{bmatrix} a_{b,x}[m] \\ a_{b,y}[m] \end{bmatrix}
+  = \begin{bmatrix}
+      -\omega_z[m]^2 a_{b,x}[m] + \hat{\alpha}_z[m] a_{b,y}[m] \\
+      -\hat{\alpha}_z[m] a_{b,x}[m] - \omega_z[m]^2 a_{b,y}[m]
+    \end{bmatrix}.
+\]
+Multiplicando por $\left(\mat{H}\transp\mat{H}\right)\inv = \frac{1}{D}\identidade{2}$,
+resultam exatamente as expressões analíticas \eqref{eq:cap3_r_ols_fechado}.
+\end{demonstracao}
+
+No firmware (\texttt{imu\_auto\_calib.c}), sempre que $D > \SI{1,0}{}$, os
+valores \eqref{eq:cap3_r_ols_fechado} são acumulados em dupla precisão e
+limitados ao envelope geométrico físico do chassi ($[-0{,}08;\, +0{,}08]\,\si{\metre}$)
+com $r_z = \SI{0,0}{\metre}$. Concomitantemente, a Fase~3 confronta a velocidade
+angular integrada do giroscópio calibrado contra a estimativa diferencial dos
+encoders $\omega_{\mathrm{enc}} = (v_R - v_L)/b_{\mathrm{nom}}$ para validar a
+polaridade ($\sum \omega_z \omega_{\mathrm{enc}} \ge 0$) e recalibrar a bitola
+efetiva $b_{\mathrm{bitola}}$ das rodas \cite{siegwart_2011}. Como a velocidade
+angular verdadeira impõe $\omega_{\mathrm{enc}}\,b_{\mathrm{nom}} = v_R - v_L =
+\omega_z\,b_{\mathrm{real}}$ em ausência de escorregamento, integrando os valores
+absolutos ao longo da manobra (exigindo $\int\absval{\omega_z}\mathrm{d}t > \SI{1,2}{\radian}$
+e $\int\absval{\omega_{\mathrm{enc}}}\mathrm{d}t > \SI{0,5}{\radian}$) obtém-se a
+estimativa saturada em $\pm\SI{15}{\percent}$:
+\begin{equation}
+  \label{eq:cap3_calib_bitola}
+  \hat{b}_{\mathrm{bitola}}
+  = \sat{b_{\mathrm{nom}} \cdot \frac{\sum_k \absval{\omega_{\mathrm{enc}}[k]}\,\Delta t_k}{\sum_k \absval{\omega_z[k]}\,\Delta t_k}}{0{,}85\,b_{\mathrm{nom}}}{1{,}15\,b_{\mathrm{nom}}}.
+\end{equation}
+
+% ==============================================================================
+\section{Fase 4: Ajuste Não Linear das Curvas Ópticas IR e Estrutura \texorpdfstring{\texttt{calib\_blob\_t}}{calib\_blob\_t}}
+\label{sec:cap3_fase4_gauss_newton}
+% ==============================================================================
+
+Cada sensor infravermelho \texttt{APDS-9960} \cite{broadcom_apds9960_2015}
+fornece duas contagens digitais no barramento \textnormal{I\textsuperscript{2}C}:
+a leitura de proximidade refletida $\Praw \in \{0,\dots,255\}$ (\texttt{PDATA})
+e a leitura de iluminância ambiente no canal claro $\Craw$ (\texttt{CDATA}).
+De acordo com a lei radiométrica de decaimento espacial com deslocamento óptico
+do encapsulamento ($d_0$), ruído escuro ($c_{\mathrm{offset}}$), acoplamento de
+luz ambiente ($k_{\mathrm{amb}}\Craw$) e reflexão parasita interna na janela do
+chassi ($\Pxtalk$), o modelo físico direto definido em \texttt{calib\_types.h} é:
+\begin{equation}
+  \label{eq:cap3_ir_direto}
+  P_{\mathrm{est}}(d;\,\vet{\theta})
+  = \frac{\alpha}{(d + d_0)^{\beta}} + c_{\mathrm{offset}} + k_{\mathrm{amb}}\,\Craw + \Pxtalk,
+\end{equation}
+cujo modelo inverso utilizado em tempo real pela função
+\texttt{imu\_auto\_calib\_eval\_ir\_mm} (e replicado em \texttt{drv\_apds9960.c})
+recupera a distância da face do sensor até a parede por:
+\begin{align}
+  \label{eq:cap3_ir_inverso}
+  \Peff &= \max\!\left(\Praw - c_{\mathrm{offset}} - k_{\mathrm{amb}}\,\Craw - \Pxtalk,\ 0{,}5\right), \nonumber \\
+  d &= \clip{\left(\frac{\alpha}{\Peff}\right)^{1/\beta} - d_0}{\SI{8,0}{\milli\metre}}{\SI{220,0}{\milli\metre}}.
+\end{align}
+
+Na Fase~4 (\texttt{prv\_phase4\_ir\_curves}), a calibração distingue o canal
+frontal — que dispõe de dados dinâmicos coletados ao longo do deslocamento
+$s_i \in [s_{\min}, s_{\max}]$ da Fase~2 (até \num{256} triplas $(s_i, P_{\mathrm{raw},i},
+C_{\mathrm{raw},i})$) — dos canais laterais, que aproveitam as médias estáticas
+acumuladas na célula inicial durante o repouso da Fase~1.
+
+\paragraph{Canal frontal via Gauss--Newton amortecido (Levenberg--Marquardt).}
+Havendo parede frontal válida na pista ($\ge 12$ amostras, excursão $s_{\max} -
+s_{\min} > \SI{20,0}{\milli\metre}$, excursão de contagem $\ge 12$, crescimento de
+sinal $P_2 > 1{,}15\,P_1$ e ausência de saturação $P_{\max} < 252$), o algoritmo
+estima primeiramente a distância de referência desconhecida $d_{\mathrm{ref}}$ na
+origem da manobra por inversão aproximada da lei do inverso do quadrado
+($\beta \approx 2$). Sendo $P_1, P_2$ os sinais líquidos nas posições extremas
+$s_{\min}$ e $s_{\max}$, a razão $\rho = \sqrt{P_2 / P_1} \approx (D_{\mathrm{est}} - s_{\min})/(D_{\mathrm{est}} - s_{\max})$
+fornece $D_{\mathrm{est}} = \frac{\rho\,s_{\max} - s_{\min}}{\max(\rho - 1,\, 0{,}05)}$ e
+$d_{\mathrm{ref}} = \clip{D_{\mathrm{est}} - d_0}{20}{200}\,\si{\milli\metre}$,
+mapeando cada amostra à distância $d_i = d_{\mathrm{ref}} - s_i$.
+
+Fixando os parâmetros secundários $(d_0, k_{\mathrm{amb}}, \Pxtalk)$, define-se o
+vetor de parâmetros a ajustar $\vet{\theta} = [\alpha,\, \beta,\, c_{\mathrm{offset}}]\transp \in \R^3$,
+a saída compensada $y_i = P_{\mathrm{raw},i} - k_{\mathrm{amb}} C_{\mathrm{raw},i} - \Pxtalk$
+e o modelo predito $f(d_i;\,\vet{\theta}) = \alpha\,(d_i + d_0)^{-\beta} + c_{\mathrm{offset}}$.
+Deseja-se minimizar o funcional não linear de soma dos quadrados dos resíduos
+$r_i(\vet{\theta}) = y_i - f(d_i;\,\vet{\theta})$:
+\begin{equation}
+  \label{eq:cap3_ir_objetivo}
+  \min_{\vet{\theta}\in\R^3} \frac{1}{2}\sum_{i=1}^{N} r_i(\vet{\theta})^2.
+\end{equation}
+Linearizando $f(d_i;\,\vet{\theta})$ por expansão de Taylor de primeira ordem em
+torno da iterada $\vet{\theta}^{(t)}$, calcula-se analiticamente a linha $\vet{J}_i \in \R^{1\times 3}$
+da matriz jacobiana $\mat{J} \in \R^{N\times 3}$ com $u_i = d_i + d_0$:
+\begin{equation}
+  \label{eq:cap3_ir_jacobiana}
+  \vet{J}_i = \nabla_{\vet{\theta}}\transp f(d_i;\,\vet{\theta})
+  = \begin{bmatrix}
+      \dfrac{\partial f}{\partial \alpha} &
+      \dfrac{\partial f}{\partial \beta} &
+      \dfrac{\partial f}{\partial c_{\mathrm{offset}}}
+    \end{bmatrix}
+  = \begin{bmatrix}
+      u_i^{-\beta} &
+     -\alpha\,u_i^{-\beta}\ln(u_i) &
+      1
+    \end{bmatrix},
+\end{equation}
+onde se empregou a identidade $\frac{\partial}{\partial\beta}(u_i^{-\beta}) =
+\frac{\partial}{\partial\beta}\exp(-\beta\ln u_i) = -u_i^{-\beta}\ln(u_i)$.
+Como a matriz de Gauss--Newton $\mat{H} = \mat{J}\transp\mat{J} = \sum_i \vet{J}_i\transp\vet{J}_i$
+pode apresentar mau condicionamento entre $\alpha$ (ordem $10^5$) e $\beta$
+(ordem $10^0$), aplica-se a regularização diagonal de Levenberg--Marquardt com
+fator de amortecimento $\lambda_{\mathrm{LM}} = 10^{-2}$ \cite{nocedal_2006}:
+\begin{equation}
+  \label{eq:cap3_ir_lm}
+  \left[\mat{H} + \lambda_{\mathrm{LM}}\left(\identidade{3} + \diag{\mat{H}}\right)\right]\Delta\vet{\theta}
+  = \mat{J}\transp\vet{r},
+  \qquad
+  \vet{\theta}^{(t+1)} = \Pi_{\Theta}\!\left(\vet{\theta}^{(t)} + \Delta\vet{\theta}\right),
+\end{equation}
+no qual o sistema linear $3\times 3$ é resolvido por eliminação gaussiana com
+pivoteamento parcial (\texttt{prv\_solve\_3x3}) durante \num{5} iterações e
+$\Pi_{\Theta}$ projeta cada parâmetro nos intervalos admissíveis $\alpha \in
+[5000,\, 2\times 10^6]$, $\beta \in [1{,}2;\, 3{,}0]$ e $c_{\mathrm{offset}} \in
+[0,\, 40]$.
+
+\paragraph{Canais laterais e fallback seguro.}
+Para os canais esquerdo e direito, se a leitura estática na célula de largada
+indicar parede presente com baixa variância ($\bar{P} \in [20,\, 245]$ e
+$\operatorname{Var}(P) < 100$ para $\ge 20$ amostras), adota-se a distância
+nominal simétrica da célula padrão $d_{\mathrm{nom,side}} = \frac{1}{2}\freeGap - \Wside
+= \SI{82,5}{\milli\metre} - \SI{44,0}{\milli\metre} = \SI{38,5}{\milli\metre}$
+para ajustar $\alpha$ em \num{5} iterações de Gauss--Newton escalar regularizado
+(termo de Tikhonov $\rho_{\mathrm{reg}} = 10^{-6}$ em torno do valor \textit{a priori}
+$\alpha_0$). Caso qualquer sensor não possua parede próxima durante a partida,
+os parâmetros conservadores padrão ($\alpha = \num{160000}$, $\beta = \num{1,90}$,
+$c_{\mathrm{offset}} = \num{2,0}$, $d_0 = \SI{12,0}{\milli\metre}$, $k_{\mathrm{amb}} = \num{0,002}$,
+$\Pxtalk = \num{3,0}$) permanecem intactos como \textit{fallback} seguro.
+
+\begin{algoritmo}{Autocalibração Tridimensional em Quatro Fases (\texttt{imu\_auto\_calib\_run})}{auto-calib-4fases}
+\textbf{Entrada:} fluxos brutos \texttt{IMU\_RAW}, \texttt{ODOM\_RAW} e \texttt{IR\_DIST}; parâmetros nominais do chassi.\\
+\textbf{Saída:} estrutura \texttt{calib\_blob\_t} validada, ativa em RAM e gravada em NVS com CRC-32.
+\begin{enumerate}
+  \item \textbf{Fase 1 (Repouso \SI{1,0}{\second}):} acumular amostras IMU com recorrência de Welford \eqref{eq:cap3_welford_rec}; validar $\max_j \hat{\sigma}_j^2 < 10^{-4}\,\si{\radian\squared\per\second\squared}$; extrair $\vetBiasGyro$, $\glocal$ e $\hat{\vet{z}}_b^{(\mathcal{I})} = \bar{\mat{a}}_0 / \glocal$.
+  \item \textbf{Fase 2 (Pulso $\pm\SI{50}{\milli\metre}$):} acionar trajeto linear com trava IR frontal; filtrar $a_{\mathrm{enc}}$ e $\vet{a}_{\mathrm{horiz}}$ por IIR idêntico a \SI{15}{\hertz}; obter $\vet{d}_x$ \eqref{eq:cap3_corr_dx}; construir $\RimuToBody \in \SOthree$ via \eqref{eq:cap3_gs_x}--\eqref{eq:cap3_gs_yz}.
+  \item \textbf{Fase 3 (Giro $\pm\SI{90}{\deg}$):} derivar $\hat{\alpha}_z$ por Savitzky--Golay de 5 pontos no índice central \eqref{eq:cap3_sg_fase3}; estimar $(\hat{r}_x, \hat{r}_y)$ pelo OLS fechado \eqref{eq:cap3_r_ols_fechado}; calibrar bitola efetiva $\hat{b}_{\mathrm{bitola}}$ \eqref{eq:cap3_calib_bitola}.
+  \item \textbf{Fase 4 (Curvas IR):} ajustar $(\alpha,\beta,c_{\mathrm{offset}})$ do canal frontal via Gauss--Newton amortecido \eqref{eq:cap3_ir_lm} em \num{5} iterações e $\alpha$ dos canais laterais.
+  \item \textbf{Persistência:} validar $\glocal \in [7,\, 13]\,\si{\metre\per\second\squared}$ e $\absval{\detmat{\RimuToBody} - 1} \le \num{0,05}$, atualizar estado atômico protegido por \textit{spinlock} e gravar \texttt{calib\_blob\_t} na partição NVS.
+\end{enumerate}
+\end{algoritmo}
+
+Concluída a Fase~4, o bloco completo \texttt{calib\_blob\_t} — composto pela
+palavra mágica \texttt{0x4D4D4342} (\texttt{"MMCB"}), versão de \textit{layout},
+$\RimuToBody$, $\vetBiasGyro$, $\vetrIMU$, $\glocal$, curvas \texttt{ir[3]},
+$D_{\mathrm{roda}}$, $b_{\mathrm{bitola}}$, $\muFloor$ e soma de verificação
+\texttt{CRC-32} IEEE~802.3 — torna-se imediatamente disponível ao estimador de
+estado em \SI{1000}{\hertz} e é persistido em memória não volátil para
+inicializações futuras sem necessidade de recalibração.

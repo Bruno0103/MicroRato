@@ -1,0 +1,95 @@
+% ==============================================================================
+% metadados.tex — Metadados Institucionais e Bibliográficos do Tratado MicroRato
+% ==============================================================================
+% Projeto   : Micromouse MicroRato — X Torneio Universitário de Robótica (X TUR)
+% Instituição: Universidade Federal de Uberlândia (UFU)
+% Autor     : Bruno Soares Rodrigues
+% Norma     : ABNT NBR 14724:2011 (Elementos Pré-Textuais e Folha de Rosto)
+% Motor     : LuaLaTeX (UTF-8 nativo)
+% ==============================================================================
+% INSTRUÇÕES DE MANUTENÇÃO:
+% Este arquivo centraliza todos os campos variáveis da capa, folha de rosto,
+% resumos e metadados do arquivo PDF gerado pelo pacote hyperref.
+% Para personalizar o vínculo acadêmico específico do autor, edite a macro
+% \cursoautor abaixo. Este trabalho constitui um projeto pessoal independente,
+% razão pela qual não há declaração de orientador ou coorientador.
+% ==============================================================================
+
+% ------------------------------------------------------------------------------
+% 1. Identificação do Autor e Vínculo Institucional (Editável)
+% ------------------------------------------------------------------------------
+\newcommand{\autorprincipal}{Bruno Soares Rodrigues}
+\newcommand{\instituicaotrabalho}{Universidade Federal de Uberlândia (UFU)}
+
+% Macro editável para o curso ou unidade acadêmica do autor na UFU.
+% Exemplos de preenchimento:
+%   "Faculdade de Engenharia Elétrica (FEELT)"
+%   "Curso de Graduação em Engenharia Elétrica -- FEELT"
+%   "Curso de Graduação em Engenharia de Controle e Automação -- FEELT"
+%   "Curso de Graduação em Engenharia Mecatrônica -- FEMEC"
+\newcommand{\cursoautor}{Faculdade de Engenharia Elétrica (FEELT)}
+
+% ------------------------------------------------------------------------------
+% 2. Título, Subtítulo, Evento e Localidade
+% ------------------------------------------------------------------------------
+\newcommand{\titulotrabalho}{%
+  Projeto MicroRato: Arquitetura Teórico-Matemática, Estimação Sensorial,
+  Controle Adaptativo e Planejamento de Trajetórias para Robô Micromouse%
+}
+
+\newcommand{\subtitulotrabalho}{%
+  Fundamentação Analítica, Modelagem Dinâmica e Síntese de Software Embarcado
+  em Tempo Real sobre ESP32-WROVER-E para o X Torneio Universitário de
+  Robótica (X TUR 2026)%
+}
+
+\newcommand{\tituloestrangeirotrabalho}{%
+  MicroRato Project: Theoretical-Mathematical Architecture, State Estimation,
+  Adaptive Control, and Trajectory Planning for an Autonomous Micromouse Robot%
+}
+
+\newcommand{\eventotrabalho}{X Torneio Universitário de Robótica (X TUR 2026)}
+\newcommand{\cidadetrabalho}{Uberlândia, MG}
+\newcommand{\anotrabalho}{2026}
+
+% ------------------------------------------------------------------------------
+% 3. Natureza do Trabalho e Palavras-Chave (ABNT NBR 14724 e NBR 6028)
+% ------------------------------------------------------------------------------
+\newcommand{\tipodocumento}{Tratado Técnico-Científico de Engenharia}
+
+% Texto da mancha de natureza do trabalho na folha de rosto (recuo à direita).
+% Explicitamente configurado como projeto técnico pessoal sem orientador.
+\newcommand{\naturezatrabalho}{%
+  \tipodocumento{} referente à concepção, modelagem matemática, controle
+  embarcado e validação de sistemas do robô autônomo Micromouse
+  \textit{MicroRato}, desenvolvido de forma independente como projeto
+  pessoal vinculado à \cursoautor{} da \instituicaotrabalho{}, para
+  participação competitiva no \eventotrabalho{}.%
+}
+
+% Palavras-chave padronizadas conforme ABNT NBR 6028 (separadas por ponto)
+\newcommand{\palavraschavept}{%
+  Micromouse. Robótica móvel autônoma. Filtro de Kalman Estendido.
+  Controle adaptativo RLS. Lógica Fuzzy-PID. Planejamento de trajetórias.
+  Sistemas embarcados de tempo real. FreeRTOS. ESP32.%
+}
+
+\newcommand{\palavraschaveen}{%
+  Micromouse. Autonomous mobile robotics. Extended Kalman Filter.
+  RLS adaptive control. Fuzzy-PID control. Trajectory planning.
+  Real-time embedded systems. FreeRTOS. ESP32.%
+}
+
+% ------------------------------------------------------------------------------
+% 4. Integração Nativa com as Macros de Metadados da Classe abnTeX2
+% ------------------------------------------------------------------------------
+% Nota: Propositalmente NÃO invocamos \orientador{} nem \coorientador{}, pois
+% trata-se de projeto pessoal independente sem orientação formal.
+\titulo{\titulotrabalho}
+\tituloestrangeiro{\tituloestrangeirotrabalho}
+\autor{\autorprincipal}
+\instituicao{\instituicaotrabalho}
+\local{\cidadetrabalho}
+\data{\anotrabalho}
+\tipotrabalho{\tipodocumento}
+\preambulo{\naturezatrabalho}

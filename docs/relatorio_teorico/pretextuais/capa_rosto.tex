@@ -1,0 +1,82 @@
+% ==============================================================================
+% capa_rosto.tex — Capa e Folha de Rosto Conforme Norma ABNT NBR 14724:2011
+% ==============================================================================
+% Projeto   : Micromouse MicroRato (X TUR — UFU 2026)
+% Observação: Projeto pessoal independente SEM orientador acadêmico. A folha
+%             de rosto é diagramada explicitamente para omitir qualquer campo
+%             de orientação ou coorientação.
+% ==============================================================================
+
+% ------------------------------------------------------------------------------
+% 1. Capa (Elemento Externo Obrigatório — NBR 14724, Seção 4.1.1)
+% ------------------------------------------------------------------------------
+\hypersetup{pageanchor=false}
+\begin{capa}
+  \begin{center}
+    % Identificação institucional no topo da capa
+    {\large\textbf{\MakeUppercase{\instituicaotrabalho}}}\par
+    \vspace{0.25cm}
+    {\normalsize\MakeUppercase{\cursoautor}}\par
+    \vspace{0.20cm}
+    {\small\eventotrabalho}\par
+
+    \vspace{1.8cm}
+
+    % Nome completo do autor
+    {\large\textbf{\MakeUppercase{\autorprincipal}}}\par
+
+    \vfill
+
+    % Título principal e subtítulo em destaque tipográfico
+    {\Large\textbf{\MakeUppercase{\titulotrabalho}}}\par
+    \vspace{0.6cm}
+    {\normalsize\subtitulotrabalho}\par
+
+    \vfill
+
+    % Localidade e ano na borda inferior
+    {\large\textbf{\cidadetrabalho}}\par
+    {\large\textbf{\anotrabalho}}\par
+    \vspace*{0.8cm}
+  \end{center}
+\end{capa}
+\hypersetup{pageanchor=true}
+
+% ------------------------------------------------------------------------------
+% 2. Folha de Rosto (Elemento Obrigatório — NBR 14724, Seção 4.2.1.1)
+% ------------------------------------------------------------------------------
+\begin{folhaderosto}
+  \begin{center}
+    % Nome do autor no topo da folha de rosto
+    {\large\textbf{\MakeUppercase{\autorprincipal}}}\par
+
+    \vfill
+    \vfill
+
+    % Título e subtítulo centralizados na página
+    {\Large\textbf{\MakeUppercase{\titulotrabalho}}}\par
+    \vspace{0.5cm}
+    {\normalsize\subtitulotrabalho}\par
+
+    \vfill
+
+    % Mancha descritiva da natureza do trabalho deslocada para a metade direita
+    % Conforme NBR 14724: recuo aproximado de 8 cm a partir da margem esquerda,
+    % corpo em espaçamento simples entre linhas. Sem campo de orientador.
+    \hspace*{0.46\textwidth}%
+    \begin{minipage}{0.52\textwidth}
+      \SingleSpacing
+      \small
+      \naturezatrabalho
+    \end{minipage}
+    \par
+
+    \vfill
+    \vfill
+
+    % Localidade e ano de depósito na base da página
+    {\large\textbf{\cidadetrabalho}}\par
+    {\large\textbf{\anotrabalho}}\par
+    \vspace*{0.8cm}
+  \end{center}
+\end{folhaderosto}

@@ -1,0 +1,722 @@
+% ==============================================================================
+% cap07_grafos_planejamento.tex — Capítulo 7: Teoria dos Grafos, Busca Informada
+%                                  e Convergência de Otimalidade
+% ==============================================================================
+% Projeto   : Micromouse MicroRato — X Torneio Universitário de Robótica (X TUR)
+% Instituição: Universidade Federal de Uberlândia (UFU)
+% Fontes C17: components/mm_maze_solver/include/maze_solver.h
+%             components/mm_maze_solver/src/maze_solver.c
+%             components/mm_config/include/maze_types.h
+%             components/mm_config/include/robot_params.h
+%             components/mm_supervisor/src/supervisor.c
+% ==============================================================================
+
+\chapter{Teoria dos Grafos, Busca Informada e Convergência de Otimalidade}
+\label{cap:grafos_planejamento}
+
+De posse do mapa híbrido atualizado por \texttt{mm\_maze\_map}, a autonomia
+decisória do robô \textit{MicroRato} divide-se em dois regimes distintos e
+complementares executados pelo componente \texttt{mm\_maze\_solver}
+(\texttt{maze\_solver.c} e \texttt{maze\_solver.h}) sob supervisão da tarefa
+\texttt{task\_nav\_planner} (Núcleo~0, prioridade~5, \SI{50}{\hertz}):
+\begin{enumerate}
+  \item Durante a fase de exploração e retorno (\texttt{STATE\_EXPLORING} e
+    \texttt{STATE\_RETURNING\_HOME}), o robô ainda não conhece integralmente as
+    barreiras internas da arena e necessita decidir o próximo passo discreto em
+    tempo determinístico por meio de um campo de potencial \textit{Flood Fill}
+    otimista (\cite{mishra_2008, zawadniak_2020});
+  \item A partir da confirmação física da zona objetivo, bem como para a
+    geração da trajetória final de velocidade (\texttt{STATE\_FAST\_RUNNING}),
+    um buscador informado A*/Dijkstra sobre o espaço de estados orientado
+    $(x, y, d)$ (\cite{dijkstra_1959, hart_1968, su_2014}) estima os tempos
+    físicos de percurso com base na aceleração em retas, nos cortes diagonais
+    alternados, nas penalidades de curva moduladas pelo vão real e no critério de
+    parada por otimalidade garantida.
+\end{enumerate}
+
+Para preservar a memória RAM interna de dados (DRAM) destinada às tarefas de
+controle em tempo real crítico no Núcleo~1, todos os buffers volumosos do
+solucionador — especificamente as matrizes de potencial \texttt{s\_ff\_dist} e
+\texttt{s\_ff\_dist\_aux}, a fila circular \texttt{s\_ff\_queue}, os vetores do
+\textit{min-heap} binário de \num{1024} estados e os dois caminhos temporários de
+verificação \texttt{s\_opt\_path\_buf} e \texttt{s\_known\_path\_buf} — residem
+estaticamente na PSRAM externa via atributo \texttt{EXT\_RAM\_BSS\_ATTR}
+(\SI{22552}{\byte} em \texttt{libmm\_maze\_solver.a}), protegidos pelo mutex
+estático \texttt{s\_solver\_mutex} em DRAM interna.
+
+% ==============================================================================
+\section{\textit{Flood Fill} como Busca em Largura Multi-Fonte}
+\label{sec:cap07_flood_fill}
+% ==============================================================================
+
+Seja $G_t = (V, E_t)$ o grafo não direcionado dinâmico no instante $t$ da
+exploração, com conjunto de vértices $V = \{0, 1, \dots, N-1\}^2$ ($\absval{V} =
+N^2 \le 256$). O conjunto de arestas $E_t$ inclui toda ligação adjacente entre
+duas células $(u, v)$ cuja barreira compartilhada \emph{não} tenha sido
+confirmada como parede — condição codificada em \texttt{prv\_can\_traverse} com
+\texttt{optimistic = true} pela negação de parede confirmada em ambas as faces
+espelhadas:
+\begin{equation}
+  \label{eq:cap07_aresta_otimista}
+  \{u, v\} \in E_t
+  \iff
+  \neg\bigl(\mathrm{known}(u, d) \land \mathrm{wall}(u, d)\bigr)
+  \;\land\;
+  \neg\bigl(\mathrm{known}(v, d_{\mathrm{op}}) \land \mathrm{wall}(v, d_{\mathrm{op}})\bigr).
+\end{equation}
+Dessa forma, arestas ainda desconhecidas são tratadas com otimismo exploratório
+como passagens livres até que um sensor infravermelho comprove a presença da
+parede e remova a aresta de $E_t$.
+
+Dado um conjunto não vazio de células sementes $\mathcal{G} \subseteq V$
+(correspondente às $1$ ou $4$ células de \texttt{goal\_cells} em
+\texttt{solver\_flood\_fill}, à célula única de largada $(x_{\mathrm{start}},
+y_{\mathrm{start}})$ no retorno, ou a um alvo específico $(x_t, y_t)$ em
+\texttt{solver\_flood\_fill\_to\_target}), a rotina
+\texttt{prv\_compute\_flood\_field} resolve o problema de menor distância
+geodésica não ponderada em $G_t$:
+\begin{equation}
+  \label{eq:cap07_potencial_ff}
+  d(v) = \min_{g \in \mathcal{G}} \operatorname{dist}_{G_t}(v, g), \qquad \forall v \in V,
+\end{equation}
+com atribuição de $d(v) = \infty$ (\texttt{SOLVER\_INF\_DIST = 0xFFFF}) a vértices
+desconectados de $\mathcal{G}$. A computação ocorre por busca em largura (BFS)
+multi-fonte (\cite{cormen_2022}) sobre uma fila circular estática de capacidade
+fixa igual a \num{256} entradas (\texttt{s\_ff\_queue[256][2]}).
+
+\begin{proposicao}{Complexidade Espacial e Temporal do \textit{Flood Fill} em Fila Circular Estática}{cap07_ff_complexidade}
+Para todo grafo $G_t = (V, E_t)$ sobre grade $N\times N$ ($2 \le N \le 16$) e
+qualquer subconjunto não vazio de sementes $\mathcal{G} \subseteq V$:
+\begin{enumerate}
+  \item Cada vértice $v \in V$ é inserido na fila circular \texttt{s\_ff\_queue}
+    no máximo uma única vez por execução de \texttt{prv\_compute\_flood\_field},
+    de modo que a ocupação instantânea \texttt{count} satisfaz $0 \le
+    \mathtt{count} \le N^2 \le 256$ sem risco de transbordamento de buffer;
+  \item A complexidade temporal assintótica de pior caso é $\Theta(N^2)$ (no
+    máximo $N^2$ inicializações, $N^2$ remoções de fila e $4 N^2$ avaliações de
+    adjacência);
+  \item A complexidade espacial auxiliar dedicada ao \textit{Flood Fill} é
+    $\Theta(N^2)$, com total exatamente igual a \SI{1536}{\byte} estáticos para
+    os dois campos de distância e a fila circular no limite $N = 16$.
+\end{enumerate}
+\end{proposicao}
+
+\begin{demonstracao}
+\textbf{Item 1.} Na inicialização da rotina, todas as $N^2$ entradas de
+\texttt{dist\_grid[x][y]} recebem o marcador sentinela \texttt{SOLVER\_INF\_DIST}.
+Uma semente $(s_x, s_y) \in \mathcal{G}$ só entra na fila se
+\texttt{dist\_grid[sx][sy] == SOLVER\_INF\_DIST}, momento em que seu valor é
+imediatamente sobrescrito por $0$. Durante o laço principal, para o vértice
+corrente $(c_x, c_y)$ com distância $d_{\mathrm{cur}}$, um vizinho $(n_x, n_y)$
+só é inserido na fila se \texttt{dist\_grid[nx][ny] > next\_d}, com
+\texttt{next\_d} $= d_{\mathrm{cur}} + 1$. Como a distância inicialmente é
+$\infty$ e a ordem FIFO da fila expande os vértices em ordem monotonicamente não
+decrescente de nível ($0, 1, 2, \dots$), a primeira visita a qualquer vértice
+$(n_x, n_y)$ estabelece imediatamente sua menor distância exata finita $d(n_x,
+n_y) < \infty$. Toda avaliação posterior desse mesmo vértice encontrará
+\texttt{next\_d'} $\ge d(n_x, n_y)$ e falhará no teste estrito
+\texttt{dist\_grid[nx][ny] > next\_d'}. Logo, nenhum vértice entra duas vezes
+na fila, o que mantém o número máximo simultâneo de elementos limitado por
+$\absval{V} = N^2 \le 256$.
+
+\textbf{Item 2.} A inicialização percorre exatamente $N^2$ posições. Como cada
+vértice entra na fila no máximo uma vez, o laço \texttt{while (count > 0)}
+executa no máximo $N^2$ iterações, cada qual com teste de exatamente $4$
+direções cardeais via \texttt{prv\_can\_traverse} em tempo constante $O(1)$. Como
+a grade conectada contém $O(N^2)$ arestas e a inicialização exige $\Omega(N^2)$
+operações, o tempo total é estritamente $\Theta(N^2)$ (ou $\Theta(\absval{V} +
+\absval{E_t})$).
+
+\textbf{Item 3.} Para $N = 16$, os vetores estáticos em PSRAM ocupam
+$\operatorname{sizeof}(\mathtt{s\_ff\_dist}) = 256 \times 2 = \SI{512}{\byte}$,
+$\operatorname{sizeof}(\mathtt{s\_ff\_dist\_aux}) = 256 \times 2 = \SI{512}{\byte}$ e
+$\operatorname{sizeof}(\mathtt{s\_ff\_queue}) = 256 \times 2 = \SI{512}{\byte}$,
+o que totaliza exatamente \SI{1536}{\byte}.
+\end{demonstracao}
+
+Após preencher o campo de distâncias, o próximo passo de movimento a partir da
+célula atual $u = (c_x, c_y)$ com orientação $d_{\mathrm{cur}}$ é selecionado por
+\texttt{prv\_pick\_flood\_neighbor} entre os vizinhos acessíveis $v = (n_x, n_y)$
+que minimizam $d(v)$ — na presença de ao menos um vizinho livre com $d(v) =
+d(u) - 1$. Se múltiplos vizinhos atingem a mesma distância mínima $d(v)$, o
+firmware aplica uma função determinística de desempate por deslocamento de bits
+(\texttt{prv\_flood\_tiebreak\_score}), codificada em um inteiro sem sinal de
+\num{16} bits:
+\begin{equation}
+  \label{eq:cap07_tiebreak_bits}
+  S_{\mathrm{tie}}(u, v, d_{\mathrm{cur}}, d_{\mathrm{cand}})
+  = (\pi_1 \ll 4) \lor (\pi_2 \ll 3) \lor (\pi_3 \ll 2) \lor \pi_4,
+\end{equation}
+cujos quatro campos binários ou ternários de penalidade (menor pontuação indica
+maior preferência) assumem os valores exatos:
+\begin{align}
+  \pi_1 &= \mathbb{I}\!\left[d_{\mathrm{cand}} \neq d_{\mathrm{cur}}\right] \in \{0, 1\}
+    &&\text{(continuidade retilínea prioritária)}, \\
+  \pi_2 &= \mathbb{I}\!\left[\mathtt{visited\_count}(v) > 0\right] \in \{0, 1\}
+    &&\text{(preferência por células inéditas)}, \\
+  \pi_3 &= \mathbb{I}\!\left[d_{\mathrm{cand}} = (d_{\mathrm{cur}} + 2)\bmod 4\right] \in \{0, 1\}
+    &&\text{(curva } \SI{90}{\deg} \text{ antes de meia-volta } \SI{180}{\deg}\text{)}, \\
+  \pi_4 &=
+  \begin{cases}
+    0, & \text{se } d_{\mathrm{cand}} = d_{\mathrm{pref}}, \\
+    1, & \text{se } d_{\mathrm{cand}} = d_{\mathrm{oposto}}, \\
+    2, & \text{caso contrário},
+  \end{cases}
+  \quad\in \{0, 1, 2\}
+    &&\text{(quiralidade esquerda vs direita)},
+\end{align}
+onde $d_{\mathrm{pref}} = (d_{\mathrm{cur}} + 3)\bmod 4$ sob
+\texttt{HANDEDNESS\_LEFT} e $d_{\mathrm{pref}} = (d_{\mathrm{cur}} + 1)\bmod 4$
+nos demais casos.
+
+Como $\pi_4 \in \{0, 1, 2\} < 4 = 2^2$, $\pi_3 \cdot 2^2 \in \{0, 4\} < 8 = 2^3$
+e $\pi_2 \cdot 2^3 \in \{0, 8\} < 16 = 2^4$, as faixas de bits dos quatro termos
+em \eqref{eq:cap07_tiebreak_bits} são estritamente disjuntas (bits $0$--$1$ para
+$\pi_4$, bit~$2$ para $\pi_3$, bit~$3$ para $\pi_2$ e bit~$4$ para $\pi_1$).
+Consequentemente, a comparação numérica escalar $S_{\mathrm{tie}}(a) <
+S_{\mathrm{tie}}(b)$ realiza exatamente a ordem lexicográfica estrita:
+\begin{equation}
+  \label{eq:cap07_ordem_lex}
+  \text{continuidade de direção} \;\succ\;
+  \text{célula não visitada} \;\succ\;
+  \text{curva } \SI{90}{\deg} \text{ vs } \SI{180}{\deg} \;\succ\;
+  \text{quiralidade}.
+\end{equation}
+
+% ==============================================================================
+\section{Espaço de Estados Orientado, Min-Heap Indexado e Custo Físico}
+\label{sec:cap07_dijkstra_astar}
+% ==============================================================================
+
+A minimização simples do número de células produz trajetórias subótimas para um
+robô diferencial de competição: uma escada de zigue-zague e um corredor reto de
+mesmo comprimento de Manhattan possuem tempos de execução drasticamente
+diferentes (\cite{su_2014}). Para modelar a inércia longitudinal, os cortes
+diagonais e a penalidade dinâmica de curvas, a rotina
+\texttt{solver\_dijkstra\_weighted} expande o grafo sobre o espaço de estados
+orientado:
+\begin{equation}
+  \label{eq:cap07_espaco_estados}
+  S = \{0, 1, \dots, N - 1\}^2 \times \{\mathrm{N}, \mathrm{E}, \mathrm{S}, \mathrm{W}\},
+  \qquad
+  \absval{S} = 4 N^2 \le 1024,
+\end{equation}
+no qual cada estado $(x, y, d) \in S$ codifica-se bijetivamente no inteiro de
+\num{16} bits $\phi(x, y, d) = ((16x + y) \ll 2) \mid d \in \{0, \dots, 1023\}$
+(\texttt{prv\_encode\_state}).
+
+% ------------------------------------------------------------------------------
+\subsection{Min-Heap Binário Indexado e Complexidade em PSRAM}
+\label{subsec:cap07_min_heap}
+% ------------------------------------------------------------------------------
+
+A fila de prioridades do algoritmo A*/Dijkstra (\cite{dijkstra_1959, hart_1968,
+cormen_2022}) é implementada como um \textit{min-heap} binário completo no
+vetor \texttt{s\_heap[1024]} de pares $(f_{\mathrm{ms}}, \mathtt{state})$,
+pareado com o vetor inverso de localização direta \texttt{s\_heap\_pos[1024]}.
+Sempre que uma troca ocorre entre os índices $a$ e $b$ do \textit{heap} em
+\texttt{prv\_heap\_swap}, ambos os ponteiros reversos \texttt{s\_heap\_pos} são
+atualizados em $O(1)$. Assim, a operação \texttt{prv\_heap\_push\_or\_decrease}
+consulta \texttt{pos = s\_heap\_pos[state]} em tempo constante $O(1)$, de modo a
+evitar a varredura linear $O(\absval{S})$ exigida por \textit{heaps} não
+indexados, e restaura a invariante de ordem parcial mediante
+\texttt{prv\_heap\_sift\_up} em no máximo $\lfloor\log_2 \absval{S}\rfloor \le
+10$ trocas.
+
+Em cada extração pela raiz (\texttt{prv\_heap\_pop} com \texttt{prv\_heap\_sift\_down}),
+o custo amortizado e de pior caso é $O(\log \absval{S})$. Como cada vértice
+$u \in S$ possui no máximo $4$ vizinhos cardeais ($\absval{E_S} \le 4\absval{S}$)
+e a inserção ou redução ocorre no máximo uma vez por aresta incidente a um nó não
+fechado (\texttt{s\_closed[v] == 0}), a complexidade temporal total de
+\texttt{solver\_dijkstra\_weighted} satisfaz:
+\begin{equation}
+  \label{eq:cap07_complexidade_dijkstra}
+  T_{\mathrm{busca}} = O\Bigl(\bigl(\absval{S} + \absval{E_S}\bigr)\log\absval{S}\Bigr)
+  = O\bigl(N^2 \log N\bigr),
+\end{equation}
+em espaço limitado a no máximo \num{1024} estados, com consumo determinístico de
+memória estática em PSRAM e sem recursão nem alocação dinâmica.
+
+% ------------------------------------------------------------------------------
+\subsection{Dedução da Função de Custo Físico em Milissegundos}
+\label{subsec:cap07_custo_fisico}
+% ------------------------------------------------------------------------------
+
+Na transição de um estado $u = (x, y, d_{\mathrm{cur}})$ para o estado
+adjacente $v = (n_x, n_y, d_{\mathrm{next}})$ sobre a aresta correspondente,
+a rotina \texttt{prv\_edge\_cost\_ms} avalia inicialmente as grandezas métricas
+reais consolidadas pelo \capref{mapeamento_bayesiano}:
+\begin{equation}
+  \label{eq:cap07_param_aresta}
+  \begin{aligned}
+    L_{\mathrm{passo}} &= \frac{L_{\mathrm{eixo}}(u) + L_{\mathrm{eixo}}(v)}{2}, &
+    g_{\min} &= \min\!\bigl(g_{\mathrm{trans}}(u),\, g_{\mathrm{trans}}(v)\bigr), \\
+    v_{\mathrm{cap}} &= \min\!\Bigl(v_{\max}^{\mathrm{fast}},\;
+      v_{\mathrm{seguro}}(x,y),\; v_{\mathrm{seguro}}(n_x, n_y)\Bigr), &
+    \Delta d &= (d_{\mathrm{next}} - d_{\mathrm{cur}}) \bmod 4,
+  \end{aligned}
+\end{equation}
+em que $L_{\mathrm{eixo}}$ equivale a \texttt{width\_x\_mm} e $g_{\mathrm{trans}}$
+equivale a \texttt{free\_gap\_y\_mm} nos deslocamentos Leste/Oeste (com troca para
+\texttt{length\_y\_mm} e \texttt{free\_gap\_x\_mm} nos deslocamentos Norte/Sul),
+e $v_{\max}^{\mathrm{fast}} = \SI{1400,0}{\milli\metre\per\second}$. Conforme
+o ângulo relativo $\Delta d \in \{0, 1, 2, 3\}$ e o histórico imediato de
+predecessores em \texttt{s\_parent\_state}, distinguem-se quatro regimes físicos
+de transição:
+
+\begin{enumerate}
+  \item \textbf{Passo em linha reta ($\Delta d = 0$):} para modelar o ganho
+    progressivo de velocidade ao longo de corredores contínuos, contam-se até
+    dois ancestrais consecutivos $k_{\mathrm{reta}} \in \{0, 1, 2\}$ no ramo
+    ótimo atual que mantiveram a mesma direção $d_{\mathrm{cur}}$. Atribui-se o
+    fator escalar $f(k_{\mathrm{reta}}) \in \{\num{0,55},\, \num{0,78},\, \num{1,00}\}$
+    (\texttt{SOLVER\_STRAIGHT\_F1/F2/F3}), correspondente às velocidades de
+    referência $\SI{770,0}{\milli\metre\per\second} \to \SI{1092,0}{\milli\metre\per\second}
+    \to \SI{1400,0}{\milli\metre\per\second}$ antes da saturação por $v_{\mathrm{cap}}$:
+    \begin{equation}
+      \label{eq:cap07_custo_reta}
+      v_{\mathrm{eff}} = \max\!\Bigl(\SI{120,0}{\milli\metre\per\second},\;
+        \min\!\bigl(v_{\mathrm{cap}},\, f(k_{\mathrm{reta}})\,v_{\max}^{\mathrm{fast}}\bigr)\Bigr),
+      \qquad
+      c_{\mathrm{reta}} = \frac{1000\,L_{\mathrm{passo}}}{v_{\mathrm{eff}}}\;\si{\milli\second}.
+    \end{equation}
+
+  \item \textbf{Meia-volta de \SI{180}{\deg} ($\Delta d = 2$):} exige frenagem
+    completa, giro ou arco reverso limitado a $v_{\mathrm{turn},180} =
+    \SI{480,0}{\milli\metre\per\second}$ (\texttt{FAST\_V\_TURN\_180\_MM\_S}) e
+    acréscimo severo de $\tau_{180} = \SI{650,0}{\milli\second}$
+    (\texttt{SOLVER\_UTURN180\_PENALTY\_MS}):
+    \begin{equation}
+      \label{eq:cap07_custo_uturn}
+      v_{\mathrm{rev}} = \max\!\Bigl(\SI{120,0}{\milli\metre\per\second},\;
+        \min\!\bigl(v_{\mathrm{cap}},\, \SI{480,0}{\milli\metre\per\second}\bigr)\Bigr),
+      \qquad
+      c_{180} = \num{650,0} + \frac{1000\,L_{\mathrm{passo}}}{v_{\mathrm{rev}}}\;\si{\milli\second}.
+    \end{equation}
+
+  \item \textbf{Padrão alternado diagonal \texttt{L-R-L-R} a \SI{45}{\deg}
+    ($\Delta d \in \{1, 3\}$):} consulta-se a transição imediatamente anterior
+    $\Delta d_{\mathrm{prev}} = (d_{\mathrm{cur}} - d_{\mathrm{prev}})\bmod 4$.
+    Se $\Delta d$ e $\Delta d_{\mathrm{prev}}$ possuem sentidos opostos
+    ($(\Delta d, \Delta d_{\mathrm{prev}}) \in \{(1, 3),\, (3, 1)\}$) e o vão
+    livre atende à folga mínima para corte diagonal $g_{\min} \ge
+    \SI{152,0}{\milli\metre}$, a trajetória contínua subsequente substitui cada
+    par de catetos ortogonais de comprimento $\cellStep + \cellStep = 2\cellStep$
+    pela hipotenusa $\sqrt{2}\,\cellStep$, o que reduz a distância efetiva por
+    passo para $\frac{\sqrt{2}}{2}\,L_{\mathrm{passo}} \approx \num{0,70710678}\,
+    L_{\mathrm{passo}}$ (\cite{su_2014}). Com razão de vão $\rho_{\mathrm{gap}} =
+    \sat{g_{\min}/\SI{165,0}{\milli\metre}}{\num{0,55}}{\num{1,10}}$ e limite
+    diagonal $v_{\mathrm{diag}}^{\mathrm{fast}} = \SI{1100,0}{\milli\metre\per\second}$:
+    \begin{equation}
+      \label{eq:cap07_custo_diag}
+      \begin{aligned}
+        v_{\mathrm{diag}} &= \max\!\Bigl(\SI{150,0}{\milli\metre\per\second},\;
+          \min\!\bigl(v_{\mathrm{cap}},\, \SI{1100,0}{\milli\metre\per\second}\,\rho_{\mathrm{gap}}\bigr)\Bigr), \\
+        c_{\mathrm{diag}} &= \frac{1000 \cdot \num{0,70710678}\,L_{\mathrm{passo}}}{v_{\mathrm{diag}}}\;\si{\milli\second}.
+      \end{aligned}
+    \end{equation}
+
+  \item \textbf{Curva ortogonal isolada de \SI{90}{\deg} ($\Delta d \in \{1, 3\}$
+    sem alternância ou com $g_{\min} < \SI{152,0}{\milli\metre}$):} o robô
+    desacelera até $v_{\mathrm{turn},90} = \SI{550,0}{\milli\metre\per\second}$
+    (\texttt{FAST\_V\_TURN\_90\_MM\_S}) escalado por $\rho_{\mathrm{gap}}$,
+    acrescido de um tempo morto de transição inversamente proporcional ao vão
+    mínimo ($\tau_{90,\mathrm{nom}} = \SI{85,0}{\milli\second}$):
+    \begin{equation}
+      \label{eq:cap07_custo_curva90}
+      \begin{aligned}
+        v_{\mathrm{turn}} &= \max\!\Bigl(\SI{120,0}{\milli\metre\per\second},\;
+          \min\!\bigl(v_{\mathrm{cap}},\, \SI{550,0}{\milli\metre\per\second}\,\rho_{\mathrm{gap}}\bigr)\Bigr), \\
+        c_{90} &= \num{85,0}\,\frac{\SI{165,0}{\milli\metre}}{\max(g_{\min}, \SI{110,0}{\milli\metre})}
+               + \frac{1000\,L_{\mathrm{passo}}}{v_{\mathrm{turn}}}\;\si{\milli\second}.
+      \end{aligned}
+    \end{equation}
+\end{enumerate}
+
+A \tabref{cap07_custos_nominais} apresenta os custos exatos avaliados em um
+labirinto nominal ($\cellStep = \SI{180,0}{\milli\metre}$, $\freeGap =
+\SI{165,0}{\milli\metre}$, $v_{\mathrm{cap}} = \SI{1400,0}{\milli\metre\per\second}$),
+para ilustrar o incentivo quantitativo às retas longas e às diagonais alternadas.
+Cabe observar uma escolha arquitetural consciente na implementação embarcada:
+como a consulta a \texttt{s\_parent\_state[u]} introduz dependência de até dois
+predecessores para acelerar retas e reconhecer diagonais sem ampliar o espaço
+de estados de \num{1024} para \num{3072} ou \num{4096} nós, o relaxamento no
+grafo $S$ opera como uma heurística dinâmica de custo por prefixo ótimo local
+(\textit{label-setting} sobre $S$), o que economiza três quartos de memória e
+ciclos de busca na CPU embarcada.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Custos físicos de transição por aresta (\texttt{prv\_edge\_cost\_ms}) em condições nominais ($\cellStep = \SI{180,0}{\milli\metre}$, $\freeGap = \SI{165,0}{\milli\metre}$, $v_{\mathrm{cap}} = \SI{1400,0}{\milli\metre\per\second}$)}
+  \label{tab:cap07_custos_nominais}
+  \small
+  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}X >{\centering\arraybackslash}p{2.3cm} >{\centering\arraybackslash}p{2.5cm} >{\centering\arraybackslash}p{2.3cm}}
+    \toprule
+    \textbf{Regime de transição} & \textbf{Distância efetiva} (\si{\milli\metre}) & \textbf{Velocidade efetiva} (\si{\milli\metre\per\second}) & \textbf{Custo resultante} (\si{\milli\second}) \\
+    \midrule
+    Reta 1º passo ($k_{\mathrm{reta}} = 0$, $f = \num{0,55}$) & \num{180,00} & \num{770,0} & \num{233,77} \\
+    Reta 2º passo ($k_{\mathrm{reta}} = 1$, $f = \num{0,78}$) & \num{180,00} & \num{1092,0} & \num{164,84} \\
+    Reta cruzeiro ($k_{\mathrm{reta}} \ge 2$, $f = \num{1,00}$) & \num{180,00} & \num{1400,0} & \num{128,57} \\
+    Diagonal alternada \texttt{L-R-L-R} ($45^\circ$) & \num{127,28} & \num{1100,0} & \num{115,71} \\
+    Curva ortogonal isolada ($90^\circ$) & \num{180,00} & \num{550,0} & \num{412,27} \\
+    Meia-volta ($180^\circ$) & \num{180,00} & \num{480,0} & \num{1025,00} \\
+    \bottomrule
+  \end{tabularx}
+  \fonte{Elaboração própria (2026), calculado pelas expressões \eqref{eq:cap07_custo_reta}--\eqref{eq:cap07_custo_curva90} de \texttt{maze\_solver.c}.}
+\end{table}
+
+% ==============================================================================
+\section{Teorema de Admissibilidade e Consistência da Heurística A*}
+\label{sec:cap07_heuristica}
+% ==============================================================================
+
+Para acelerar a busca no espaço de estados orientado sem comprometer o limite
+inferior de custo exigido pela verificação de otimalidade, a função
+\texttt{prv\_heuristic\_ms} emprega a menor distância Manhattan até o conjunto de
+alvos $\mathcal{G}$, escalada pelo passo temporal mínimo seguro
+$c_{\mathrm{heur}} = \SI{74,0}{\milli\second}$ (\texttt{SOLVER\_A\_STAR\_MIN\_STEP\_MS}):
+\begin{equation}
+  \label{eq:cap07_heuristica_def}
+  h(x, y) = \num{74,0} \cdot \min_{(x_g, y_g) \in \mathcal{G}}
+            \Bigl(\absval{x - x_g} + \absval{y - y_g}\Bigr)\;\si{\milli\second}.
+\end{equation}
+
+\begin{teorema}{Admissibilidade e Consistência da Heurística A* sob Desvios Construtivos}{cap07_heuristica}
+Considere qualquer mapa admissível pelas restrições geométricas e cinemáticas do
+firmware, nas quais cada célula possui dimensões $W_x, L_y \in [\num{150,0};\,
+\num{210,0}]\,\si{\milli\metre}$, vão livre $g_x, g_y \in [\num{135,0};\,
+\num{195,0}]\,\si{\milli\metre}$ e teto $v_{\mathrm{seguro}} \le
+v_{\max}^{\mathrm{fast}} = \SI{1400,0}{\milli\metre\per\second}$. Então:
+\begin{enumerate}
+  \item Toda transição válida $u \to v$ entre estados adjacentes em $S$ possui
+    custo físico estritamente superior ao incremento heurístico:
+    \begin{equation}
+      \label{eq:cap07_cota_aresta}
+      c(u, v) \ge \frac{1000 \cdot \frac{\sqrt{2}}{2} \cdot \SI{150,0}{\milli\metre}}
+                       {\SI{1400,0}{\milli\metre\per\second}}
+      \approx \SI{75,761}{\milli\second} > \SI{74,0}{\milli\second};
+    \end{equation}
+  \item A função $h(x,y)$ definida em \eqref{eq:cap07_heuristica_def} é
+    \textbf{consistente} (monótona), pois satisfaz $h(u) \le c(u,v) + h(v)$ para
+    toda aresta $(u, v)$ e $h(g) = 0$ para todo $g \in \mathcal{G}$;
+  \item Consequentemente, $h(x,y)$ é \textbf{estritamente admissível},
+    com garantia de $h(u) \le c^*(u)$ para qualquer função de custo ótima $c^*(u)$
+    sobre os caminhos factíveis.
+\end{enumerate}
+\end{teorema}
+
+\begin{demonstracao}
+\textbf{Parte 1 (Cota inferior absoluta do custo de aresta).} Como as dimensões
+$W_x$ e $L_y$ de todas as células estão limitadas ao intervalo
+$[\num{180,0} - \num{30,0};\, \num{180,0} + \num{30,0}]\,\si{\milli\metre}$, a
+média entre duas células vizinhas obedece necessariamente a
+$L_{\mathrm{passo}} \ge L_{\min} = \SI{150,0}{\milli\metre}$. De modo análogo,
+$v_{\mathrm{cap}} \le \SI{1400,0}{\milli\metre\per\second}$ e o fator de vão
+livre satisfaz $\rho_{\mathrm{gap}} \le \num{1,10}$. Avaliam-se todos os quatro
+ramos possíveis de \texttt{prv\_edge\_cost\_ms}:
+\begin{itemize}
+  \item \textit{Ramo em reta ($\Delta d = 0$):} como $f(k_{\mathrm{reta}}) \le
+    \num{1,00}$, vale $v_{\mathrm{eff}} \le \SI{1400,0}{\milli\metre\per\second}$, logo:
+    \[
+      c_{\mathrm{reta}} \ge \frac{1000 \cdot \num{150,0}}{\num{1400,0}}
+      = \frac{750}{7} \approx \SI{107,143}{\milli\second} > \SI{75,761}{\milli\second}.
+    \]
+  \item \textit{Ramo de meia-volta ($\Delta d = 2$):} como $v_{\mathrm{rev}} \le
+    \SI{480,0}{\milli\metre\per\second}$, tem-se:
+    \[
+      c_{180} \ge \num{650,0} + \frac{1000 \cdot \num{150,0}}{\num{480,0}}
+      = \num{650,0} + \num{312,5} = \SI{962,500}{\milli\second} > \SI{75,761}{\milli\second}.
+    \]
+  \item \textit{Ramo de curva ortogonal ($\Delta d \in \{1, 3\}$ sem diagonal):}
+    como $v_{\mathrm{turn}} \le \SI{550,0}{\milli\metre\per\second} \cdot \num{1,10}
+    = \SI{605,0}{\milli\metre\per\second}$ e $g_{\min} \le \SI{195,0}{\milli\metre}$,
+    obtém-se:
+    \[
+      c_{90} \ge \num{85,0}\cdot\frac{\num{165,0}}{\num{195,0}} + \frac{1000 \cdot \num{150,0}}{\num{605,0}}
+      \approx \num{71,923} + \num{247,934} = \SI{319,857}{\milli\second} > \SI{75,761}{\milli\second}.
+    \]
+  \item \textit{Ramo diagonal alternado ($\Delta d \in \{1, 3\}$ com
+    \texttt{is\_alt\_diag} e $g_{\min} \ge \SI{152,0}{\milli\metre}$):} neste
+    caso, a velocidade de cálculo satisfaz $v_{\mathrm{diag}} \le \min(v_{\mathrm{cap}},\,
+    \SI{1100,0}{\milli\metre\per\second}\cdot \num{1,10}) = \SI{1210,0}{\milli\metre\per\second}
+    < \SI{1400,0}{\milli\metre\per\second}$. Mesmo ao substituir
+    $v_{\mathrm{diag}}$ pelo teto máximo absoluto do robô
+    $v_{\max}^{\mathrm{fast}} = \SI{1400,0}{\milli\metre\per\second}$ (e
+    observado que para $v_{\mathrm{diag}} \le \SI{1210,0}{\milli\metre\per\second}$
+    a cota real é ainda maior, $\SI{87,658}{\milli\second}$), obtém-se o menor
+    valor construtivo admissível:
+    \[
+      c_{\mathrm{diag}}
+      \ge \frac{1000 \cdot \left(\frac{\sqrt{2}}{2}\right) \cdot \SI{150,0}{\milli\metre}}
+               {\SI{1400,0}{\milli\metre\per\second}}
+      = \frac{75000\sqrt{2}}{1400}
+      \approx \SI{75,7614}{\milli\second} > \SI{74,0}{\milli\second}.
+    \]
+\end{itemize}
+Portanto, toda aresta do grafo possui custo $c(u, v) \ge \SI{75,7614}{\milli\second}$
+(com margem de segurança numérica superior a $\SI{1,76}{\milli\second}$ por
+passo sobre $c_{\mathrm{heur}} = \SI{74,0}{\milli\second}$).
+
+\textbf{Parte 2 (Consistência).} Para qualquer estado alvo $(x_g, y_g, d) \in
+\mathcal{G} \times \{0,1,2,3\}$, a distância até o alvo mais próximo é nula,
+logo $h(x_g, y_g) = 0$. Para uma transição válida qualquer $u = (x_u, y_u, d_u)
+\to v = (x_v, y_v, d_v)$ entre células adjacentes, tem-se $\absval{x_u - x_v} +
+\absval{y_u - y_v} = 1$. Seja $g^* = (x_g^*, y_g^*) \in \mathcal{G}$ um alvo
+que realiza o mínimo em $h(x_v, y_v)$. Pela desigualdade triangular da métrica
+$\ell_1$ (Manhattan) em $\Z^2$:
+\begin{align*}
+  \min_{g \in \mathcal{G}} \bigl(\absval{x_u - x_g} + \absval{y_u - y_g}\bigr)
+  &\le \absval{x_u - x_g^*} + \absval{y_u - y_g^*} \\
+  &\le \bigl(\absval{x_u - x_v} + \absval{y_u - y_v}\bigr)
+     + \bigl(\absval{x_v - x_g^*} + \absval{y_v - y_g^*}\bigr) \\
+  &= 1 + \min_{g \in \mathcal{G}} \bigl(\absval{x_v - x_g} + \absval{y_v - y_g}\bigr).
+\end{align*}
+Ao multiplicar ambos os lados por $\SI{74,0}{\milli\second}$ e aplicar
+\eqref{eq:cap07_cota_aresta}:
+\[
+  h(x_u, y_u) \le \SI{74,0}{\milli\second} + h(x_v, y_v)
+  < \SI{75,7614}{\milli\second} + h(x_v, y_v)
+  \le c(u, v) + h(x_v, y_v).
+\]
+
+\textbf{Parte 3 (Admissibilidade).} Seja $P = (u_0, u_1, \dots, u_k)$ um caminho
+factível qualquer de $u_0$ até um estado objetivo $u_k$ sobre $\mathcal{G}$.
+Ao somar a desigualdade de consistência $h(u_i) - h(u_{i+1}) \le c(u_i, u_{i+1})$
+de $i = 0$ até $k - 1$ e usar $h(u_k) = 0$:
+\[
+  h(u_0) = h(u_0) - h(u_k) = \sum_{i=0}^{k-1} \bigl(h(u_i) - h(u_{i+1})\bigr)
+  \le \sum_{i=0}^{k-1} c(u_i, u_{i+1}) = c(P).
+\]
+Como a desigualdade vale para todo caminho factível $P$ a partir de $u_0$,
+conclui-se que $h(u_0) \le \inf_P c(P) = c^*(u_0)$, o que completa a
+demonstração (\cite{hart_1968}).
+\end{demonstracao}
+
+% ==============================================================================
+\section{Critério de Otimalidade Global e Retorno Oportunista}
+\label{sec:cap07_otimalidade}
+% ==============================================================================
+
+A exploração exaustiva de todas as $256$ células de uma arena $16\times 16$
+consome fração expressiva do orçamento temporal da prova (\SI{240}{\second} de
+meta e \SI{600}{\second} de limite regulamentar) sem produzir ganho competitivo,
+uma vez que extensas sub-regiões do labirinto situam-se longe da rota de tempo
+mínimo. Para encerrar a exploração assim que todos os possíveis atalhos ocultos
+tenham sido eliminados dentro de margem rigorosa, a rotina
+\texttt{solver\_check\_optimality} confronta duas instâncias do planejador
+A*/Dijkstra a partir de $(x_{\mathrm{start}}, y_{\mathrm{start}}, \mathrm{N})$
+até $\mathcal{G}$.
+
+% ------------------------------------------------------------------------------
+\subsection{Enquadramento Pessimista--Otimista e Prova do Critério \texorpdfstring{$2\%$}{2\%}}
+\label{subsec:cap07_teorema_otimalidade}
+% ------------------------------------------------------------------------------
+
+Defina sobre o mesmo conjunto de vértices orientados $S$ três subgrafos
+distintos no instante de avaliação:
+\begin{itemize}
+  \item $G_{\mathrm{known}} = (S, E_{\mathrm{known}})$: \textbf{grafo pessimista},
+    cujo conjunto de arestas contém exclusivamente as transições cuja barreira
+    física foi confirmada como aberta
+    (\texttt{known \&\& !wall} em \texttt{prv\_can\_traverse(..., false)});
+  \item $G^* = (S, E^*)$: \textbf{grafo físico verdadeiro} da arena real
+    subjacente, cujas arestas correspondem às passagens fisicamente desobstruídas;
+  \item $G_{\mathrm{opt}} = (S, E_{\mathrm{opt}})$: \textbf{grafo otimista},
+    cujo conjunto de arestas assume abertas tanto as passagens confirmadas quanto
+    todas as arestas ainda desconhecidas (\texttt{optimistic = true}).
+\end{itemize}
+Denotem-se por $\tKnown$, $T^*$ e $\tOpt$ os menores custos temporais da origem
+até $\mathcal{G}$ calculados respectivamente sobre $G_{\mathrm{known}}$, $G^*$ e
+$G_{\mathrm{opt}}$ (com $\tKnown = +\infty$ caso não exista rota conhecida
+completa até a meta).
+
+\begin{teorema}{Enquadramento de Otimalidade Global e Garantia de Subotimalidade $< \SI{2,04}{\percent}$}{cap07_otimalidade}
+Suponha que toda aresta consolidada em \texttt{known\_mask} reflita fielmente
+o estado físico de $G^*$ e que o custo de travessia em cada aresta de
+$E_{\mathrm{opt}} \setminus E_{\mathrm{known}}$ (avaliado com geometria nominal)
+não exceda o custo físico correspondente em $E^*$. Então:
+\begin{enumerate}
+  \item As soluções ótimas satisfazem o enquadramento (\textit{sanduíche}):
+    \begin{equation}
+      \label{eq:cap07_sanduiche}
+      \tOpt \le T^* \le \tKnown;
+    \end{equation}
+  \item Se $\tKnown < \infty$ e o critério de parada de
+    \texttt{solver\_check\_optimality} for satisfeito, isto é,
+    \begin{equation}
+      \label{eq:cap07_criterio_98}
+      \tOpt \ge \num{0,98}\,\tKnown,
+    \end{equation}
+    então o desvio temporal absoluto e os desvios relativos em relação ao ótimo
+    verdadeiro $T^*$ obedecem estritamente às cotas:
+    \begin{equation}
+      \label{eq:cap07_cota_subotim}
+      \begin{gathered}
+        \tKnown - T^* \le \num{0,02}\,\tKnown, \\
+        \frac{\tKnown - T^*}{\tKnown} \le \SI{2,0}{\percent},
+        \qquad
+        \frac{\tKnown - T^*}{T^*} \le \frac{1}{49} \approx \SI{2,041}{\percent},
+      \end{gathered}
+    \end{equation}
+    com garantia equivalente de que nenhum atalho oculto na região não
+    explorada reduz o tempo verdadeiro de corrida abaixo de $\num{0,98}\,\tKnown$.
+\end{enumerate}
+\end{teorema}
+
+\begin{demonstracao}
+\textbf{Parte 1 (Desigualdade sanduíche).} Sob ausência de classificações
+invertidas nas arestas consolidadas, toda aresta confirmada como aberta existe
+no labirinto físico, e toda aresta bloqueada por parede confirmada está
+ausente de $E^*$; todas as demais arestas ainda desconhecidas integram
+$E_{\mathrm{opt}}$. Logo, vigora a cadeia de inclusões de conjuntos de arestas:
+\[
+  E_{\mathrm{known}} \subseteq E^* \subseteq E_{\mathrm{opt}}.
+\]
+Consequentemente, os respectivos conjuntos de caminhos factíveis da origem até
+$\mathcal{G}$ satisfazem a mesma cadeia de inclusão: $\Pi(G_{\mathrm{known}})
+\subseteq \Pi(G^*) \subseteq \Pi(G_{\mathrm{opt}})$. Se $P^*$ é uma trajetória
+ótima em $G^*$ com custo $T^*$ (com $\tKnown = \infty$ caso $\Pi(G_{\mathrm{known}})
+= \varnothing$), então:
+\begin{itemize}
+  \item Toda trajetória $P \in \Pi(G_{\mathrm{known}})$ pertence também a
+    $\Pi(G^*)$ com exatamente as mesmas arestas já medidas, donde $T^* =
+    \min_{P \in \Pi(G^*)} c(P) \le \min_{P \in \Pi(G_{\mathrm{known}})} c(P) = \tKnown$.
+  \item Como $P^* \in \Pi(G^*) \subseteq \Pi(G_{\mathrm{opt}})$ e, por hipótese,
+    o custo otimista nominal de eventuais arestas ainda não visitadas de $P^*$
+    não supera seu custo físico real (visto que $v_{\mathrm{seguro}}$ e
+    $\rho_{\mathrm{gap}}$ nominais representam velocidade máxima de projeto),
+    tem-se $\tOpt = \min_{P \in \Pi(G_{\mathrm{opt}})} c_{\mathrm{opt}}(P) \le
+    c_{\mathrm{opt}}(P^*) \le c(P^*) = T^*$.
+\end{itemize}
+Fica assim demonstrada a dupla desigualdade $\tOpt \le T^* \le \tKnown$.
+
+\textbf{Parte 2 (Limitação de subotimalidade).} A partir de $\tOpt \ge
+\num{0,98}\,\tKnown$ com $\tKnown > 0$ (e da parte~1, $T^* \ge \tOpt > 0$),
+subtrai-se $T^*$ de $\tKnown$:
+\[
+  0 \le \tKnown - T^* \le \tKnown - \tOpt \le \tKnown - \num{0,98}\,\tKnown
+  = \num{0,02}\,\tKnown,
+\]
+o que prova diretamente $\tKnown - T^* \le \num{0,02}\,\tKnown$ e
+$\frac{\tKnown - T^*}{\tKnown} \le \SI{2,0}{\percent}$. Ao dividir a mesma
+desigualdade por $T^* \ge \tOpt \ge \num{0,98}\,\tKnown$, obtém-se a cota
+relativa exata em relação ao ótimo verdadeiro desconhecido:
+\[
+  \frac{\tKnown - T^*}{T^*}
+  = \frac{\tKnown}{T^*} - 1
+  \le \frac{\tKnown}{\tOpt} - 1
+  \le \frac{1}{\num{0,98}} - 1
+  = \frac{\num{0,02}}{\num{0,98}}
+  = \frac{1}{49}
+  \approx \num{0,020408} = \SI{2,041}{\percent}.
+\]
+Em especial, para $\tOpt = \tKnown$ (sinalizado também por \texttt{fast\_run\_ready
+= true} após o retorno em \texttt{supervisor.c}), nenhuma aresta inexplorada
+pode melhorar o trajeto conhecido, com otimalidade exata ($T^* = \tKnown$).
+Note-se ainda uma ressalva construtiva: caso um segmento desconhecido futuro
+apresente passo reduzido $\cellStep < \SI{180,0}{\milli\metre}$ com vão largo
+($g_{\min} \ge \SI{152,0}{\milli\metre}$) sem disparar redução de
+$v_{\mathrm{seguro}}$, o encurtamento de até $\SI{16,7}{\percent}$ naquela
+aresta isolada alteraria localmente a hipótese nominal apenas na porção não
+visitada do trajeto otimista.
+\end{demonstracao}
+
+Enquanto a condição \eqref{eq:cap07_criterio_98} não for atingida, a função
+auxiliar \texttt{prv\_find\_first\_unknown\_on\_path} percorre a rota otimista
+recém-computada \texttt{s\_opt\_path\_buf} e seleciona como alvo exploratório
+$(t_x, t_y)$: em prioridade~1, a célula destino da primeira transição cuja aresta
+não esteja confirmada em \texttt{known\_mask}; e em prioridade~2, a primeira
+célula ainda não visitada ao longo da rota otimista. O planejador
+\texttt{task\_nav\_planner} redireciona imediatamente o \textit{Flood Fill}
+para $(t_x, t_y)$ via \texttt{solver\_flood\_fill\_to\_target}, para conduzir o
+robô à inspeção do atalho potencial até confirmá-lo (e incorporá-lo a
+$G_{\mathrm{known}}$) ou bloqueá-lo (o que eleva $\tOpt$). Adicionalmente, se
+\texttt{GOAL\_MODE\_CENTER} não confirmar chegada até \SI{85}{\percent} do
+orçamento de exploração ou ficar inalcançável, o supervisor aciona a
+contingência de busca por uma sala aberta $2\times 2$ (\corref{cap06_sala_2x2}).
+
+% ------------------------------------------------------------------------------
+\subsection{Heurística de Retorno Oportunista \texorpdfstring{$d_{\mathrm{start}} + d_{\mathrm{goal}}$}{d\_start + d\_goal}}
+\label{subsec:cap07_retorno_oportunista}
+% ------------------------------------------------------------------------------
+
+Concluída a verificação da meta ou esgotado o orçamento de exploração, o
+sistema transita para \texttt{STATE\_RETURNING\_HOME}, com a tarefa de retornar
+à célula de largada $(x_{\mathrm{start}}, y_{\mathrm{start}})$ para alinhar-se
+ao Norte, gravar o mapa com \texttt{CRC-32} em NVS e habilitar o modo
+\texttt{STATE\_READY\_FAST\_RUN}. Em lugar de regressar de forma estritamente
+passiva, a rotina \texttt{solver\_return\_explore\_step} executa dois campos de
+\textit{Flood Fill} simultâneos sobre $G_t$: $d_{\mathrm{start}}(v)$ (distância
+geodésica até a largada em \texttt{s\_ff\_dist}) e $d_{\mathrm{goal}}(v)$
+(distância geodésica até $\mathcal{G}$ em \texttt{s\_ff\_dist\_aux}), para
+definir o comprimento otimista global $L_{\mathrm{opt}} =
+d_{\mathrm{goal}}(x_{\mathrm{start}}, y_{\mathrm{start}})$.
+
+Na célula corrente $u$, o algoritmo avalia todos os vizinhos acessíveis $v$ que
+atendam simultaneamente a quatro requisitos:
+\begin{equation}
+  \label{eq:cap07_criterio_retorno}
+  \begin{gathered}
+    \mathtt{visited\_count}(v) = 0,
+    \qquad
+    v \notin \mathtt{DEAD\_END}, \\
+    d_{\mathrm{start}}(v) + d_{\mathrm{goal}}(v) \le L_{\mathrm{opt}} + 2,
+    \qquad
+    d_{\mathrm{start}}(v) \le d_{\mathrm{start}}(u) + 1.
+  \end{gathered}
+\end{equation}
+O termo $d_{\mathrm{start}}(v) + d_{\mathrm{goal}}(v) \le L_{\mathrm{opt}} + 2$
+filtra apenas células inéditas situadas em corredores competitivos entre a
+largada e a meta (com folga máxima de dois passos sobre a menor rota topológica),
+enquanto $d_{\mathrm{start}}(v) \le d_{\mathrm{start}}(u) + 1$ restringe o
+desvio para impedir afastamento excessivo do retorno. Caso não exista vizinho
+elegível por \eqref{eq:cap07_criterio_retorno} — ou caso o orçamento temporal de
+exploração tenha expirado —, o passo recai no gradiente estritamente decrescente
+de $d_{\mathrm{start}}$ via \texttt{prv\_pick\_flood\_neighbor}.
+
+\begin{proposicao}{Convergência Finita e Ausência de Ciclos no Retorno Oportunista}{cap07_retorno_convergencia}
+Sob existência de caminho que conecta a posição atual à célula de largada em
+$G_t$, a política sequencial de \texttt{solver\_return\_explore\_step} alcança
+$(x_{\mathrm{start}}, y_{\mathrm{start}})$ em um número finito de transições,
+sem ocorrência de ciclos infinitos.
+\end{proposicao}
+
+\begin{demonstracao}
+Considere a tripla ordenada $\Phi(t) = \bigl(\absval{E_{\mathrm{desc}}(t)},\;
+\absval{U_{\mathrm{ined}}(t)},\; d_{\mathrm{start}}(u_t)\bigr) \in \N^3$, em
+que $E_{\mathrm{desc}}(t)$ é o conjunto de arestas ainda desconhecidas no grafo,
+$U_{\mathrm{ined}}(t) = \{v \in V \mid \mathtt{visited\_count}(v) = 0\}$ é o
+conjunto de células jamais visitadas e $u_t$ é a célula atual do robô.
+Observe cada transição $u_t \to u_{t+1}$:
+\begin{enumerate}
+  \item Se uma nova parede for confirmada durante o movimento, uma aresta é
+    removida definitivamente de $E_{\mathrm{desc}}$, o que reduz estritamente
+    $\absval{E_{\mathrm{desc}}}$. Como há no máximo $2N(N-1) \le 480$ arestas
+    internas, esse evento ocorre um número finito de vezes.
+  \item Se o passo selecionar um desvio oportunista por
+    \eqref{eq:cap07_criterio_retorno}, tem-se $\mathtt{visited\_count}(u_{t+1})
+    = 0$ antes da chegada; ao alcançar $u_{t+1}$, \texttt{task\_mapper}
+    incrementa o contador de visitas, com remoção estrita de $u_{t+1}$ de
+    $U_{\mathrm{ined}}$ e redução de $\absval{U_{\mathrm{ined}}}$ em uma unidade.
+    Logo, desvios oportunistas não podem repetir-se sobre a mesma célula e
+    ocorrem no máximo $\absval{V} \le 256$ vezes.
+  \item Na ausência de novas paredes e sem desvios elegíveis, a decisão recai
+    em \texttt{prv\_pick\_flood\_neighbor} sobre $d_{\mathrm{start}}$, que
+    escolhe um vizinho com $d_{\mathrm{start}}(u_{t+1}) = d_{\mathrm{start}}(u_t) - 1$,
+    o que reduz estritamente a terceira coordenada de $\Phi(t)$ até
+    $d_{\mathrm{start}}(u_t) = 0$.
+\end{enumerate}
+Como em toda transição sem estabilização em $(x_{\mathrm{start}}, y_{\mathrm{start}})$
+a função potencial $\Phi(t)$ decresce estritamente na ordem lexicográfica sobre o
+conjunto bem-ordenado $\N^3$ (e permanece limitada inferiormente por $(0, 0, 0)$),
+não pode existir sequência infinita nem ciclo fechado de estados. O robô atinge
+a largada em tempo finito.
+\end{demonstracao}
+
+Finalmente, a rota conhecida ótima consolidada após o retorno é exportada na
+estrutura \texttt{maze\_path\_t} — composta pela sequência ordenada de células
+\texttt{cells[0..length-1]}, pelas direções de saída \texttt{dirs[0..length-1]} e
+pelos tempos estimados $(\tKnown, \tOpt)$ — para o compilador de trajetórias
+contínuas \texttt{mm\_trajectory} (\capref{trajetorias}), que converte os
+segmentos discretos em arcos clotoidais, retas de aceleração e diagonais
+suavizadas compatíveis com a dinâmica não holonômica do robô.

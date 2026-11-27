@@ -1,0 +1,235 @@
+% ==============================================================================
+% fig_malha_controle_cascata.tex — Diagrama da Arquitetura de Controle Cascata
+% ==============================================================================
+% Descrição : Representação completa da malha fechada unificada a 1000 Hz
+%             (motion_ctrl.c) integrada aos estimadores adaptativos a 100 Hz
+%             (ml_adaptive.c), ao controlador Fuzzy-PID Takagi-Sugeno e ao
+%             acionamento em ponte H Slow Decay (drv_drv8833.c).
+% Restrições: Ambiente tikzpicture puro (sem figure, sem gnuplot).
+%             Roteamento ortogonal por corredores livres sem sobreposições.
+% ==============================================================================
+
+\begin{tikzpicture}[
+  scale=0.93, transform shape,
+  >=Stealth,
+  font=\scriptsize,
+  % Estilos padronizados com a paleta cromática de preambulo.tex
+  blocoBase/.style={
+    rectangle,
+    rounded corners=2pt,
+    draw=mrNavy,
+    line width=0.65pt,
+    fill=mrBgSoft,
+    align=center,
+    inner sep=3.5pt,
+    minimum height=1.05cm
+  },
+  blocoCtrl/.style={
+    blocoBase,
+    draw=mrSteel,
+    fill=white
+  },
+  blocoML/.style={
+    blocoBase,
+    draw=mrTeal,
+    fill=mrTeal!6
+  },
+  blocoHW/.style={
+    blocoBase,
+    draw=mrAmber!85!black,
+    fill=mrAmber!8
+  },
+  blocoSeg/.style={
+    blocoBase,
+    draw=mrCrimson,
+    fill=mrCrimson!6
+  },
+  somador/.style={
+    circle,
+    draw=mrNavy,
+    line width=0.65pt,
+    fill=white,
+    inner sep=1pt,
+    minimum size=0.40cm,
+    font=\tiny\bfseries
+  },
+  camada/.style={
+    rectangle,
+    rounded corners=3pt,
+    draw=mrBorder,
+    dashed,
+    line width=0.55pt,
+    inner xsep=7pt,
+    inner ysep=8pt
+  },
+  rotulo/.style={
+    font=\tiny,
+    fill=white,
+    inner sep=1pt
+  },
+  seta/.style={->, line width=0.65pt, color=mrNavy!90!black},
+  setaML/.style={->, line width=0.65pt, color=mrTeal!90!black},
+  setaFB/.style={->, line width=0.65pt, color=mrSlate}
+]
+
+% ------------------------------------------------------------------------------
+% 1. Camada Superior (y = 10,80): Geração de Referência Espacial S-curve + IR
+% ------------------------------------------------------------------------------
+\node[blocoBase, minimum width=2.45cm] (fila) at (1.50, 10.80)
+  {\textbf{Fila FIFO}\\ \texttt{TRAJECTORY\_CMD}\\ {\tiny(\textit{motion\_segment\_t})}};
+
+\node[blocoCtrl, minimum width=3.35cm] (scurve) at (5.20, 10.80)
+  {\textbf{Gerador \textit{S-curve} ($s$)}\\ {\tiny $J_{\max}=\SI{35000}{\milli\metre\per\second\cubed}$}\\ {\tiny $v_{\mathrm{brk}}=\sqrt{v_{\mathrm{exit}}^2+2a_{\mathrm{dec}}d_{\mathrm{rem}}}$}};
+
+\node[blocoSeg, minimum width=3.05cm] (travaIR) at (9.15, 10.80)
+  {\textbf{Trava Frontal IR}\\ {\tiny $d_F \le \SI{16,0}{\milli\metre} \Rightarrow v=0$}\\ {\tiny Meta $\hat{d}_F \to \SI{30,5}{\milli\metre}$}};
+
+\node[blocoCtrl, minimum width=2.85cm] (clotoide) at (12.95, 10.80)
+  {\textbf{Geometria Clotoide}\\ {\tiny $\curvatura(s),\,\theta_{\mathrm{ref}}(s),\,e_{\mathrm{ct}}(s)$}\\ {\tiny $\omega_{\mathrm{ff}} = v_{\mathrm{ref}}\curvatura(s)$}};
+
+% ------------------------------------------------------------------------------
+% 2. Camada Intermediária (y = 7,45): Malha Externa (Paredes + Stanley) e Fuzzy
+% ------------------------------------------------------------------------------
+\node[blocoCtrl, minimum width=3.45cm, minimum height=1.22cm] (paredes) at (2.40, 7.45)
+  {\textbf{Alinhamento e Stanley}\\ {\tiny 2 paredes: $\frac{1}{2}(d_R - d_L)$}\\ {\tiny 1 parede: $\pm(\frac{1}{2}\freeGap - d_{L/R})$}\\ {\tiny 0 paredes: $\theta_{\mathrm{ct}}$ (Stanley)}};
+
+\node[blocoML, minimum width=3.15cm, minimum height=1.22cm] (fuzzy) at (7.00, 7.45)
+  {\textbf{Fuzzy-PID (9 Regras)}\\ {\tiny Entradas: $(e_n,\dot{e}_n,v_n,\kappa_n)$}\\ {\tiny Sugeno $\to (\gammaP, \gammaI, \gammaD)$}};
+
+\node[blocoCtrl, minimum width=3.75cm, minimum height=1.22cm] (extPD) at (12.20, 7.45)
+  {\textbf{Malha Externa Angular}\\ {\tiny $\omega_{\mathrm{ref}} = \omega_{\mathrm{ff}} + K_{p,\theta}\gammaP e_\theta$}\\ {\tiny $-\,K_{d,\theta}\gammaD(\omega-\omega_{\mathrm{ff}})+\omega_{\mathrm{wall}}$}};
+
+% ------------------------------------------------------------------------------
+% 3. Camada Central (y = 2,85..4,50): Malha Interna PID Cascata + RLS + DRV8833
+% ------------------------------------------------------------------------------
+\node[somador] (sumV) at (1.00, 4.50) {$\Sigma$};
+\node[somador] (sumW) at (1.00, 2.85) {$\Sigma$};
+
+\node[blocoCtrl, minimum width=3.25cm, minimum height=1.05cm] (pidV) at (3.45, 4.50)
+  {\textbf{PID Linear ($v$) @ \SI{1}{\kilo\hertz}}\\ {\tiny Deriv. medição LPF \SI{40}{\hertz}}\\ {\tiny Back-calc. $K_b=\num{12,0}$}};
+
+\node[blocoCtrl, minimum width=3.25cm, minimum height=1.05cm] (pidW) at (3.45, 2.85)
+  {\textbf{PID Angular ($\omega$) @ \SI{1}{\kilo\hertz}}\\ {\tiny Deriv. medição LPF \SI{40}{\hertz}}\\ {\tiny Back-calc. $K_b=\num{12,0}$}};
+
+\node[blocoML, minimum width=2.75cm, minimum height=1.05cm] (rlsFF) at (7.65, 4.50)
+  {\textbf{Feedforward RLS $3\times 3$}\\ {\tiny $u_{\mathrm{ff},m}=\phiRLS_m\transp\thetaRLS_m$}\\ {\tiny Motores $m\in\{\mathrm{L},\mathrm{R}\}$}};
+
+\node[blocoCtrl, minimum width=2.75cm, minimum height=1.05cm] (mixSat) at (7.65, 2.85)
+  {\textbf{Mixagem e Saturação}\\ {\tiny Prioridade de guinada}\\ {\tiny $u_{L,\mathrm{sat}}, u_{R,\mathrm{sat}} \in [-1, 1]$}};
+
+\node[blocoHW, minimum width=2.30cm, minimum height=1.10cm] (drv) at (10.95, 3.65)
+  {\textbf{DRV8833 MCPWM}\\ {\tiny \SI{25}{\kilo\hertz} (\num{800} ticks)}\\ {\tiny Modo \textit{Slow Decay}}};
+
+\node[blocoHW, minimum width=2.15cm, minimum height=1.10cm] (planta) at (13.80, 3.65)
+  {\textbf{Planta Física}\\ {\tiny N20 ($50{:}1$) + Rodas}\\ {\tiny Dinâmica $\SEtwo$}};
+
+% ------------------------------------------------------------------------------
+% 4. Camada Inferior (y = 0,00): Aprendizado Online, EKF 6-DOF e Sensores
+% ------------------------------------------------------------------------------
+\node[blocoML, minimum width=4.05cm, minimum height=1.08cm] (ml100) at (2.45, 0.00)
+  {\textbf{Aprendizado Online @ \SI{100}{\hertz}}\\ {\tiny RLS $3\times 3$ ($\lambdaForget=\num{0,995}$), $\muFloor \in [\num{0,35};\,\num{1,15}]$}\\ {\tiny Escala IR lenta ($\eta=\num{0,002}$)}};
+
+\node[blocoBase, minimum width=3.80cm, minimum height=1.08cm] (ekf) at (8.05, 0.00)
+  {\textbf{EKF 6-DOF + Domínio Espacial}\\ {\tiny $\hat{\stateEKF}=[x,y,\theta,v,\omega,\biasWz]\transp$}\\ {\tiny $\dPerp{L},\,\dPerp{R},\,a_{\mathrm{lat}},\,\mathrm{slip}$}};
+
+\node[blocoHW, minimum width=3.15cm, minimum height=1.08cm] (sensores) at (13.15, 0.00)
+  {\textbf{Sensores Embarcados}\\ {\tiny PCNT (\num{1400} CPR), LSM6DS3}\\ {\tiny $3\times$ APDS-9960 (IR)}};
+
+% ------------------------------------------------------------------------------
+% 5. Caixas de Envoltória por Domínio com Títulos Desimpedidos
+% ------------------------------------------------------------------------------
+\begin{scope}[on background layer]
+  \node[camada, fill=mrBgSoft!45, fit=(fila) (scurve) (travaIR) (clotoide)] (boxTop) {};
+  \node[anchor=south west, font=\tiny\bfseries, color=mrNavy, fill=white, inner sep=1pt]
+    at ($(boxTop.north west)+(0.15,0.03)$)
+    {Geração de Referência no Domínio Espacial $s$ (\SI{1000}{\hertz})};
+
+  \node[camada, fill=mrTeal!3, fit=(paredes) (fuzzy) (extPD)] (boxMid) {};
+  \node[anchor=south west, font=\tiny\bfseries, color=mrSteel, fill=white, inner sep=1pt]
+    at ($(boxMid.north west)+(0.15,0.03)$)
+    {Malha Externa e Escalonamento Fuzzy-PID (\SI{1000}{\hertz})};
+
+  \node[camada, fill=mrAmber!3, fit=(sumV) (sumW) (pidV) (pidW) (rlsFF) (mixSat) (drv) (planta)] (boxInt) {};
+  \node[anchor=south west, font=\tiny\bfseries, color=mrNavy, fill=white, inner sep=1pt]
+    at ($(boxInt.north west)+(0.15,0.03)$)
+    {Malha Interna PID Cascata, Feedforward RLS e Atuação};
+\end{scope}
+
+% ------------------------------------------------------------------------------
+% 6. Interconexões pelos Corredores Horizontais e Verticais Livres
+% ------------------------------------------------------------------------------
+% Camada superior: fila -> scurve -> travaIR
+\draw[seta] (fila) -- (scurve);
+\draw[seta] (scurve) -- node[rotulo, above=1pt] {$v_{\mathrm{des}}$} (travaIR);
+
+% Geometria da fila para clotoide (acima da caixa superior)
+\draw[seta] (fila.north) -- ++(0,0.52) -| (clotoide.north);
+
+% Corredor superior (y = 9,25): clotoide -> extPD, paredes, fuzzy
+\draw[seta] (clotoide.south) -- ++(0,-0.55) coordinate (cloBus) -| (extPD.north);
+\draw[seta] (cloBus) -| ($(paredes.north)+(-0.35,0)$);
+\draw[seta] (cloBus) -| ($(fuzzy.north)+(0.35,0)$);
+
+% Saída v_ref de travaIR: desce em x=9,35 (vão livre entre fuzzy e extPD)
+\draw[seta] (travaIR.south) -- ++(0,-0.32) coordinate (vrefTap)
+  -- (-0.15, 9.73) |- (sumV.west);
+\node[rotulo, left] at (-0.15, 7.60) {$v_{\mathrm{ref}}$};
+\node[above left, font=\tiny] at (sumV.west) {$+$};
+\draw[seta] (vrefTap) -- (9.35, 9.73) -- (9.35, 6.08) -| ($(rlsFF.north)+(-0.45,0)$);
+\draw[seta] (9.35, 8.20) |- ($(extPD.west)+(0,0.22)$);
+
+% Camada intermediária: paredes -> fuzzy, fuzzy -> extPD e arco superior paredes -> extPD
+\draw[seta] (paredes.east) -- node[rotulo, above=2pt] {$e_{\mathrm{lat}},\,\dot{e}_{\mathrm{lat}}$} (fuzzy.west);
+\draw[seta] (paredes.north east) -- ++(0.18,0.28) -| node[rotulo, pos=0.26, above=1pt] {$\theta_{\mathrm{ct}},\,e_{\mathrm{lat}}$} ($(extPD.north)+(-0.65,0)$);
+\draw[setaML] (fuzzy.east) -- node[rotulo, above=2pt] {$\gammaP,\,\gammaD$} (extPD.west);
+
+% Corredor intermediário (y = 5,82): extPD -> rlsFF e corredor esquerdo x=0,25 -> sumW
+\draw[seta] (extPD.south) -- ++(0,-0.45) coordinate (wrefTap)
+  -| ($(rlsFF.north)+(0.55,0)$);
+\node[rotulo, right] at ($(rlsFF.north)+(0.55,0.28)$) {$v_{\mathrm{ref},L},v_{\mathrm{ref},R}$};
+\draw[seta] (wrefTap) -- (0.25, 6.17) |- (sumW.west);
+\node[rotulo, left] at (0.25, 4.15) {$\omega_{\mathrm{ref}}$};
+\node[above left, font=\tiny] at (sumW.west) {$+$};
+
+% Distribuição de (gamma_p, gamma_i, gamma_d) de fuzzy para pidV e pidW pelo vão x=5,55
+\draw[setaML] (fuzzy.south) -- ++(0,-0.40) -| (pidV.north);
+\node[rotulo, color=mrTeal!90!black] at (4.95, 6.32) {$\gammaP,\gammaI,\gammaD$};
+\draw[setaML] ($(fuzzy.south)+(0,-0.40)$) -- (5.55, 6.44) |- ($(pidW.east)+(0,0.22)$);
+
+% Fluxo dentro da malha interna
+\draw[seta] (sumV.east) -- node[rotulo, above=2pt] {$e_v$} (pidV.west);
+\draw[seta] (sumW.east) -- node[rotulo, above=2pt] {$e_\omega$} (pidW.west);
+\draw[seta] (pidV.east) -- (5.72, 4.50) |- ($(mixSat.west)+(0,0.22)$);
+\node[rotulo] at (5.55, 4.72) {$u_{\mathrm{lin}}$};
+\draw[seta] (pidW.east) -- node[rotulo, above=2pt] {$u_{\mathrm{ang}}$} (mixSat.west);
+\draw[setaML] (rlsFF.south) -- node[rotulo, right=2pt] {$u_{\mathrm{ff},L/R}$} (mixSat.north);
+
+% Retorno de anti-windup (corredor exclusivo y = 1,85 entre pidW e mixSat)
+\draw[seta, dashed, color=mrCrimson] (mixSat.south) -- ++(0,-0.48) -| (pidW.south);
+\node[rotulo, color=mrCrimson] at (5.55, 1.85) {\textit{back-calc.} ($u_{\mathrm{sat}}-u_{\mathrm{unsat}}$)};
+
+% Acionamento DRV8833 e Planta
+\draw[seta] (mixSat.east) -| node[rotulo, pos=0.35, below=2pt] {$u_{L/R,\mathrm{sat}}$} (drv.south);
+\draw[seta] (drv.east) -- node[rotulo, above=2pt] {$\bar{V}_a$} (planta.west);
+
+% Realimentação inferior: planta -> sensores -> EKF -> ml100
+\draw[setaFB] (planta.south) |- (sensores.north east);
+\draw[setaFB] (sensores.west) -- node[rotulo, align=center] {PCNT\\IMU/IR} (ekf.east);
+\draw[setaML] (ekf.west) -- node[rotulo, align=center] {$v_{L/R},a_{\mathrm{lat}}$\\$\mathrm{slip}$} (ml100.east);
+
+% Saídas de ml100 para rlsFF (pelo vão x=5,85, evitando back-calc.) e paredes (x=-0,42)
+\draw[setaML] (ml100.north east) -- ++(0,0.42) -- (5.85, 0.96) |- ($(rlsFF.west)+(0,-0.22)$);
+\node[rotulo, color=mrTeal!90!black] at (5.85, 2.25) {$\thetaRLS_{L/R}$};
+\draw[setaML] (ml100.west) -- (-0.42, 0.00) |- (paredes.west);
+\node[rotulo, color=mrTeal!90!black] at (-0.42, 5.20) {$\hat{\sigma}_{\mathrm{IR}}$};
+
+% Fechamento das malhas a partir de EKF (corredor inferior exclusivo y = 1,18)
+\draw[setaFB] (ekf.north) -- ++(0,0.64) coordinate (ekfBus);
+\draw[setaFB] (ekfBus) -| (sumW.south);
+\node[below right, font=\tiny] at (sumW.south) {$-$};
+\draw[setaFB] (0.58, 1.18) |- (sumV.south);
+\node[below right, font=\tiny] at (sumV.south) {$-$};
+\draw[setaFB] (ekfBus) -- (9.55, 1.18) -- (9.55, 5.95) -| ($(paredes.south)+(0.65,0)$);
+\draw[setaFB] (9.55, 5.95) -| ($(extPD.south)+(0.85,0)$);
+
+\end{tikzpicture}

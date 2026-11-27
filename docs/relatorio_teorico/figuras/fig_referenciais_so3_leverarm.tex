@@ -1,0 +1,183 @@
+% ==============================================================================
+% fig_referenciais_so3_leverarm.tex — Referenciais 3D SO(3) e Braço de Alavanca
+% ==============================================================================
+% Projeto   : Micromouse MicroRato (X TUR — UFU 2026)
+% Capítulo  : Capítulo 3 — Geometria de Corpo Rígido em SO(3) e Autocalibração 3D
+% Descrição : Diagrama bipartido em TikZ puro (sem ambiente figure) ilustrando:
+%             (a) A orientação arbitrária da IMU LSM6DS3 (referencial I) em
+%                 relação ao referencial do corpo B centrado no eixo das rodas,
+%                 conectados pela rotação ortogonal R_{imu->b} em SO(3);
+%             (b) A vista planar superior da cinemática de corpo rígido com
+%                 braço de alavanca r_imu = [r_x, r_y]^T e decomposição vetorial
+%                 das acelerações centrípeta e tangencial (Euler).
+% ==============================================================================
+
+\begin{tikzpicture}[
+    >=Latex,
+    font=\small,
+    eixoB/.style={->, line width=1.1pt, color=mrNavy},
+    eixoI/.style={->, line width=1.0pt, color=mrCrimson},
+    vetAlav/.style={->, line width=1.15pt, color=mrTeal},
+    vetAcc/.style={->, line width=1.05pt},
+    rotArc/.style={->, dashed, line width=0.9pt, color=mrAmber},
+    caixaPainel/.style={draw=mrBorder, rounded corners=3pt, fill=mrBgSoft!45, line width=0.6pt},
+    rotuloFundo/.style={fill=mrBgSoft!90, inner sep=1pt, rounded corners=1pt}
+  ]
+
+  % ----------------------------------------------------------------------------
+  % Molduras de separação entre os dois painéis (largura total 15,2 cm)
+  % ----------------------------------------------------------------------------
+  \draw[caixaPainel] (-3.75, -3.35) rectangle (3.70, 3.65);
+  \draw[caixaPainel] (3.95, -3.35) rectangle (11.45, 3.65);
+
+  % Títulos internos dos painéis (a) e (b)
+  \node[font=\footnotesize\bfseries, text=mrNavy] at (-0.02, 3.30)
+    {(a) Mapeamento ortogonal $\RimuToBody \in \SOthree$};
+  \node[font=\footnotesize\bfseries, text=mrNavy] at (7.70, 3.30)
+    {(b) Transporte planar de aceleração ($\vetrIMU$)};
+
+  % ============================================================================
+  % PAINEL (a): Referencial 3D do Corpo (B) vs Referencial Nativo do Chip (I)
+  % ============================================================================
+  \begin{scope}[shift={(-0.10, -0.15)}]
+
+    % --- Projeção em perspectiva do contorno esquemático do chassi ---
+    \coordinate (C1) at (-2.40, -1.45); % Traseira direita
+    \coordinate (C2) at ( 1.90, -1.75); % Frente direita
+    \coordinate (C3) at ( 2.65,  0.40); % Frente esquerda
+    \coordinate (C4) at (-1.65,  0.70); % Traseira esquerda
+
+    \fill[mrSteel!8] (C1) -- (C2) -- (C3) -- (C4) -- cycle;
+    \draw[mrSteel!75, line width=0.8pt] (C1) -- (C2) -- (C3) -- (C4) -- cycle;
+
+    % --- Rodas motrizes esquerda e direita definindo o eixo de rotação ---
+    \fill[mrSlate!45, draw=mrSlate, line width=0.7pt, rounded corners=1pt]
+      (-1.60, -1.72) rectangle (-0.88, -1.42);
+    \fill[mrSlate!45, draw=mrSlate, line width=0.7pt, rounded corners=1pt]
+      (-0.62,  0.40) rectangle ( 0.10,  0.70);
+    \node[font=\scriptsize, text=mrSlate] at (-1.24, -1.96) {Roda D};
+    \node[font=\scriptsize, text=mrSlate] at (-0.68,  0.96) {Roda E};
+
+    % Linha pontilhada do eixo das rodas passando pela origem O
+    \coordinate (O3D) at (-0.75, -0.52);
+    \draw[dotted, line width=0.8pt, color=mrSlate] (-1.24, -1.55) -- (-0.26, 0.55);
+    \fill[mrNavy] (O3D) circle (2.2pt);
+    \node[font=\scriptsize\bfseries, text=mrNavy, below left=1pt and 1pt of O3D]
+      {$O$ (eixo)};
+
+    % --- Eixos do Referencial do Corpo B = {O; x_b, y_b, z_b} ---
+    \draw[eixoB] (O3D) -- ++(2.15, -0.16)
+      node[below=1pt, font=\scriptsize\bfseries] {$\hat{\vet{x}}_b$};
+    \draw[eixoB] (O3D) -- ++(0.68,  1.60)
+      node[above left=-2pt and 0pt, font=\scriptsize\bfseries] {$\hat{\vet{y}}_b$};
+    \draw[eixoB] (O3D) -- ++(0.00,  2.65)
+      node[above, font=\scriptsize\bfseries] {$\hat{\vet{z}}_b$};
+
+    % Vetor reação normal / gravidade estática ao longo de +z_b (Fase 1)
+    \draw[->, line width=1.1pt, color=mrAmber]
+      ($(O3D)+(0.24, 0.08)$) -- ++(0.0, 1.55);
+    \node[rotuloFundo, font=\scriptsize, text=mrAmber, left=2pt]
+      at ($(O3D)+(0.00, 1.80)$) {$\bar{\mat{a}}_0 = \glocal\hat{\vet{z}}_b$};
+
+    % --- Módulo IMU LSM6DS3 deslocado por r_imu até o ponto P ---
+    \coordinate (P3D) at (1.35, -0.15);
+    \draw[vetAlav] (O3D) -- (P3D)
+      node[midway, below=2pt, font=\scriptsize\bfseries, text=mrTeal] {$\vetrIMU$};
+
+    % Placa inclinada da IMU simbolizando montagem rotacionada arbitrária
+    \begin{scope}[shift={(P3D)}, rotate=22]
+      \fill[mrCrimson!14, draw=mrCrimson, line width=0.8pt]
+        (-0.34, -0.22) rectangle (0.34, 0.22);
+      \fill[mrCrimson] (0,0) circle (1.6pt);
+    \end{scope}
+    \node[font=\scriptsize\bfseries, text=mrCrimson] at (2.15, -0.62)
+      {$P$ (\texttt{LSM6DS3})};
+
+    % --- Eixos rotacionados do Referencial Nativo do Chip I = {P; x_i, y_i, z_i} ---
+    \draw[eixoI] (P3D) -- ++(1.05,  0.48) node[right=-1pt, font=\scriptsize] {$\hat{\vet{x}}_i$};
+    \draw[eixoI] (P3D) -- ++(-0.56, 0.96) node[left=0pt, font=\scriptsize] {$\hat{\vet{y}}_i$};
+    \draw[eixoI] (P3D) -- ++(0.32,  1.45) node[above, font=\scriptsize] {$\hat{\vet{z}}_i$};
+
+    % Arco indicando transformação SO(3) entre as tríades I e B
+    \draw[rotArc] (1.42, 1.48) to[bend right=25] (-0.38, 1.78);
+    \node[rotuloFundo, font=\scriptsize\bfseries, text=mrAmber] at (0.58, 1.98)
+      {$\RimuToBody$};
+
+    % Nota de rodapé do painel (a)
+    \node[font=\scriptsize, text=mrSlate, align=center] at (0.05, -2.65)
+      {$\omegaBody = \RimuToBody(\omegaChip - \vetBiasGyro)$\\
+       $\accelBody = \RimuToBody\vet{a}_{\mathrm{espec},\mathcal{I}} - [0,0,\glocal]\transp$};
+  \end{scope}
+
+  % ============================================================================
+  % PAINEL (b): Vista Superior Planar — Decomposição das Acelerações em P
+  % ============================================================================
+  \begin{scope}[shift={(7.70, -0.15)}]
+
+    % --- Contorno superior do chassi (118 mm x 108 mm em escala proporcional) ---
+    \coordinate (B_O) at (-0.65, -0.60);
+    \draw[mrSteel!75, fill=mrSteel!8, line width=0.8pt, rounded corners=4pt]
+      (-2.25, -1.78) rectangle (2.25, 1.25);
+
+    % Rodas esquerda (+y_b) e direita (-y_b) com cota de bitola
+    \fill[mrSlate!55, draw=mrSlate, rounded corners=1pt] (-1.22,  1.25) rectangle (-0.08,  1.52);
+    \fill[mrSlate!55, draw=mrSlate, rounded corners=1pt] (-1.22, -2.05) rectangle (-0.08, -1.78);
+    \draw[<->, line width=0.65pt, color=mrSlate] (-1.80, -1.78) -- (-1.80, 1.25)
+      node[midway, rotuloFundo, font=\scriptsize] {$b_{\mathrm{bitola}}$};
+
+    % Origem O e eixos planares do corpo X_b (frente), Y_b (esquerda)
+    \fill[mrNavy] (B_O) circle (2.2pt);
+    \node[font=\scriptsize\bfseries, text=mrNavy, below left=1pt and 1pt of B_O] {$O$};
+    \draw[eixoB] (B_O) -- ++(2.50, 0.0) node[below=1pt, font=\scriptsize\bfseries] {$+X_b$};
+    \draw[eixoB] (B_O) -- ++(0.0, 2.52) node[above=1pt, font=\scriptsize\bfseries] {$+Y_b$};
+
+    % Indicação de rotação plana omega_z e aceleração angular alpha_z em O
+    \draw[->, line width=0.95pt, color=mrAmber]
+      ($(B_O)+(0.52, -0.22)$) arc[start angle=-22, end angle=118, radius=0.56];
+    \node[rotuloFundo, font=\scriptsize\bfseries, text=mrAmber] at (0.05, 0.28) {$\omega_z, \alphaz$};
+
+    % --- Posição da IMU P = (r_x, r_y) ---
+    \coordinate (B_P) at (1.15, 0.45);
+
+    % Projeções pontilhadas das coordenadas (r_x, r_y)
+    \draw[dashed, line width=0.6pt, color=mrTeal!75] (B_O -| B_P) -- (B_P);
+    \draw[dashed, line width=0.6pt, color=mrTeal!75] (B_O |- B_P) -- (B_P);
+    \node[font=\scriptsize, text=mrTeal] at (0.35, -0.82) {$r_x$};
+    \node[font=\scriptsize, text=mrTeal] at (-0.95, 0.15) {$r_y$};
+
+    % Vetor braço de alavanca r_imu = [r_x, r_y]^T
+    \draw[vetAlav] (B_O) -- (B_P)
+      node[pos=0.45, above left=-2pt, font=\scriptsize\bfseries, text=mrTeal] {$\vetrIMU$};
+
+    % Caixinha do chip IMU em P
+    \fill[mrCrimson!18, draw=mrCrimson, line width=0.8pt]
+      ($(B_P)+(-0.16,-0.16)$) rectangle ($(B_P)+(0.16,0.16)$);
+    \fill[mrCrimson] (B_P) circle (1.6pt);
+    \node[font=\scriptsize\bfseries, text=mrCrimson] at ($(B_P)+(0.35, -0.20)$) {$P$};
+
+    % --- Componentes de aceleração atuantes no ponto P ---
+    % 1. Aceleração centrípeta: -omega_z^2 * r_imu (aponta de P em direção a O)
+    \draw[vetAcc, color=mrCrimson] (B_P) -- ++(-1.00, -0.58);
+    \node[rotuloFundo, font=\scriptsize, text=mrCrimson] at (1.35, -0.15)
+      {$-\omega_z^2\vetrIMU$};
+
+    % 2. Aceleração angular (Euler): alpha x r_imu (perpendicular a r_imu)
+    \draw[vetAcc, color=mrTeal!90!black] (B_P) -- ++(-0.65, 1.15)
+      node[above=-1pt, rotuloFundo, font=\scriptsize, text=mrTeal!90!black]
+      {$\vet{\alpha}\times\vetrIMU$};
+
+    % 3. Aceleração do eixo das rodas a_cm transladada para P
+    \draw[vetAcc, color=mrSteel, dashed] (B_P) -- ++(1.30, 0.35)
+      node[right=-1pt, font=\scriptsize, text=mrSteel] {$\accelCM$};
+
+    % 4. Resultante medida a_b no ponto P
+    \draw[vetAcc, color=mrNavy, line width=1.15pt] (B_P) -- ++(0.38, 1.35)
+      node[above right=-1pt and 0pt, font=\scriptsize\bfseries, text=mrNavy] {$\accelBody$};
+
+    % Nota de síntese da inversão no firmware
+    \node[font=\scriptsize, text=mrSlate, align=center] at (0.0, -2.65)
+      {$a_{\mathrm{cm},x} = a_{b,x} + \alphaz r_y + \omega_z^2 r_x$\\
+       $a_{\mathrm{cm},y} = a_{b,y} - \alphaz r_x + \omega_z^2 r_y$};
+  \end{scope}
+
+\end{tikzpicture}

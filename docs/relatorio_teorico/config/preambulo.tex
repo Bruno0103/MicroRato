@@ -1,0 +1,423 @@
+% ==============================================================================
+% preambulo.tex — Preâmbulo Técnico-Científico (LuaLaTeX + abnTeX2 + MiKTeX)
+% ==============================================================================
+% Projeto   : Micromouse MicroRato (X TUR — UFU 2026)
+% Requisitos: Compatibilidade estrita com MiKTeX 25.12 local (LuaLaTeX + BibTeX)
+% Restrições: Proibido carregar inputenc, fontenc, biblatex, biblatex-abnt,
+%             amsthm, algorithm2e, algorithmicx, subcaption, cleveref, csquotes,
+%             glossaries, lmodern, unicode-math, titlesec, tocloft, fancyhdr ou
+%             parskip. Todos os ambientes formais usam tcolorbox.
+% ==============================================================================
+
+% ------------------------------------------------------------------------------
+% 1. Tipografia Nativa LuaLaTeX (fontspec + microtype)
+% ------------------------------------------------------------------------------
+% Em LuaLaTeX, a codificação UTF-8 é nativa; nunca carregar inputenc/fontenc.
+% A opção [no-math] preserva os alfabetos matemáticos padrão (garantindo glifos
+% gregos maiúsculos em \mathbf/\mathrm sem caracteres ausentes), enquanto todo
+% o corpo textual e \text{...} utilizam Times New Roman.
+\usepackage[no-math]{fontspec}
+\setmainfont{Times New Roman}
+\setsansfont{Times New Roman}
+\setmonofont{Consolas}[Scale=0.88]
+
+% Garante uniformidade tipográfica ABNT NBR 14724 em títulos de capítulos e seções
+\renewcommand{\ABNTEXchapterfont}{\rmfamily}
+\renewcommand{\ABNTEXsectionfont}{\rmfamily}
+\renewcommand{\ABNTEXsubsectionfont}{\rmfamily}
+\renewcommand{\ABNTEXsubsubsectionfont}{\rmfamily}
+\renewcommand{\ABNTEXsubsubsubsectionfont}{\rmfamily}
+
+% Microtipografia (protrusão e ajuste fino de espaçamento em LuaLaTeX)
+\usepackage{microtype}
+
+% ------------------------------------------------------------------------------
+% 2. Geometria da Página e Controle de Espaçamento (ABNT NBR 14724)
+% ------------------------------------------------------------------------------
+% Margens obrigatórias: 3 cm superior/esquerda, 2 cm inferior/direita em A4.
+\usepackage[a4paper,top=3cm,bottom=2cm,left=3cm,right=2cm]{geometry}
+\usepackage{setspace}
+
+% ------------------------------------------------------------------------------
+% 3. Matemática Avançada e Unidades Físicas no Padrão Brasileiro (SI)
+% ------------------------------------------------------------------------------
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{amsfonts}
+\usepackage{bm}
+\usepackage{siunitx}
+
+\sisetup{
+  output-decimal-marker = {,},
+  per-mode = symbol,
+  group-separator = {\,},
+  group-minimum-digits = 4
+}
+
+% Unidades adicionais empregadas na caracterização do hardware e firmware
+\DeclareSIUnit\deg{^{\circ}}
+\DeclareSIUnit\dps{\degree\per\second}
+\DeclareSIUnit\rpm{rpm}
+\DeclareSIUnit\byte{B}
+\DeclareSIUnit\kbyte{KB}
+\DeclareSIUnit\mbyte{MB}
+\DeclareSIUnit\bps{bps}
+\DeclareSIUnit\lsb{LSB}
+\DeclareSIUnit\tick{tick}
+
+% ------------------------------------------------------------------------------
+% 4. Tabelas, Flutuantes, Legendas e Listas
+% ------------------------------------------------------------------------------
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{longtable}
+\usepackage{multirow}
+\usepackage{float}
+\usepackage{caption}
+
+% Ajusta separador ABNT nas legendas sem perder a padronização do abnTeX2
+\captionsetup{
+  format = hang,
+  justification = justified,
+  singlelinecheck = false,
+  font = small,
+  labelfont = bf
+}
+
+% Refinamento de listas enumeradas e marcadores (enumitem já carregado por abntex2)
+\setlist[itemize]{topsep=4pt,itemsep=2pt,parsep=0pt}
+\setlist[enumerate]{topsep=4pt,itemsep=2pt,parsep=0pt}
+
+% ------------------------------------------------------------------------------
+% 5. Paleta Cromática, TikZ e PGFPlots (Sem Dependência de gnuplot/shell-escape)
+% ------------------------------------------------------------------------------
+\usepackage{xcolor}
+
+% Paleta sóbria institucional adequada à impressão e leitura digital
+\definecolor{mrNavy}{RGB}{18, 48, 88}      % Azul-marinho principal (teoremas/títulos)
+\definecolor{mrSteel}{RGB}{44, 94, 138}    % Azul aço (definições/blocos técnicos)
+\definecolor{mrTeal}{RGB}{22, 105, 102}    % Verde-petróleo (proposições/algoritmos)
+\definecolor{mrSlate}{RGB}{72, 82, 92}     % Cinza-ardósia (lemas/corolários)
+\definecolor{mrAmber}{RGB}{168, 98, 22}    % Âmbar escuro (destaques/avisos)
+\definecolor{mrCrimson}{RGB}{148, 34, 42}  % Carmim técnico (alertas/falhas)
+\definecolor{mrBgSoft}{RGB}{246, 248, 251} % Fundo suave azul-acinzentado
+\definecolor{mrBgCode}{RGB}{248, 249, 250} % Fundo neutro para código C17
+\definecolor{mrBorder}{RGB}{204, 212, 222} % Contorno discreto de caixas
+
+\usepackage{tikz}
+\usetikzlibrary{
+  arrows.meta,
+  positioning,
+  calc,
+  shapes.geometric,
+  fit,
+  patterns,
+  decorations.pathreplacing,
+  backgrounds
+}
+
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+
+% ------------------------------------------------------------------------------
+% 6. Citações e Referências ABNT NBR 10520 / NBR 6023 (abntex2cite + BibTeX)
+% ------------------------------------------------------------------------------
+\usepackage[
+  alf,
+  abnt-emphasize=bf,
+  abnt-etal-cite=3,
+  abnt-etal-list=0,
+  abnt-and-type=e
+]{abntex2cite}
+\bibliographystyle{abntex2-alf}
+
+% ------------------------------------------------------------------------------
+% 7. Listagens de Código-Fonte C17 (ESP-IDF v6.1.0 / FreeRTOS)
+% ------------------------------------------------------------------------------
+\usepackage{listings}
+
+\lstdefinestyle{microratoC}{
+  language         = C,
+  basicstyle       = \ttfamily\footnotesize\linespread{1.05}\selectfont,
+  keywordstyle     = \bfseries\color{mrNavy},
+  commentstyle     = \itshape\color{mrSlate},
+  stringstyle      = \color{mrTeal},
+  numberstyle      = \tiny\color{mrSlate},
+  numbers          = left,
+  numbersep        = 8pt,
+  stepnumber       = 1,
+  backgroundcolor  = \color{mrBgCode},
+  frame            = single,
+  rulecolor        = \color{mrBorder},
+  framerule        = 0.5pt,
+  tabsize          = 4,
+  breaklines       = true,
+  breakatwhitespace= true,
+  showstringspaces = false,
+  keepspaces       = true,
+  captionpos       = t,
+  aboveskip        = 10pt,
+  belowskip        = 10pt,
+  xleftmargin      = 14pt,
+  xrightmargin     = 4pt,
+  extendedchars    = true,
+  % Mapeamento explícito de acentos e símbolos UTF-8 em comentários C17
+  literate         =
+    {á}{{\'a}}1 {é}{{\'e}}1 {í}{{\'i}}1 {ó}{{\'o}}1 {ú}{{\'u}}1
+    {Á}{{\'A}}1 {É}{{\'E}}1 {Í}{{\'I}}1 {Ó}{{\'O}}1 {Ú}{{\'U}}1
+    {à}{{\`a}}1 {À}{{\`A}}1 {â}{{\^a}}1 {ê}{{\^e}}1 {ô}{{\^o}}1
+    {Â}{{\^A}}1 {Ê}{{\^E}}1 {Ô}{{\^O}}1 {ã}{{\~a}}1 {õ}{{\~o}}1
+    {Ã}{{\~A}}1 {Õ}{{\~O}}1 {ç}{{\c{c}}}1 {Ç}{{\c{C}}}1
+    {±}{{$\pm$}}1 {°}{{$^{\circ}$}}1 {µ}{{$\mu$}}1 {²}{{$^2$}}1
+    {→}{{$\rightarrow$}}1 {≤}{{$\le$}}1 {≥}{{$\ge$}}1
+}
+\lstset{style=microratoC}
+\renewcommand{\lstlistingname}{Listagem}
+\renewcommand{\lstlistlistingname}{Lista de listagens}
+
+% ------------------------------------------------------------------------------
+% 8. Ambientes Formais Matemáticos e Algorítmicos via tcolorbox
+% ------------------------------------------------------------------------------
+% Nota de compatibilidade com o MiKTeX 25.12 local:
+% As bibliotecas opcionais `skins` e `breakable` do tcolorbox v6.9.0 requerem
+% os pacotes externos `tikzfill.image.sty` e `pdfcol.sty`, não instalados no
+% ambiente local. Carregamos exclusivamente `\tcbuselibrary{theorems}`, usando
+% o motor nativo do núcleo tcolorbox para os enunciados formais e definindo
+% `demonstracao` como ambiente LaTeX nativo com quebra automática de página.
+\usepackage{tcolorbox}
+\tcbuselibrary{theorems}
+
+% Estilo base compartilhado pelas caixas formais numeradas por capítulo
+\tcbset{
+  mrformalbase/.style={
+    arc=2pt,
+    boxrule=0.6pt,
+    leftrule=3pt,
+    rightrule=0.5pt,
+    toprule=0.5pt,
+    bottomrule=0.5pt,
+    colback=mrBgSoft,
+    coltext=black,
+    fonttitle=\bfseries\normalsize,
+    coltitle=white,
+    top=6pt,
+    bottom=6pt,
+    left=8pt,
+    right=8pt,
+    toptitle=3pt,
+    bottomtitle=3pt,
+    before skip=10pt,
+    after skip=10pt,
+    theorem style=standard,
+    separator sign={\text{ --- }}
+  }
+}
+
+% Ambiente: Definicao -> uso: \begin{definicao}{Título}{chave} ... \label{def:chave}
+\newtcbtheorem[number within=chapter]{definicao}{Definição}{
+  mrformalbase,
+  colframe=mrSteel,
+  colbacktitle=mrSteel
+}{def}
+
+% Ambiente: Teorema -> uso: \begin{teorema}{Título}{chave} ... \label{teo:chave}
+\newtcbtheorem[number within=chapter]{teorema}{Teorema}{
+  mrformalbase,
+  colframe=mrNavy,
+  colbacktitle=mrNavy
+}{teo}
+
+% Ambiente: Proposicao -> uso: \begin{proposicao}{Título}{chave} ... \label{prop:chave}
+\newtcbtheorem[number within=chapter]{proposicao}{Proposição}{
+  mrformalbase,
+  colframe=mrTeal,
+  colbacktitle=mrTeal
+}{prop}
+
+% Ambiente: Lema -> uso: \begin{lema}{Título}{chave} ... \label{lem:chave}
+\newtcbtheorem[number within=chapter]{lema}{Lema}{
+  mrformalbase,
+  colframe=mrSlate,
+  colbacktitle=mrSlate
+}{lem}
+
+% Ambiente: Corolario -> uso: \begin{corolario}{Título}{chave} ... \label{cor:chave}
+\newtcbtheorem[number within=chapter]{corolario}{Corolário}{
+  mrformalbase,
+  colframe=mrSteel!80!mrNavy,
+  colbacktitle=mrSteel!80!mrNavy
+}{cor}
+
+% Ambiente: Algoritmo -> uso: \begin{algoritmo}{Título}{chave} ... \label{alg:chave}
+\newtcbtheorem[number within=chapter]{algoritmo}{Algoritmo}{
+  mrformalbase,
+  colframe=mrTeal!85!black,
+  colback=white,
+  colbacktitle=mrTeal!85!black
+}{alg}
+
+% Ambiente: Demonstração (quebrável entre páginas, aceita título opcional)
+% Uso: \begin{demonstracao} ... \end{demonstracao}
+%      \begin{demonstracao}[Lema de Sherman--Morrison] ... \end{demonstracao}
+\newenvironment{demonstracao}[1][]{%
+  \par\addvspace{6pt}%
+  \begin{list}{}{%
+    \setlength{\leftmargin}{10pt}%
+    \setlength{\rightmargin}{2pt}%
+    \setlength{\topsep}{0pt}%
+    \setlength{\partopsep}{0pt}%
+    \setlength{\parsep}{4pt}%
+    \setlength{\itemsep}{0pt}%
+  }%
+  \item\relax
+  \noindent\textbf{\textit{\color{mrNavy}%
+    \if\relax\detokenize{#1}\relax Demonstração.\else Demonstração (#1).\fi%
+  }}\hspace{0.5em}\ignorespaces
+}{%
+  \par\nopagebreak\hfill$\blacksquare$%
+  \end{list}%
+  \par\addvspace{8pt}%
+}
+
+% ------------------------------------------------------------------------------
+% 9. Macros Matemáticas Padronizadas e Notação Consistente com o Firmware
+% ------------------------------------------------------------------------------
+% 9.1 Conjuntos numéricos, grupos de Lie e operadores algébricos
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\N}{\mathbb{N}}
+\newcommand{\Z}{\mathbb{Z}}
+\newcommand{\SOthree}{\mathrm{SO}(3)}
+\newcommand{\SEtwo}{\mathrm{SE}(2)}
+\newcommand{\sothree}{\mathfrak{so}(3)}
+
+\newcommand{\vet}[1]{\bm{#1}}
+\newcommand{\mat}[1]{\mathbf{#1}}
+\newcommand{\ident}{\mathbf{I}}
+\newcommand{\identidade}[1]{\mathbf{I}_{#1}}
+\newcommand{\zeros}{\mathbf{0}}
+\newcommand{\transp}{^{\mathsf{T}}}
+\newcommand{\inv}{^{-1}}
+\newcommand{\norma}[1]{\left\lVert #1 \right\rVert}
+\newcommand{\normaInf}[1]{\left\lVert #1 \right\rVert_{\infty}}
+\newcommand{\absval}[1]{\left\lvert #1 \right\rvert}
+\newcommand{\prodint}[2]{\left\langle #1,\, #2 \right\rangle}
+\newcommand{\traco}[1]{\operatorname{tr}\!\left(#1\right)}
+\newcommand{\detmat}[1]{\det\!\left(#1\right)}
+\newcommand{\diag}[1]{\operatorname{diag}\!\left(#1\right)}
+\newcommand{\posto}[1]{\operatorname{posto}\!\left(#1\right)}
+\newcommand{\skewmat}[1]{\left[#1\right]_{\times}}
+
+% 9.2 Operadores de otimização, saturação, probabilidade e processamento de sinais
+\DeclareMathOperator*{\argmin}{arg\,min}
+\DeclareMathOperator*{\argmax}{arg\,max}
+\newcommand{\sat}[3]{\operatorname{sat}_{[#2,#3]}\!\left(#1\right)}
+\newcommand{\clip}[3]{\operatorname{clip}\!\left(#1,\, #2,\, #3\right)}
+\newcommand{\sign}[1]{\operatorname{sgn}\!\left(#1\right)}
+\newcommand{\atanDois}[2]{\operatorname{atan2}\!\left(#1,\, #2\right)}
+\newcommand{\medtres}[1]{\operatorname{med}_{3}\!\left(#1\right)}
+\newcommand{\wrappifn}[1]{\operatorname{wrap}_{\pi}\!\left(#1\right)}
+\newcommand{\prob}[1]{\mathbb{P}\!\left(#1\right)}
+\newcommand{\esperanca}[1]{\mathbb{E}\!\left[#1\right]}
+\newcommand{\variancia}[1]{\operatorname{Var}\!\left(#1\right)}
+\newcommand{\covmat}{\mat{P}}
+
+% 9.3 Notação de calibração 3D e cinemática (mm_kinematics / imu_auto_calib.c)
+\newcommand{\RimuToBody}{\mat{R}_{\mathrm{imu}\to\mathrm{b}}}
+\newcommand{\vetrIMU}{\vet{r}_{\mathrm{imu}}}
+\newcommand{\vetBiasGyro}{\vet{b}_{g}}
+\newcommand{\biasWz}{b_{\omega_z}}
+\newcommand{\glocal}{g_{\mathrm{local}}}
+\newcommand{\omegaChip}{\vet{\omega}_{\mathrm{chip}}}
+\newcommand{\accelChip}{\vet{a}_{\mathrm{chip}}}
+\newcommand{\omegaBody}{\vet{\omega}_{\mathrm{b}}}
+\newcommand{\accelBody}{\vet{a}_{\mathrm{b}}}
+\newcommand{\accelCM}{\vet{a}_{\mathrm{cm}}}
+\newcommand{\alphaz}{\alpha_z}
+
+% 9.4 Notação do EKF 6-DOF e domínio espacial (state_estimator.c)
+\newcommand{\stateEKF}{\vet{x}}
+\newcommand{\covEKF}{\mat{P}}
+\newcommand{\procQ}{\mat{Q}}
+\newcommand{\measR}{\mat{R}}
+\newcommand{\jacobF}{\mat{F}}
+\newcommand{\jacobH}{\mat{H}}
+\newcommand{\kalmanK}{\mat{K}}
+\newcommand{\innov}{\nu}
+\newcommand{\innovCov}{S}
+\newcommand{\dsStep}{\Delta s}
+\newcommand{\dPerp}[1]{d_{\perp,\mathrm{#1}}}
+
+% 9.5 Notação dos sensores ópticos IR e offsets do chassi (drv_apds9960.c / robot_params.h)
+\newcommand{\Lfront}{L_{\mathrm{front}}}
+\newcommand{\Lside}{L_{\mathrm{side}}}
+\newcommand{\Wside}{W_{\mathrm{side}}}
+\newcommand{\Praw}{P_{\mathrm{raw}}}
+\newcommand{\Peff}{P_{\mathrm{eff}}}
+\newcommand{\Craw}{C_{\mathrm{raw}}}
+\newcommand{\Pxtalk}{p_{\mathrm{xtalk}}}
+
+% 9.6 Notação de controle adaptativo RLS 3x3 e Fuzzy-PID (ml_adaptive.c / motion_ctrl.c)
+\newcommand{\thetaRLS}{\vet{\theta}}
+\newcommand{\phiRLS}{\vet{\phi}}
+\newcommand{\covRLS}{\mat{P}_{\mathrm{RLS}}}
+\newcommand{\covRLSk}[1]{\mat{P}_{\mathrm{RLS},#1}}
+\newcommand{\lambdaForget}{\lambda}
+\newcommand{\gammaP}{\gamma_{P}}
+\newcommand{\gammaI}{\gamma_{I}}
+\newcommand{\gammaD}{\gamma_{D}}
+\newcommand{\muFloor}{\mu_{\mathrm{piso}}}
+
+% 9.7 Notação de mapeamento Bayesiano e trajetórias (maze_map.c / maze_solver.c / trajectory_planner.c)
+\newcommand{\logodds}{\ell}
+\newcommand{\freeGap}{g_{\mathrm{livre}}}
+\newcommand{\cellStep}{L_{\mathrm{cel}}}
+\newcommand{\tKnown}{T_{\mathrm{known}}}
+\newcommand{\tOpt}{T_{\mathrm{opt}}}
+\newcommand{\curvatura}{\kappa}
+\newcommand{\arcLen}{s}
+
+% 9.8 Notação de análise escalonável em tempo real (FreeRTOS SMP)
+\newcommand{\wcet}{C}
+\newcommand{\periodRT}{T}
+\newcommand{\deadlineRT}{D}
+\newcommand{\respTime}{R}
+\newcommand{\utilCPU}{U}
+
+% 9.9 Macros de referência cruzada padronizada (substitui cleveref)
+% Convenção de rótulos: fig:, tab:, eq:, alg:, teo:, def:, prop:, lem:, cor:, cap:, sec:, apend:, lst:
+\newcommand{\figref}[1]{Figura~\ref{fig:#1}}
+\newcommand{\tabref}[1]{Tabela~\ref{tab:#1}}
+\newcommand{\eqrefform}[1]{Equação~\eqref{eq:#1}}
+\newcommand{\algref}[1]{Algoritmo~\ref{alg:#1}}
+\newcommand{\teoref}[1]{Teorema~\ref{teo:#1}}
+\newcommand{\defref}[1]{Definição~\ref{def:#1}}
+\newcommand{\propref}[1]{Proposição~\ref{prop:#1}}
+\newcommand{\lemref}[1]{Lema~\ref{lem:#1}}
+\newcommand{\corref}[1]{Corolário~\ref{cor:#1}}
+\newcommand{\capref}[1]{Capítulo~\ref{cap:#1}}
+\newcommand{\secref}[1]{Seção~\ref{sec:#1}}
+\newcommand{\apendref}[1]{Apêndice~\ref{apend:#1}}
+\newcommand{\lstref}[1]{Listagem~\ref{lst:#1}}
+
+% ------------------------------------------------------------------------------
+% 10. Configuração do Pacote hyperref (já carregado internamente pelo abnTeX2)
+% ------------------------------------------------------------------------------
+\hypersetup{
+  pdftitle    = {\titulotrabalho},
+  pdfauthor   = {\autorprincipal},
+  pdfsubject  = {\tipodocumento{} -- \eventotrabalho{} -- \instituicaotrabalho},
+  pdfkeywords = {\palavraschavept},
+  pdfcreator  = {LuaLaTeX / MiKTeX 25.12 / abnTeX2},
+  colorlinks  = true,
+  linkcolor   = mrNavy,
+  citecolor   = mrTeal,
+  filecolor   = mrSteel,
+  urlcolor    = mrSteel,
+  bookmarksnumbered = true,
+  bookmarksdepth    = 3
+}
+
+% Ajuste fino de tolerância tipográfica para evitar linhas estouradas em fórmulas
+\sloppy

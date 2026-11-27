@@ -1,0 +1,95 @@
+% ==============================================================================
+% resumo_abstract.tex — Resumo e Abstract Conforme ABNT NBR 6028:2021
+% ==============================================================================
+% Projeto   : Micromouse MicroRato (X TUR — UFU 2026)
+% Estrutura : Parágrafo único em português e versão correspondente em inglês,
+%             seguidos das respectivas palavras-chave / keywords.
+% ==============================================================================
+
+% ------------------------------------------------------------------------------
+% 1. Resumo na Língua Vernácula
+% ------------------------------------------------------------------------------
+\begin{resumo}
+Este tratado apresenta a fundamentação teórico-matemática, o projeto de
+hardware, a modelagem dinâmica e a arquitetura de software embarcado em tempo
+real do robô autônomo Micromouse \textit{MicroRato}, concebido para disputar o
+X Torneio Universitário de Robótica (X TUR 2026) na Universidade Federal de
+Uberlândia (UFU). Sob dimensões compactas de \SI{108}{\milli\metre} por
+\SI{118}{\milli\metre}, abaixo do limite regulamentar de \SI{160}{\milli\metre},
+o sistema integra o módulo dual-core \texttt{ESP32-WROVER-E} a
+\SI{240}{\mega\hertz}, unidade inercial de seis eixos \texttt{LSM6DS3} a
+\SI{400}{\hertz}, três sensores ópticos infravermelhos \texttt{APDS-9960} a
+\SI{200}{\hertz} com multiplexação dinâmica de linha de dados via matriz GPIO
+no barramento \texttt{I2C1}, driver dual ponte-H \texttt{DRV8833} em modulação
+\textit{Slow Decay} a \SI{25}{\kilo\hertz} e decodificação em quadratura
+$4\times$ pelos contadores de pulso por hardware (\texttt{PCNT}) em
+\SI{1000}{\hertz}. O firmware, estruturado em \num{16} componentes modulares
+(\texttt{mm\_*}) distribuídos em \num{10} tarefas sobre \texttt{ESP-IDF
+v6.1.0} e \texttt{FreeRTOS} SMP sem alocação dinâmica em laços críticos,
+ocupa \SI{364604}{\byte} em imagem e \SI{45,15}{\percent} da memória DRAM
+interna estática, com escalonamento analisado por RMS/RTA. Do ponto de vista
+algorítmico, formalizam-se quatro pilares integrados: (i) autocalibração
+autônoma em quatro fases envolvendo estatística online de Welford,
+ortonormalização em $\SOthree$, estimação por mínimos quadrados ordinários do
+braço de alavanca inercial e ajuste não linear de curvas ópticas via
+Gauss--Newton com amortecimento Levenberg--Marquardt; (ii) Filtro de Kalman
+Estendido de seis estados em \SI{1000}{\hertz} com integração pelo método do
+ponto médio (RK2), atualização estabilizada de Joseph, filtro derivador
+Savitzky--Golay de cinco pontos e análise no domínio espacial com passo
+$\Delta s = \SI{2,0}{\milli\metre}$ para rejeição de escorregamento e detecção
+de bordas; (iii) controle em cascata com identificação online por Mínimos
+Quadrados Recursivos (RLS $3\times 3$, $\lambda = \num{0,995}$ a
+\SI{100}{\hertz}), escalonamento Fuzzy-PID de nove regras Sugeno e estimador de
+atrito pneu-piso; e (iv) mapeamento topológico Bayesiano em \textit{log-odds}
+com resolução automática de quiralidade e compensação de desvios construtivos
+de até \SI{\pm 30,0}{\milli\metre}, acoplado à busca por \textit{Flood Fill} e
+Dijkstra/A* em grafo de \num{1024} estados e compilação de trajetórias contínuas
+com clotoides, cortes diagonais e perfilamento ótimo \textit{Forward--Backward}.
+
+\vspace{\onelineskip}
+\noindent
+\textbf{Palavras-chave:} \palavraschavept
+\end{resumo}
+
+% ------------------------------------------------------------------------------
+% 2. Abstract em Língua Estrangeira (Inglês)
+% ------------------------------------------------------------------------------
+\begin{resumo}[Abstract]
+This treatise establishes the theoretical-mathematical foundations, hardware
+architecture, dynamic modeling, and real-time embedded software design of the
+autonomous Micromouse robot \textit{MicroRato}, engineered for the 10th
+University Robotics Tournament (X TUR 2026) at the Federal University of
+Uberlândia (UFU). Built within a compact \SI{108}{\milli\metre} by
+\SI{118}{\milli\metre} footprint below the \SI{160}{\milli\metre} competition
+limit, the platform combines a dual-core \texttt{ESP32-WROVER-E} microcontroller
+at \SI{240}{\mega\hertz}, a six-axis \texttt{LSM6DS3} inertial measurement unit
+sampled at \SI{400}{\hertz}, three \texttt{APDS-9960} infrared proximity sensors
+at \SI{200}{\hertz} multiplexed on \texttt{I2C1} through dynamic GPIO-matrix
+SDA switching, a \texttt{DRV8833} dual H-bridge driven at \SI{25}{\kilo\hertz}
+in \textit{Slow Decay} mode, and hardware $4\times$ quadrature pulse counters
+(\texttt{PCNT}) sampled at \SI{1000}{\hertz}. Implemented across \num{16}
+strictly acyclic components (\texttt{mm\_*}) and \num{10} tasks on
+\texttt{ESP-IDF v6.1.0} and \texttt{FreeRTOS} SMP without dynamic allocation
+in critical loops, the verified firmware image occupies \SI{364604}{\byte}
+while consuming \SI{45.15}{\percent} of internal static DRAM under verified
+real-time schedulability. Four coupled mathematical pillars
+are rigorously derived and mapped to the C17 implementation: (i) four-phase
+3D self-calibration combining Welford online variance estimation, $\SOthree$
+orthogonalization, closed-form ordinary least squares lever-arm identification,
+and damped Gauss--Newton infrared curve fitting; (ii) a six-state Extended
+Kalman Filter at \SI{1000}{\hertz} using RK2 midpoint propagation, Joseph
+stabilized covariance updates, a five-point Savitzky--Golay differentiator,
+and spatial-domain sampling ($\Delta s = \SI{2.0}{\milli\metre}$) for slip
+rejection and wall-edge localization; (iii) cascade velocity and heading
+control augmented by $3\times 3$ Recursive Least Squares feedforward
+($\lambda = \num{0.995}$ at \SI{100}{\hertz}), nine-rule Sugeno Fuzzy-PID gain
+scheduling, and online floor-friction estimation; and (iv) Bayesian log-odds
+maze mapping with automatic handedness resolution and \SI{\pm 30.0}{\milli\metre}
+structural tolerance compensation, coupled to \textit{Flood Fill}, a
+\num{1024}-state Dijkstra/A* solver, and continuous clothoid and diagonal
+trajectory generation via Forward--Backward velocity profiling.
+
+\vspace{\onelineskip}
+\noindent
+\textbf{Keywords:} \palavraschaveen
+\end{resumo}

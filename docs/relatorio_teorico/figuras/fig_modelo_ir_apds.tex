@@ -1,0 +1,167 @@
+% ==============================================================================
+% fig_modelo_ir_apds.tex — Curvas Analíticas PGFPlots do Sensor IR APDS-9960
+% ==============================================================================
+% Projeto   : Micromouse MicroRato (X TUR — UFU 2026)
+% Conteúdo  : Ambiente tikzpicture puro com 3 eixos PGFPlots analíticos (sem
+%             gnuplot/shell-escape), usando os parâmetros reais de
+%             imu_auto_calib_init_defaults() e drv_apds9960.c:
+%             (a) Resposta radiométrica P_est(d) para C_raw=0 e C_raw=5000;
+%             (b) Sensibilidade diferencial inversa |dd/dP| proporcional a (d+d0)^(beta+1);
+%             (c) Comparação de resposta ao degrau (poste 15 mm) + glitch 0xFF:
+%                 sinal bruto vs média móvel-3 vs filtro mediana-3 (med3).
+% Dependências: pgfplots (compat=1.18), cores mr*, macros preambulo.tex.
+% ==============================================================================
+
+\begin{tikzpicture}[font=\footnotesize]
+
+  % ----------------------------------------------------------------------------
+  % GRÁFICO (a): CURVA DIRETA P_est(d) vs DISTÂNCIA d (8..220 mm)
+  % Parâmetros reais do firmware: alpha=160000, beta=1.90, d0=12.0 mm,
+  % c_offset=2.0, p_crosstalk=3.0, k_amb=0.002.
+  % ----------------------------------------------------------------------------
+  \begin{axis}[
+    name=axA,
+    width=6.35cm,
+    height=4.85cm,
+    title={\textbf{(a) Resposta \texttt{PDATA} vs distância $d$}},
+    title style={font=\footnotesize, text=mrNavy, yshift=-2pt},
+    xlabel={Distância sensor--parede $d$ (\si{\milli\metre})},
+    ylabel={Contagem $\Praw$ (\si{\lsb})},
+    xmin=8, xmax=220,
+    ymin=0, ymax=278,
+    grid=both,
+    grid style={mrBorder!45, line width=0.3pt},
+    axis line style={mrSlate},
+    tick label style={font=\scriptsize},
+    label style={font=\scriptsize},
+    legend style={
+      at={(0.97,0.96)}, anchor=north east,
+      font=\tiny, fill=white, fill opacity=0.92, draw=mrBorder,
+      inner sep=2pt
+    },
+    samples=120,
+    domain=18.0:220
+  ]
+    % Curva teórica sem saturação no trecho escuro (tracejada fina para referência)
+    \addplot[mrNavy!45, dotted, thick, domain=14.0:220, forget plot]
+      {160000 * pow(x + 12.0, -1.90) + 5.0};
+
+    % Curva real com saturação de 8 bits (255) em ambiente escuro (C_raw = 0)
+    \addplot[mrNavy, very thick, domain=8:220]
+      {min(255, 160000 * pow(x + 12.0, -1.90) + 5.0)};
+    \addlegendentry{$\Craw = 0$ (escuro)}
+
+    % Curva com iluminação ambiente intensa (C_raw = 5000 -> +10 contagens)
+    \addplot[mrAmber, thick, dashed, domain=8:220]
+      {min(255, 160000 * pow(x + 12.0, -1.90) + 15.0)};
+    \addlegendentry{$\Craw = \num{5000}$}
+
+    % Patamar de saturação PDATA=255 (PGSAT)
+    \addplot[mrCrimson, densely dashdotted, thick, domain=8:220] {255};
+    \addlegendentry{Limite \texttt{PGSAT} ($255$)}
+
+    % Marcação da distância lateral nominal (d = 38,5 mm -> P = 97,87)
+    \draw[mrTeal, densely dashed, thin] (axis cs:38.5, 0) -- (axis cs:38.5, 97.87);
+    \fill[mrTeal] (axis cs:38.5, 97.87) circle (1.6pt);
+    \node[anchor=south west, text=mrTeal, font=\tiny, inner sep=1pt]
+      at (axis cs:42, 102) {$d_{\mathrm{nom}}=\SI{38,5}{\milli\metre}$};
+  \end{axis}
+
+  % ----------------------------------------------------------------------------
+  % GRÁFICO (b): SENSIBILIDADE INVERSA |dd/dP| = (d + d0)^(beta+1) / (alpha*beta)
+  % ----------------------------------------------------------------------------
+  \begin{axis}[
+    name=axB,
+    at={($(axA.east) + (1.35cm, 0cm)$)},
+    anchor=west,
+    width=6.35cm,
+    height=4.85cm,
+    title={\textbf{(b) Sensibilidade inversa $\absval{\partial d / \partial \Peff}$}},
+    title style={font=\footnotesize, text=mrNavy, yshift=-2pt},
+    xlabel={Distância calibrada $d$ (\si{\milli\metre})},
+    ylabel={Incerteza por \si{\lsb} (\si{\milli\metre\per\lsb})},
+    xmin=8, xmax=220,
+    ymin=0, ymax=28,
+    grid=both,
+    grid style={mrBorder!45, line width=0.3pt},
+    axis line style={mrSlate},
+    tick label style={font=\scriptsize},
+    label style={font=\scriptsize},
+    legend style={
+      at={(0.04,0.96)}, anchor=north west,
+      font=\tiny, fill=white, fill opacity=0.92, draw=mrBorder,
+      inner sep=2pt
+    },
+    samples=120,
+    domain=8:220
+  ]
+    % Curva analítica da sensibilidade (mm/LSB)
+    \addplot[mrTeal, very thick]
+      {pow(x + 12.0, 2.90) / (160000.0 * 1.90)};
+    \addlegendentry{$(d + d_0)^{\beta+1}/(\alpha\beta)$}
+
+    % Faixa de alta resolução operacional (d <= 81 mm, |dd/dP| <= 1,68 mm/LSB)
+    \draw[mrSteel, densely dashed, thin] (axis cs:81, 0) -- (axis cs:81, 25);
+    \node[anchor=south east, text=mrSteel, font=\tiny, rotate=90]
+      at (axis cs:79, 17.5) {Limiar ($\SI{81}{\milli\metre}$)};
+
+    % Pontos notáveis verificados numericamente (posicionados fora de colisão)
+    \fill[mrNavy] (axis cs:38.5, 0.286) circle (1.5pt);
+    \fill[mrNavy] (axis cs:150, 8.41) circle (1.5pt);
+    \fill[mrNavy] (axis cs:220, 23.83) circle (1.5pt);
+    \node[anchor=south east, text=mrNavy, font=\tiny] at (axis cs:148, 9.5) {$\SI{8,41}{\milli\metre\per\lsb}$};
+    \node[anchor=east, text=mrNavy, font=\tiny] at (axis cs:213, 24.0) {$\SI{23,83}{\milli\metre\per\lsb}$};
+  \end{axis}
+
+  % ----------------------------------------------------------------------------
+  % GRÁFICO (c): PRESERVAÇÃO DE DEGRAU (POSTE 15 mm) E REJEIÇÃO DE GLITCH 0xFF
+  % Compara sinal bruto corrompido, média móvel-3 e mediana-3 + anti-glitch.
+  % ----------------------------------------------------------------------------
+  \begin{axis}[
+    name=axC,
+    at={($(axA.south west) + (0.0cm, -1.60cm)$)},
+    anchor=north west,
+    width=14.10cm,
+    height=3.95cm,
+    title={\textbf{(c) Preservação de borda em degrau (poste) e rejeição de \textit{glitch} \texttt{0xFF}: $\medtres{\cdot}$ vs média móvel}},
+    title style={font=\footnotesize, text=mrNavy, yshift=-2pt},
+    xlabel={Índice da amostra discreta $k$ (\SI{200}{\hertz}, $\Delta t = \SI{5,0}{\milli\second}$)},
+    ylabel={\texttt{PDATA} (\si{\lsb})},
+    xmin=1, xmax=16,
+    ymin=0, ymax=325,
+    xtick={1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16},
+    grid=both,
+    grid style={mrBorder!45, line width=0.3pt},
+    axis line style={mrSlate},
+    tick label style={font=\scriptsize},
+    label style={font=\scriptsize},
+    legend style={
+      at={(0.98,0.95)}, anchor=north east,
+      legend columns=3,
+      font=\tiny, fill=white, fill opacity=0.92, draw=mrBorder,
+      inner sep=2pt
+    }
+  ]
+    % Sinal bruto: corredor aberto (~18), glitch isolado 255 em k=4, degrau de poste (~115) em k=8..11, retorno (~18)
+    \addplot[mrCrimson, thick, dotted, mark=x, mark size=2pt] coordinates {
+      (1,18) (2,19) (3,18) (4,255) (5,18) (6,19) (7,18)
+      (8,115) (9,116) (10,115) (11,115) (12,18) (13,19) (14,18) (15,18) (16,18)
+    };
+    \addlegendentry{Bruto (\textit{glitch} \texttt{0xFF} em $k=4$)}
+
+    % Média móvel causal de 3 amostras (borra o degrau e propaga o impulso em k=4..6)
+    \addplot[mrAmber, thick, dashed, mark=triangle*, mark size=1.6pt] coordinates {
+      (1,18.0) (2,18.5) (3,18.3) (4,97.3) (5,97.0) (6,97.3) (7,18.3)
+      (8,50.7) (9,83.0) (10,115.3) (11,115.3) (12,82.7) (13,50.7) (14,18.3) (15,18.3) (16,18.0)
+    };
+    \addlegendentry{Média móvel-3}
+
+    % Pipeline do firmware: anti-glitch 0xFF (descarta k=4) + mediana-3 (preserva degrau limpo!)
+    \addplot[mrNavy, very thick, mark=*, mark size=1.4pt] coordinates {
+      (1,18) (2,18) (3,18) (4,18) (5,18) (6,19) (7,18)
+      (8,19) (9,115) (10,115) (11,115) (12,115) (13,19) (14,18) (15,18) (16,18)
+    };
+    \addlegendentry{Anti-\textit{glitch} + $\medtres{\cdot}$ (\texttt{drv\_apds9960.c})}
+  \end{axis}
+
+\end{tikzpicture}

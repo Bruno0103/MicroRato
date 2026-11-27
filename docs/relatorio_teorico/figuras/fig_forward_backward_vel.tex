@@ -1,0 +1,163 @@
+% ==============================================================================
+% fig_forward_backward_vel.tex — Perfil Ótimo de Velocidade Forward–Backward Pass
+% ==============================================================================
+% Projeto   : Micromouse MicroRato — X Torneio Universitário de Robótica (X TUR)
+% Capítulo  : Capítulo 8 (cap08_trajetoria_clotoides.tex)
+% Restrição : Apenas ambiente tikzpicture puro (sem figure) e sem gnuplot.
+% Descrição : Simulação analítica exata em PGFPlots do algoritmo O(M) implementado
+%             em prv_run_forward_backward_pass() (trajectory_planner.c) sobre
+%             uma trajetória representativa de 5 segmentos em PROFILE_FAST_RUN:
+%               Seg 0: SEG_STRAIGHT  (L = 450,0 mm, v_max = 1400 mm/s)
+%               Seg 1: SEG_ARC_90    (R = 82,5 mm, L = 144,6 mm, v_cap = 550 mm/s)
+%               Seg 2: SEG_STRAIGHT  (L = 200,0 mm, v_max = 1400 mm/s)
+%               Seg 3: SEG_ARC_90    (R = 50,0 mm, L = 93,5 mm, v_lat = 488,9 mm/s)
+%               Seg 4: SEG_STOP_GOAL (L = 180,0 mm, v_exit = 0 mm/s - Regra 6.3)
+%             Parâmetros: a_acc = 4500 mm/s^2, a_dec = 5000 mm/s^2, mu = 0,65.
+% ==============================================================================
+\begin{tikzpicture}
+  \begin{axis}[
+    width=14.6cm,
+    height=7.8cm,
+    xlabel={Distância acumulada ao longo da trajetória $\arcLen$ [\si{\milli\metre}]},
+    ylabel={Velocidade linear $v(\arcLen)$ [\si{\milli\metre\per\second}]},
+    xlabel style={font=\small},
+    ylabel style={font=\small},
+    xmin=0, xmax=1068.1,
+    ymin=0, ymax=1620,
+    xtick={0, 217.8, 284.3, 450, 594.6, 696.5, 794.6, 888.1, 970.3, 1068.1},
+    xticklabels={$0$, $218$, $284$, $450$, $595$, $697$, $795$, $888$, $970$, $1068$},
+    ytick={0, 488.9, 989.2, 1104.4, 1400},
+    yticklabels={$0$, $488{,}9$, $989$, $1104$, $1400$},
+    tick label style={font=\scriptsize},
+    grid=major,
+    grid style={mrBorder!55, dashed},
+    axis lines=left,
+    legend style={
+      at={(0.5, 1.03)},
+      anchor=south,
+      legend columns=4,
+      font=\scriptsize,
+      draw=mrBorder,
+      fill=mrBgSoft,
+      /tikz/every even column/.append style={column sep=8pt}
+    }
+  ]
+
+    % ------------------------------------------------------------------------
+    % 1. Faixas verticais de fundo identificando os 5 segmentos (s_0 .. s_4)
+    % ------------------------------------------------------------------------
+    \fill[mrBgSoft] (axis cs:0, 0) rectangle (axis cs:450, 1560);
+    \fill[mrAmber!10] (axis cs:450, 0) rectangle (axis cs:594.6, 1560);
+    \fill[mrBgSoft] (axis cs:594.6, 0) rectangle (axis cs:794.6, 1560);
+    \fill[mrCrimson!8] (axis cs:794.6, 0) rectangle (axis cs:888.1, 1560);
+    \fill[mrTeal!10] (axis cs:888.1, 0) rectangle (axis cs:1068.1, 1560);
+
+    % Linhas tracejadas separadoras de segmento
+    \draw[mrBorder, dashed, line width=0.6pt] (axis cs:450, 0) -- (axis cs:450, 1560);
+    \draw[mrBorder, dashed, line width=0.6pt] (axis cs:594.6, 0) -- (axis cs:594.6, 1560);
+    \draw[mrBorder, dashed, line width=0.6pt] (axis cs:794.6, 0) -- (axis cs:794.6, 1560);
+    \draw[mrBorder, dashed, line width=0.6pt] (axis cs:888.1, 0) -- (axis cs:888.1, 1560);
+
+    % Rótulos no topo de cada segmento
+    \node[font=\tiny\bfseries, text=mrSlate] at (axis cs:225, 1505) {\texttt{SEG\_STRAIGHT} ($L_0{=}450$)};
+    \node[font=\tiny\bfseries, text=mrAmber!85!black] at (axis cs:522, 1505) {\texttt{ARC\_90}};
+    \node[font=\tiny\bfseries, text=mrSlate] at (axis cs:695, 1505) {\texttt{SEG\_STRAIGHT}};
+    \node[font=\tiny\bfseries, text=mrCrimson] at (axis cs:841, 1505) {\texttt{ARC\_90}};
+    \node[font=\tiny\bfseries, text=mrTeal] at (axis cs:978, 1505) {\texttt{STOP\_GOAL}};
+
+    % ------------------------------------------------------------------------
+    % 2. Teto geométrico e de atrito lateral v_max,i^eff = min(v_prof, v_lat)
+    % ------------------------------------------------------------------------
+    \addplot[mrSlate, densely dotted, line width=1.0pt, const plot] coordinates {
+      (0, 1400)
+      (450, 550)
+      (594.6, 1400)
+      (794.6, 488.9)
+      (888.1, 1400)
+      (1068.1, 1400)
+    };
+    \addlegendentry{Teto geométrico/centrípeto}
+
+    % ------------------------------------------------------------------------
+    % 3. Envoltória da Passada Forward (aceleração máxima a_acc = 4500 mm/s^2)
+    % ------------------------------------------------------------------------
+    \addplot[mrTeal, dashed, line width=0.95pt, domain=0:217.78, samples=30]
+      {sqrt(max(0, 9000.0 * x))};
+    \addlegendentry{\textit{Forward Pass} ($a_{\mathrm{acc}}$)}
+
+    \addplot[mrTeal, dashed, line width=0.95pt, domain=594.6:696.52, samples=20, forget plot]
+      {sqrt(max(0, 550.0^2 + 9000.0 * (x - 594.6)))};
+
+    \addplot[mrTeal, dashed, line width=0.95pt, domain=888.1:970.26, samples=20, forget plot]
+      {sqrt(max(0, 488.9^2 + 9000.0 * (x - 888.1)))};
+
+    % ------------------------------------------------------------------------
+    % 4. Envoltória da Passada Backward (frenagem a_dec = 5000 mm/s^2)
+    % ------------------------------------------------------------------------
+    \addplot[mrAmber, dash dot, line width=1.0pt, domain=284.25:450, samples=25]
+      {sqrt(max(0, 550.0^2 + 10000.0 * (450.0 - x)))};
+    \addlegendentry{\textit{Backward Pass} ($a_{\mathrm{dec}}$)}
+
+    \addplot[mrAmber, dash dot, line width=1.0pt, domain=696.52:794.6, samples=20, forget plot]
+      {sqrt(max(0, 488.9^2 + 10000.0 * (794.6 - x)))};
+
+    \addplot[mrAmber, dash dot, line width=1.0pt, domain=970.26:1068.1, samples=25, forget plot]
+      {sqrt(max(0, 10000.0 * (1068.1 - x)))};
+
+    % ------------------------------------------------------------------------
+    % 5. Perfil Ótimo Final Viável v*(s) = min(v_cap, v_fwd, v_bwd)
+    % ------------------------------------------------------------------------
+    % Seg 0: rampa aceleração [0..217,78] -> platô 1400 [217,78..284,25] -> frenagem [284,25..450]
+    \addplot[mrNavy, line width=1.7pt, domain=0:217.78, samples=35]
+      {sqrt(max(0, 9000.0 * x))};
+    \addlegendentry{Perfil viável $v^{\star}(\arcLen)$}
+
+    \addplot[mrNavy, line width=1.7pt, domain=217.78:284.25, samples=4, forget plot]
+      {1400};
+    \addplot[mrNavy, line width=1.7pt, domain=284.25:450, samples=30, forget plot]
+      {sqrt(max(0, 550.0^2 + 10000.0 * (450.0 - x)))};
+
+    % Seg 1: curva 90 deg nominal a 550 mm/s [450..594,6]
+    \addplot[mrNavy, line width=1.7pt, domain=450:594.6, samples=4, forget plot]
+      {550};
+
+    % Seg 2: reta intermediária com pico triangular em 1104,4 mm/s [594,6..794,6]
+    \addplot[mrNavy, line width=1.7pt, domain=594.6:696.52, samples=25, forget plot]
+      {sqrt(max(0, 550.0^2 + 9000.0 * (x - 594.6)))};
+    \addplot[mrNavy, line width=1.7pt, domain=696.52:794.6, samples=25, forget plot]
+      {sqrt(max(0, 488.9^2 + 10000.0 * (794.6 - x)))};
+
+    % Seg 3: curva 90 deg estreitada (R = 50 mm -> v_lat = 488,9 mm/s) [794,6..888,1]
+    \addplot[mrNavy, line width=1.7pt, domain=794.6:888.1, samples=4, forget plot]
+      {488.9};
+
+    % Seg 4: aproximação final e parada absoluta na meta (v_exit = 0) [888,1..1068,1]
+    \addplot[mrNavy, line width=1.7pt, domain=888.1:970.26, samples=25, forget plot]
+      {sqrt(max(0, 488.9^2 + 9000.0 * (x - 888.1)))};
+    \addplot[mrNavy, line width=1.7pt, domain=970.26:1068.1, samples=30, forget plot]
+      {sqrt(max(0, 10000.0 * (1068.1 - x)))};
+
+    % Pontos de junção e anotações físicas
+    \addplot[only marks, mark=*, mark size=1.8pt, mrNavy, forget plot] coordinates {
+      (0, 0)
+      (450, 550)
+      (594.6, 550)
+      (696.52, 1104.4)
+      (794.6, 488.9)
+      (888.1, 488.9)
+      (970.26, 989.2)
+      (1068.1, 0)
+    };
+
+    % Anotações explicativas sobre os limites críticos
+    \node[anchor=south, font=\tiny, text=mrNavy] at (axis cs:522, 575)
+      {$\SI{550}{\milli\metre\per\second}$};
+    \node[anchor=south, font=\tiny, text=mrCrimson] at (axis cs:841, 315)
+      {$\sqrt{0{,}75\muFloor g R_3}$};
+    \node[anchor=south, font=\tiny, text=mrNavy] at (axis cs:696.5, 1130)
+      {Pico triangular};
+    \node[anchor=east, font=\tiny\bfseries, text=mrTeal] at (axis cs:1062, 130)
+      {$v_{\mathrm{exit}}=0$ (Regra~6.3)};
+
+  \end{axis}
+\end{tikzpicture}

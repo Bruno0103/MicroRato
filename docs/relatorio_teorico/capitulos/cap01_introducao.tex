@@ -1,0 +1,507 @@
+% ==============================================================================
+% cap01_introducao.tex — Capítulo 1: Introdução e Formulação Formal do Problema
+% ==============================================================================
+% Projeto   : Micromouse MicroRato — X Torneio Universitário de Robótica (X TUR)
+% Instituição: Universidade Federal de Uberlândia (UFU)
+% Conteúdo  : Contextualização científica; formulação matemática completa da
+%             arena, envoltória do robô, orçamento temporal, condição terminal
+%             e função de custo com penalidade; decomposição nos 4 subproblemas
+%             acoplados; mapa de pinagem e subsistemas do firmware.
+% ==============================================================================
+
+\chapter{Introdução e Formulação Formal do Problema Micromouse}
+\label{cap:introducao}
+
+% ------------------------------------------------------------------------------
+% Seção 1.1 — Contextualização e motivação científica
+% ------------------------------------------------------------------------------
+\section{Contexto da Robótica Móvel Autônoma e o Torneio X TUR}
+\label{sec:cap1_contexto}
+
+A navegação autônoma em ambientes estruturados desconhecidos constitui um dos
+problemas clássicos da robótica móvel moderna, pois exige a integração em tempo
+real entre percepção ruidosa, localização em espaço contínuo, inferência de
+topologia e geração de trajetórias dinamicamente factíveis
+\cite{siegwart_2011,thrun_2005}. Nesse domínio, a modalidade competitiva
+\textit{Micromouse} oferece um banco de provas rigoroso e reprodutível: um robô
+autônomo em escala miniaturizada deve explorar integralmente um labirinto de
+geometria modular desconhecida até o momento da largada, construir uma
+representação interna consistente de suas paredes e, em seguida, percorrer o
+trajeto entre a célula inicial e a zona de destino no menor tempo possível
+\cite{mishra_2008,zawadniak_2020}.
+
+No âmbito acadêmico brasileiro, o X Torneio Universitário de Robótica
+(X~TUR~2026), organizado pela Faculdade de Engenharia Elétrica (FEELT) e pelo
+Programa de Educação Tutorial (PET Engenharia Elétrica) da Universidade Federal
+de Uberlândia (UFU), formaliza os requisitos físicos, operacionais e de
+avaliação para a categoria \textit{Micromouse} \cite{xtur_ufu_2026}. O desafio
+técnico imposto pelo torneio transcende a mera travessia topológica do grafo,
+pois requer autossuficiência integral de energia e processamento embarcado,
+operação sob iluminação ambiente não controlada, ausência absoluta de enlaces de
+comunicação externa após a revelação da pista, tolerância a imperfeições
+construtivas de madeira e parada completa dentro da região objetivo durante a
+corrida classificatória e a corrida final.
+
+O projeto \textit{MicroRato} responde a essas exigências por meio de uma
+arquitetura integrada de hardware e software embarcado em tempo real. Sobre um
+chassi diferencial compacto equipado com o módulo dual-core
+\texttt{ESP32-WROVER-E} a \SI{240}{\mega\hertz} \cite{espressif_wrover_e_2026},
+unidade inercial de seis eixos \texttt{LSM6DS3} \cite{st_lsm6ds3_2017}, três
+sensores ópticos infravermelhos \texttt{APDS-9960} \cite{broadcom_apds9960_2015},
+acionamento por dupla ponte~H \texttt{DRV8833} \cite{ti_drv8833_2015} e
+encoders magnéticos em quadratura $4\times$, desenvolveu-se um firmware modular
+em C17 sobre \texttt{ESP-IDF v6.1.0} e \texttt{FreeRTOS} SMP
+\cite{espressif_espidf_2026}. Este tratado estabelece a formulação matemática
+unificada de todos os subsistemas do \textit{MicroRato}, vinculando cada modelo
+analítico, teorema e algoritmo diretamente às constantes, estruturas de dados e
+rotinas verificadas no código-fonte.
+
+% ------------------------------------------------------------------------------
+% Seção 1.2 — Formulação estrita do regulamento e da função de custo
+% ------------------------------------------------------------------------------
+\section{Formulação Matemática das Restrições do Regulamento}
+\label{sec:cap1_formulacao}
+
+A modelagem precisa das fronteiras físicas e operacionais da prova permite
+traduzir cláusulas textuais do regulamento oficial \cite{xtur_ufu_2026} em
+conjuntos factíveis, condições de contorno e critérios de otimalidade
+computáveis a bordo.
+
+\subsection{Geometria da Arena, Referencial Global e Tolerâncias Construtivas}
+\label{sec:cap1_geometria_arena}
+
+Adota-se um referencial cartesiano global dextrogiro $\mathcal{W} = (O, X, Y)$
+com origem $O = (0, 0)$ fixada no canto Sudoeste externo da célula inicial, eixo
+$+X$ orientado para Leste (\texttt{DIR\_EAST}) e eixo $+Y$ orientado para Norte
+(\texttt{DIR\_NORTH}), em conformidade com o contrato de dados definido em
+\texttt{maze\_types.h}. A estrutura discreta e métrica da arena encontra-se
+formalizada na \defref{cap1-arena-xtur}.
+
+\begin{definicao}{Domínio Métrico e Topológico da Arena X TUR}{cap1-arena-xtur}
+Para uma etapa com grade quadrada de ordem $N \in \{6, 16\}$, o labirinto
+define o conjunto discreto de células $\mathcal{G}_N = \{0, 1, \dots, N-1\}^2$,
+no qual cada célula $(x, y) \in \mathcal{G}_N$ possui centro geométrico
+nominal $\vet{c}^{\mathrm{nom}}_{x,y} \in \R^2$:
+\begin{equation}
+  \label{eq:cap1_centro_nominal}
+  \vet{c}^{\mathrm{nom}}_{x,y}
+  = \begin{bmatrix}
+      \left(x + \tfrac{1}{2}\right)\cellStep \\[4pt]
+      \left(y + \tfrac{1}{2}\right)\cellStep
+    \end{bmatrix},
+  \qquad \cellStep = \SI{180,0}{\milli\metre}.
+\end{equation}
+As paredes possuem espessura nominal $e_{\mathrm{par}} = \SI{15,0}{\milli\metre}$
+e interceptam postes de rede de seção quadrada
+$e_{\mathrm{par}} \times e_{\mathrm{par}}$ nos vértices
+$(i\,\cellStep,\, j\,\cellStep)$ para $i, j \in \{0, \dots, N\}$, definindo o
+vão livre nominal entre faces internas opostas de paredes paralelas:
+\begin{equation}
+  \label{eq:cap1_vao_livre_nominal}
+  \freeGap^{\mathrm{nom}} = \cellStep - e_{\mathrm{par}}
+  = \SI{180,0}{\milli\metre} - \SI{15,0}{\milli\metre}
+  = \SI{165,0}{\milli\metre}.
+\end{equation}
+\end{definicao}
+
+Conforme a Seção~6.2 e a Seção~6.4 de \citeonline{xtur_ufu_2026}, a etapa
+classificatória utiliza uma grade reduzida de $6 \times 6$ células ($N = 6$), ao
+passo que a etapa final emprega a grade completa de $16 \times 16$ células
+($N = 16$). A célula de partida situa-se no canto inferior esquerdo da arena,
+correspondente a $(x_0, y_0) = (0, 0)$, delimitada por paredes em três faces e
+dotada de uma única abertura adjacente cruzada pela linha de partida. A zona de
+destino $\Omega_{\mathrm{meta}} \subset \mathcal{G}_N$ permanece oculta até o
+início oficial das baterias e admite múltiplos caminhos de acesso, com
+posicionamento concebido para inviabilizar algoritmos puramente reativos de
+seguimento de parede.
+
+\begin{figure}[htbp]
+  \centering
+  \input{figuras/fig_arena_xtur}
+  \caption{Geometria normativa da arena X~TUR, envoltória do chassi \textit{MicroRato}, seção transversal das paredes e sistema global de coordenadas.}
+  \label{fig:arena_xtur}
+  \fonte{Elaboração própria (2026), com base em \citeonline{xtur_ufu_2026} e \texttt{robot\_params.h}.}
+\end{figure}
+
+Dois aspectos construtivos da \figref{arena_xtur} requerem explicitação
+transparente entre o texto regulamentar e as constantes de projeto definidas em
+\texttt{robot\_params.h}:
+\begin{enumerate}
+  \item \textbf{Altura das paredes ($H_{\mathrm{reg}}$ vs \texttt{MAZE\_WALL\_HEIGHT\_MM}):}
+    o regulamento \cite{xtur_ufu_2026} especifica paredes de madeira com altura
+    $H_{\mathrm{reg}} = \SI{60,0}{\milli\metre}$, laterais brancas foscas, topo
+    vermelho e piso preto fosco, além de barreira óptica infravermelha de
+    cronometragem com precisão de $\SI{1}{\milli\second}$ posicionada a
+    $h_{\mathrm{cron}} = \SI{10,0}{\milli\metre}$ acima do piso. Por razões de
+    projeto mecânico conservador, a constante
+    \texttt{MAZE\_WALL\_HEIGHT\_MM = 50.0f} em \texttt{robot\_params.h} adota
+    $\SI{50,0}{\milli\metre}$ como cota de referência segura para a elevação
+    máxima dos feixes dos sensores \texttt{APDS-9960}, o que assegura reflexão
+    frontal e lateral plena sobre a face branca tanto em pistas oficiais de
+    $\SI{60,0}{\milli\metre}$ quanto em módulos de treino de perfil mais baixo
+    ($\SI{50,0}{\milli\metre}$).
+  \item \textbf{Folga nominal regulamentar vs tolerância robusta de projeto:}
+    a nota de rodapé da Seção~6.2 do regulamento oficial declara folgas e
+    desníveis construtivos nominais da ordem de $\approx \SI{1,0}{\milli\metre}$
+    entre segmentos de madeira ou piso. Contudo, empenamentos higroscópicos do
+    compensado, junções imperfeitas de encaixe nos postes de rede e arenas
+    auxiliares de calibração introduzem desvios métricos superiores aos
+    nominais. Por essa razão, o firmware adota uma margem de projeto trinta vezes
+    mais conservadora, $\Delta_{\mathrm{tol}} = \pm\SI{30,0}{\milli\metre}$
+    (\texttt{MAZE\_CONSTRUCT\_TOL\_MM = 30.0f}), admitindo que o vão livre real
+    $\freeGap$ de qualquer célula $(x, y)$ pertença ao intervalo admissível
+    \begin{equation}
+      \label{eq:cap1_vao_tolerancia}
+      \freeGap(x, y) \in \left[
+        \max\!\left(W_{\mathrm{rob}} + \delta_{\mathrm{seg}},\,
+        \freeGap^{\mathrm{nom}} - 2\Delta_{\mathrm{tol}}\right),\;
+        \freeGap^{\mathrm{nom}} + 2\Delta_{\mathrm{tol}}
+      \right],
+    \end{equation}
+    em que $W_{\mathrm{rob}} = \SI{108,0}{\milli\metre}$ designa a largura do
+    robô e $\delta_{\mathrm{seg}} > 0$ representa a folga mínima necessária para
+    navegação sem atrito lateral.
+\end{enumerate}
+
+\subsection{Envoltória Geométrica, Autossuficiência e Orçamento Temporal}
+\label{sec:cap1_orcamento}
+
+A Seção~6.1 de \citeonline{xtur_ufu_2026} impõe que nenhuma dimensão em planta
+do robô ultrapasse $\SI{160,0}{\milli\metre}$ (\texttt{ROBOT\_MAX\_DIM\_MM}),
+não estabelecendo restrição explícita de altura nem de massa, mas vedando o
+desprendimento de partes, o uso de fontes externas de energia ou combustão e
+qualquer dano mecânico ou químico às paredes. O chassi do \textit{MicroRato}
+respeita essas exigências com folga construtiva ampla:
+\begin{equation}
+  \label{eq:cap1_envoltoria}
+  W_{\mathrm{rob}} = \SI{108,0}{\milli\metre} \le \SI{160,0}{\milli\metre},
+  \qquad
+  L_{\mathrm{rob}} = \SI{118,0}{\milli\metre} \le \SI{160,0}{\milli\metre}.
+\end{equation}
+No corredor nominal de $\freeGap^{\mathrm{nom}} = \SI{165,0}{\milli\metre}$, a
+folga lateral simétrica de operação atinge $\frac{1}{2}(165{,}0 - 108{,}0) =
+\SI{28,5}{\milli\metre}$ por flanco, e o raio de giro circunscrito do chassi
+($\frac{1}{2}\sqrt{108^2 + 118^2} \approx \SI{80,0}{\milli\metre}$) permite
+rotações estacionárias centradas dentro do corredor livre com segurança contra
+colisão angular nos postes. Adicionalmente, a Seção~6.3 proíbe qualquer troca
+de firmware, inserção externa de dados sobre o mapa ou seleção de algoritmos por
+enlace com fio ou sem fio (USB, Bluetooth ou Wi-Fi) após a revelação da pista;
+em estrita obediência, o projeto desabilita integralmente o rádio Bluetooth
+(\texttt{CONFIG\_BT\_ENABLED=n}) e não instancia pilha Wi-Fi, restringindo a
+interface operacional ao botão físico \texttt{Key1} (\texttt{GPIO0}) e ao gesto
+óptico sem contato sobre o sensor frontal \texttt{APDS-9960}.
+
+Sob o aspecto temporal, cada equipe dispõe de um orçamento total de
+$\SI{10}{\minute}$ por rodada, isto é, $T_{\mathrm{rodada}} = \SI{600,0}{\second}$
+(\texttt{TUR\_ROUND\_LIMIT\_MS = 600000U}), dentro do qual ocorrem todas as
+corridas de reconhecimento, corridas rápidas, ajustes físicos e reposicionamentos.
+Para resguardar tempo suficiente às tentativas finais de alta velocidade, o
+supervisor embarcado aloca orçamentos-alvo internos para a fase exploratória
+iguais a $T_{\mathrm{exp},6} = \SI{90,0}{\second}$ (\texttt{TUR\_BUDGET\_6X6\_MS})
+na arena $6\times 6$ e $T_{\mathrm{exp},16} = \SI{240,0}{\second}$
+(\texttt{TUR\_BUDGET\_16X16\_MS}) na arena $16\times 16$. A \defref{cap1-custo-xtur}
+formaliza a validade, a condição terminal e a função objetivo competitiva.
+
+\begin{definicao}{Corrida Rápida Válida, Condição Terminal e Função de Custo}{cap1-custo-xtur}
+Seja $\mathcal{B}(\vet{q}) \subset \R^2$ o conjunto planar compacto ocupado pelo
+chassi do robô na pose $\vet{q} = [x,\, y,\, \theta]\transp \in \SEtwo$ e seja
+$\mathcal{C}_{\mathrm{livre}} = \{\vet{q} \in \SEtwo \mid
+\mathcal{B}(\vet{q}) \cap \mathcal{O}_{\mathrm{par}} = \emptyset\}$ o espaço de
+configurações livres de colisão contra o conjunto de obstáculos
+$\mathcal{O}_{\mathrm{par}}$. Uma $k$-ésima tentativa de Corrida Rápida com
+duração cronometrada $T_k > 0$ é declarada \emph{válida} se, e somente se:
+\begin{enumerate}
+  \item $\vet{q}(t) \in \mathcal{C}_{\mathrm{livre}}$ para todo $t \in [0, T_k]$,
+    com partida autônoma a partir de $(x_0, y_0) = (0, 0)$ cruzando a linha
+    inicial em $t = 0$ ($s(0) = 0$);
+  \item no instante final $t = T_k$ ($s(T_k) = s_{\mathrm{meta}}$), a envoltória
+    integral do chassi encontra-se contida na zona de destino
+    $\Omega_{\mathrm{meta}} \subset \R^2$ e o estado dinâmico satisfaz a
+    condição de contorno terminal de parada absoluta:
+    \begin{equation}
+      \label{eq:cap1_condicao_terminal}
+      \begin{aligned}
+        \mathcal{B}(\vet{q}(T_k)) &\subset \Omega_{\mathrm{meta}}, \qquad
+        v(s_{\mathrm{meta}}) = 0, \qquad
+        \omega(s_{\mathrm{meta}}) = 0, \\
+        \vet{q}(t) &= \vet{q}(T_k)\quad \forall\, t \ge T_k.
+      \end{aligned}
+    \end{equation}
+\end{enumerate}
+Denotando por $m_k \in \N_0$ o número acumulado de retiradas e reposicionamentos
+manuais por interrupção ocorridos desde a última corrida rápida válida até a
+$k$-ésima tentativa válida, o tempo oficial penalizado dessa tentativa vale:
+\begin{equation}
+  \label{eq:cap1_custo_penalidade}
+  T_{\mathrm{of},k} = T_k + 15\,m_k \quad [\si{\second}],
+\end{equation}
+e o problema global de otimização competitiva consiste em determinar um conjunto
+não vazio $\mathcal{V}$ de corridas rápidas válidas dentro do orçamento
+$T_{\mathrm{rodada}} \le \SI{600,0}{\second}$ que minimize o tempo oficial
+classificatório:
+\begin{equation}
+  \label{eq:cap1_objetivo_global}
+  T_{\mathrm{oficial}}^{\star} = \min_{k \in \mathcal{V}} \left(T_k + 15\,m_k\right),
+  \qquad \text{sujeito a } \sum_{j} T_{\mathrm{tent},j} + T_{\mathrm{ajustes}} \le \SI{600,0}{\second}.
+\end{equation}
+\end{definicao}
+
+A inspeção das equações \eqref{eq:cap1_condicao_terminal}--\eqref{eq:cap1_objetivo_global}
+evidencia duas consequências fundamentais para a arquitetura do software. Em
+primeiro lugar, a exigência de parada integral dentro de $\Omega_{\mathrm{meta}}$
+impede abordagens de travessia em alta velocidade sobre a linha de chegada,
+exigindo um perfilador de velocidade com restrição de contorno terminal nula
+(\texttt{SEG\_STOP\_GOAL}) acompanhado de frenagem elétrica ativa em modo
+\textit{Slow Decay}. Em segundo lugar, o termo de penalidade $+15\,m_k$ torna
+qualquer colisão ou perda de localização em corrida rápida altamente punitiva,
+pois um único reposicionamento manual acrescenta $\SI{15,0}{\second}$ ao tempo
+oficial — valor superior à própria duração típica de uma travessia completa em
+arena $16\times 16$. Essa assimetria de risco fundamenta a \propref{cap1-tradeoff},
+que orienta o critério de encerramento da exploração no planejador.
+
+\begin{proposicao}{Compromisso entre Exploração Completa e Risco de Penalidade}{cap1-tradeoff}
+Sejam $\tKnown$ o tempo estimado de percurso sobre o subgrafo já confirmado e
+$\tOpt \le \tKnown$ o tempo estimado otimista supondo livres todas as arestas não
+exploradas. Se a margem de ganho potencial $\Delta T_{\mathrm{pot}} = \tKnown - \tOpt$
+for inferior ao incremento esperado de risco de penalidade
+$15\,\Delta p_{\mathrm{falha}}$ decorrente do tempo remanescente e do desgaste de
+exploração adicional, a transição antecipada para a Corrida Rápida domina
+estritamente a exploração exaustiva sob o critério \eqref{eq:cap1_objetivo_global}.
+\end{proposicao}
+
+\begin{demonstracao}
+Considere a esperança condicional do tempo oficial penalizado caso a equipe
+prolongue a fase de reconhecimento por um intervalo adicional $\delta t_{\mathrm{exp}}$
+para verificar células fora da melhor rota conhecida. Na melhor hipótese física, o
+percurso ótimo global não pode ser mais veloz que o limite inferior otimista
+$\tOpt$; logo, o benefício máximo sobre o tempo puro da corrida rápida é
+limitado superiormente por $\Delta T_{\mathrm{pot}} = \tKnown - \tOpt$. Por
+outro lado, seja $\Delta p_{\mathrm{falha}} \in [0, 1]$ o acréscimo na
+probabilidade de interrupção manual (por erro acumulado de odometria, esgotamento
+parcial de bateria ou aproximação de $T_{\mathrm{rodada}}$ com perda de margem
+para uma segunda tentativa rápida). Pelo modelo \eqref{eq:cap1_custo_penalidade},
+o custo esperado acrescentado por um eventual reposicionamento vale pelo menos
+$\SI{15,0}{\second} \cdot \Delta p_{\mathrm{falha}}$. Portanto, sempre que
+$\tKnown - \tOpt < 15\,\Delta p_{\mathrm{falha}}$, ou de modo relativo quando
+$\tOpt / \tKnown \ge \num{0,98}$ (limiar de convergência adotado no firmware em
+\texttt{solver\_check\_optimality}), a redução potencial máxima é dominada pela
+exposição adicional à penalidade de $\SI{15,0}{\second}$ e pela perda do
+orçamento de múltiplas tentativas rápidas.
+\end{demonstracao}
+
+% ------------------------------------------------------------------------------
+% Seção 1.3 — Decomposição nos quatro subproblemas acoplados
+% ------------------------------------------------------------------------------
+\section{Decomposição Formal em Quatro Subproblemas Acoplados}
+\label{sec:cap1_subproblemas}
+
+Resolver diretamente o problema variacional \eqref{eq:cap1_objetivo_global} em
+espaço de estados híbrido contínuo--discreto sem conhecimento prévio das paredes
+é computacionalmente intratável em tempo real em um microcontrolador embarcado.
+A arquitetura do \textit{MicroRato} realiza uma decomposição modular rigorosa
+em quatro subproblemas acoplados $\mathcal{P}_1, \mathcal{P}_2, \mathcal{P}_3$ e
+$\mathcal{P}_4$, executados de forma concorrente e determinística nos dois
+núcleos do \texttt{ESP32-WROVER-E}:
+\begin{enumerate}
+  \item \textbf{Percepção e Estimação de Estado ($\mathcal{P}_1$):}
+    após uma etapa autônoma de autocalibração tridimensional em $\SOthree$ que
+    identifica o desalinhamento da IMU, o braço de alavanca $\vetrIMU$, o
+    \textit{bias} $\vetBiasGyro$ e os parâmetros radiométricos das curvas
+    ópticas, o estimador \texttt{state\_estimator.c} executa a $\SI{1000}{\hertz}$
+    um Filtro de Kalman Estendido (EKF) de seis estados
+    $\stateEKF_k = [x_k,\, y_k,\, \theta_k,\, v_k,\, \omega_k,\, b_{\omega_z,k}]\transp \in \R^6$
+    sobre as medições assíncronas dos encoders ($\SI{1000}{\hertz}$), giroscópio
+    e acelerômetro ($\SI{400}{\hertz}$) e sensores infravermelhos laterais e
+    frontal ($\SI{200}{\hertz}$). Um \textit{ring buffer} no domínio espacial com
+    passo fixo $\dsStep = \SI{2,0}{\milli\metre}$ desacopla da velocidade a
+    detecção de postes de $\SI{15,0}{\milli\metre}$ e a rejeição de
+    escorregamento.
+  \item \textbf{Mapeamento Topológico-Geométrico ($\mathcal{P}_2$):}
+    a partir dos eventos coerentes \texttt{CELL\_EVENT} e da pose fundida
+    \texttt{ROBOT\_POSE}, o módulo \texttt{maze\_map.c} atualiza a $\SI{100}{\hertz}$
+    a matriz de ocupação probabilística em \textit{log-odds} $\logodds_{x,y,d}$
+    para cada célula $(x, y) \in \mathcal{G}_N$ e face cardeal
+    $d \in \{\mathrm{N, E, S, W}\}$. Simultaneamente, estima os centros reais
+    $(c_x, c_y)$, o vão livre $\freeGap(x, y)$ e o teto local de velocidade
+    segura, acomodando desvios construtivos de até $\pm\SI{30,0}{\milli\metre}$ e
+    resolvendo automaticamente a quiralidade de saída da célula $(0, 0)$.
+  \item \textbf{Planejamento Topológico e Perfilagem Ótima ($\mathcal{P}_3$):}
+    o solucionador \texttt{maze\_solver.c} combina \textit{Flood Fill} rápido
+    durante a exploração com busca ponderada por custo físico temporal (em
+    milissegundos) via Dijkstra/A* sobre o grafo expandido de
+    $16 \times 16 \times 4 = \num{1024}$ estados $(x, y, d)$ em memória PSRAM.
+    Atingida a condição $\tOpt \ge \num{0,98}\,\tKnown$, o módulo
+    \texttt{trajectory\_planner.c} compila a sequência discreta em primitivas
+    contínuas (retas fundidas, diagonais de $\SI{45}{\deg}$/$\SI{135}{\deg}$,
+    arcos com transição em clotoide e \texttt{SEG\_STOP\_GOAL}) e executa o
+    algoritmo \textit{Forward--Backward} com limitação centrípeta por atrito
+    $\muFloor \glocal$.
+  \item \textbf{Controle Adaptativo em Malha Fechada ($\mathcal{P}_4$):}
+    o controlador \texttt{motion\_ctrl.c} opera a $\SI{1000}{\hertz}$ de modo
+    unificado para exploração e corrida rápida, sintetizando comandos
+    normalizados $(u_L, u_R) \in [-1, +1]^2$ para o driver \texttt{DRV8833}. A
+    malha combina geração \textit{S-curve} com \textit{jerk} limitado,
+    centralização em corredor tolerante a $\pm\SI{30,0}{\milli\metre}$ (ou lei
+    lateral de Stanley na ausência de paredes), malha interna PID com derivada
+    filtrada sobre a medição e \textit{anti-windup}, alimentada a $\SI{100}{\hertz}$
+    por um estimador RLS $3\times 3$ por motor, escalonamento Fuzzy-PID de
+    Takagi--Sugeno e estimador online de atrito pneu-piso $\muFloor$
+    (\texttt{ml\_adaptive.c}).
+\end{enumerate}
+
+A \tabref{cap1_subproblemas} sintetiza as interfaces matemáticas, as grandezas
+trocadas via barramento \textit{lock-free} \texttt{mm\_topic\_bus} e a alocação
+de frequências entre esses quatro subproblemas.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Decomposição matemática dos quatro subproblemas acoplados no \textit{MicroRato}.}
+  \label{tab:cap1_subproblemas}
+  \scriptsize
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.0cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}Xcc@{}}
+    \toprule
+    \textbf{Subproblema} & \textbf{Entradas Principais} & \textbf{Saídas / Objetos} & \textbf{Taxa} & \textbf{Núcleo} \\
+    \midrule
+    $\mathcal{P}_1$: Percepção e Estimação &
+    $\Delta N_{L,R}$, $\omegaChip$, $\accelChip$, $\Praw$, $\Craw$ &
+    $\stateEKF_k \in \R^6$, $\covEKF_k \succ \zeros$, \texttt{CELL\_EVENT} &
+    \SI{1000}{\hertz} &
+    Core~1 \\
+    \addlinespace[3pt]
+    $\mathcal{P}_2$: Mapeamento Bayesiano &
+    \texttt{CELL\_EVENT}, \texttt{ROBOT\_POSE}, $\dPerp{F,L,R}$ &
+    $\logodds_{x,y,d}$, $\freeGap(x,y)$, $v_{\max,\mathrm{seg}}$ &
+    \SI{100}{\hertz} &
+    Core~0 \\
+    \addlinespace[3pt]
+    $\mathcal{P}_3$: Planejamento e Trajetória &
+    \texttt{maze\_map\_t}, $\muFloor$, posição $(x,y,d)$ &
+    \texttt{maze\_path\_t}, $\{\texttt{motion\_segment\_t}\}$ &
+    \SI{50}{\hertz} &
+    Core~0 \\
+    \addlinespace[3pt]
+    $\mathcal{P}_4$: Controle Adaptativo &
+    \texttt{TRAJECTORY\_CMD}, $\stateEKF_k$, $\dPerp{L,R}$ &
+    $(u_L, u_R) \in [-1,1]^2$, $\thetaRLS_m$, $\muFloor$ &
+    \SI{1000}{\hertz} / \SI{100}{\hertz} &
+    Core~1 \\
+    \bottomrule
+  \end{tabularx}
+  \fonte{Elaboração própria (2026), alinhada a \texttt{PROJECT\_MAP.md}.}
+\end{table}
+
+% ------------------------------------------------------------------------------
+% Seção 1.4 — Hardware, pinagem e organização modular
+% ------------------------------------------------------------------------------
+\section{Arquitetura de Hardware, Mapa de Pinagem e Subsistemas Embarcados}
+\label{sec:cap1_hardware}
+
+O núcleo computacional embarcado baseia-se na placa \texttt{Waveshare
+ESP32-DEV-KIT-XX} equipada com o módulo \texttt{ESP32-WROVER-E}
+\cite{espressif_wrover_e_2026,waveshare_devkit_2026}, que integra dois
+processadores Xtensa LX6 a \SI{240}{\mega\hertz}, \SI{16}{\mbyte} de memória
+Flash em modo QIO a \SI{80}{\mega\hertz} e \SI{8}{\mbyte} de PSRAM Quad externa
+a \SI{80}{\mega\hertz}. A atribuição dos terminais de entrada e saída
+(\texttt{board\_pins.h}) observa estritamente três restrições elétricas de
+silício do módulo \texttt{WROVER-E}:
+\begin{enumerate}
+  \item \textbf{Pinos interditados de memória interna:} os terminais
+    \texttt{GPIO6} a \texttt{GPIO11} dedicam-se exclusivamente ao barramento SPI
+    da Flash QIO, enquanto \texttt{GPIO16} e \texttt{GPIO17} atendem ao
+    barramento dedicado da PSRAM Quad; nenhuma função do firmware acessa esses
+    pinos.
+  \item \textbf{Pinos de \textit{strapping} de inicialização:} o terminal
+    \texttt{GPIO12} (\texttt{MTDI}) permanece não conectado, pois nível lógico
+    alto no reset alteraria a tensão interna \texttt{VDD\_SDIO} de
+    \SI{3,3}{\volt} para \SI{1,8}{\volt} e impediria o carregamento da Flash. Os
+    pinos \texttt{GPIO5} e \texttt{GPIO15} (\texttt{MTDO}), usados na
+    multiplexação \texttt{I2C1}, possuem resistores de \textit{pull-up} externos
+    que asseguram nível lógico alto estável no reset.
+  \item \textbf{Segregação do barramento LED/Potência e entradas exclusivas:} o
+    LED RGB endereçável \texttt{XL-0807RGBC-WS2812B} \cite{xinglight_ws2812b_2022}
+    utiliza exclusivamente o \texttt{GPIO27} via periférico RMT, deixando o
+    \texttt{GPIO4} dedicado ao canal \texttt{BIN2} da ponte~H sem contenção
+    elétrica. O sinal \texttt{PIN\_DRV\_NSLEEP} (\texttt{GPIO32}) é mantido em
+    nível baixo antes da configuração do periférico \texttt{MCPWM} para impedir
+    acionamento espúrio dos motores durante a energização. Os terminais
+    \texttt{GPIO35} e \texttt{GPIO36} operam apenas como entradas sem
+    \textit{pull-up} ou \textit{pull-down} internos.
+\end{enumerate}
+
+A \tabref{cap1_pinout} consolida o mapa integral de pinagem de hardware do
+\textit{MicroRato}, e a \tabref{cap1_subsistemas} estabelece a correspondência
+entre os \num{16} componentes em grafo acíclico direcionado (DAG) do firmware e o
+desenvolvimento analítico apresentado nos capítulos subsequentes.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Mapeamento completo de pinagem e barramentos físicos (\texttt{board\_pins.h}).}
+  \label{tab:cap1_pinout}
+  \scriptsize
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabularx}{\textwidth}{@{}ll>{\raggedright\arraybackslash}p{3.9cm}>{\raggedright\arraybackslash}X@{}}
+    \toprule
+    \textbf{Macro (\texttt{board\_pins.h})} & \textbf{GPIO} & \textbf{Periférico / Função} & \textbf{Notas de Hardware e Segurança} \\
+    \midrule
+    \texttt{PIN\_BTN\_BOOT}       & \texttt{GPIO0}  & Botão \texttt{Key1} (ativo \texttt{LOW}) & \textit{Pull-up} externo \texttt{R10} + interno \\
+    \texttt{PIN\_RGB\_WS2812}     & \texttt{GPIO27} & \texttt{RMT TX} (\SI{10}{\mega\hertz}, GRB) & Exclusivo \texttt{WS2812B}; teto de \SI{25}{\percent} \\
+    \texttt{PIN\_I2C0\_SDA/SCL}   & \texttt{21 / 22} & \texttt{I2C\_NUM\_0} @ \SI{400}{\kilo\hertz} & \texttt{LSM6DS3} + \texttt{APDS\_FRONT} (\texttt{0x39}) \\
+    \texttt{PIN\_I2C1\_SCL}       & \texttt{GPIO23} & \texttt{I2C\_NUM\_1} SCL @ \SI{400}{\kilo\hertz} & Clock comum para sensores laterais \\
+    \texttt{PIN\_I2C1\_SDA\_LEFT} & \texttt{GPIO5}  & \texttt{I2C1} SDA Esquerdo (\texttt{0x39}) & SDA-Mux via GPIO Matrix; \textit{pull-up} ext. \\
+    \texttt{PIN\_I2C1\_SDA\_RIGHT}& \texttt{GPIO15} & \texttt{I2C1} SDA Direito (\texttt{0x39}) & SDA-Mux; \textit{pull-up} ext. (\texttt{MTDO HIGH}) \\
+    \texttt{PIN\_ENC\_L\_A/B}     & \texttt{18 / 19} & \texttt{PCNT} Unidade~0 ($4\times$) & \textit{Pull-up} interno, filtro \SI{1000}{\nano\second} \\
+    \texttt{PIN\_ENC\_R\_A/B}     & \texttt{14 / 13} & \texttt{PCNT} Unidade~1 ($4\times$) & \textit{Pull-up} interno, filtro \SI{1000}{\nano\second} \\
+    \texttt{PIN\_DRV\_AIN1/AIN2}  & \texttt{33 / 25} & \texttt{MCPWM G0 Op0} (Esq.) & \SI{25}{\kilo\hertz} (\num{800} ticks), \textit{Slow Decay} \\
+    \texttt{PIN\_DRV\_BIN1/BIN2}  & \texttt{26 / 4}  & \texttt{MCPWM G0 Op1} (Dir.) & \texttt{GPIO4} exclusivo de \texttt{BIN2} \\
+    \texttt{PIN\_DRV\_NSLEEP}     & \texttt{GPIO32} & Habilitação \texttt{DRV8833} & Forçado em \texttt{LOW} antes do \texttt{MCPWM} \\
+    \texttt{PIN\_BAT\_ADC\_OPT}   & \texttt{GPIO35} & Opcional: \texttt{ADC1\_CH7} bateria & Somente entrada (divisor resistivo) \\
+    \texttt{PIN\_DRV\_NFAULT\_OPT}& \texttt{GPIO36} & Opcional: \texttt{nFAULT} \textit{open-drain} & Somente entrada (exige \textit{pull-up} externo) \\
+    \bottomrule
+  \end{tabularx}
+  \fonte{Elaboração própria (2026), com base em \texttt{board\_pins.h} e \texttt{PROJECT\_MAP.md}.}
+\end{table}
+
+\begin{table}[htbp]
+  \centering
+  \caption{Organização modular dos \num{16} componentes do firmware e correspondência com o tratado.}
+  \label{tab:cap1_subsistemas}
+  \scriptsize
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.4cm}>{\raggedright\arraybackslash}p{4.3cm}>{\raggedright\arraybackslash}Xc@{}}
+    \toprule
+    \textbf{Camada} & \textbf{Componentes (\texttt{mm\_*})} & \textbf{Responsabilidade Matemática e Sistêmica} & \textbf{Cap.} \\
+    \midrule
+    Configuração e Infraestrutura &
+    \texttt{mm\_config}, \texttt{mm\_topic\_bus}, \texttt{mm\_storage} &
+    Contratos globais, barramento estático BSS e persistência NVS com CRC-32 &
+    Cap.~1 e 9 \\
+    \addlinespace[2pt]
+    Drivers e HAL &
+    \texttt{mm\_hal\_i2c}, \texttt{mm\_drv\_motors}, \texttt{mm\_drv\_apds9960}, \texttt{mm\_drv\_lsm6ds3}, \texttt{mm\_hmi} &
+    Ponte~H \textit{Slow Decay}, encoders \texttt{PCNT} $4\times$, curvas e filtragem IR, IMU \SI{400}{\hertz}, SDA-Mux \texttt{I2C1} &
+    Cap.~2 e 9 \\
+    \addlinespace[2pt]
+    Cinemática e Estimação &
+    \texttt{mm\_kinematics} (\texttt{imu\_auto\_calib.c}, \texttt{state\_estimator.c}) &
+    Autocalibração $\SOthree$ em 4 fases, EKF 6-DOF (RK2 + Joseph) e domínio espacial &
+    Cap.~3 e 4 \\
+    \addlinespace[2pt]
+    Controle e Aprendizado &
+    \texttt{mm\_ml\_adaptive}, \texttt{mm\_motion\_ctrl} &
+    PID cascata anti-windup, RLS $3\times 3$, Fuzzy-PID Sugeno e atrito $\muFloor$ &
+    Cap.~5 \\
+    \addlinespace[2pt]
+    Navegação e Trajetória &
+    \texttt{mm\_maze\_map}, \texttt{mm\_maze\_solver}, \texttt{mm\_trajectory} &
+    Mapa Bayesiano \textit{log-odds}, \textit{Flood Fill}, Dijkstra/A*, clotoides e \textit{Forward--Backward} &
+    Cap.~6, 7 e 8 \\
+    \addlinespace[2pt]
+    Supervisão e Telemetria &
+    \texttt{mm\_supervisor}, \texttt{mm\_console\_viz}, \texttt{main} &
+    FSM de 10 estados, orçamento \SI{600}{\second}, visualização ANSI VT100 e escalonamento SMP &
+    Cap.~9 e 10 \\
+    \bottomrule
+  \end{tabularx}
+  \fonte{Elaboração própria (2026), com base em \texttt{PROJECT\_MAP.md}.}
+\end{table}

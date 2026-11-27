@@ -1,0 +1,220 @@
+% ==============================================================================
+% fig_quiralidade_mapa.tex — Resolução Unívoca de Quiralidade e Isometria do Mapa
+% ==============================================================================
+% Projeto   : Micromouse MicroRato (X TUR — UFU 2026)
+% Capítulo  : Capítulo 6 (cap06_mapeamento_bayesiano.tex)
+% Referência: maze_map.c (maze_map_resolve_handedness) e state_estimator.c
+% Formato   : Ambiente tikzpicture puro (sem ambiente figure) compatível com
+%             LuaLaTeX e largura útil A4 ABNT (~15,5 cm).
+% ==============================================================================
+
+\begin{tikzpicture}[
+  >=Stealth,
+  font=\footnotesize,
+  % Estilos padronizados da paleta institucional definida em config/preambulo.tex
+  bordaFixa/.style={draw=mrNavy, line width=1.6pt},
+  bordaProv/.style={draw=mrAmber, line width=1.4pt, dashed},
+  gradeFina/.style={draw=mrBorder, line width=0.35pt},
+  celCol/.style={fill=mrSteel!16},
+  celTrans/.style={fill=mrCrimson!16},
+  celCentro/.style={fill=mrTeal!24},
+  celStart/.style={fill=mrSteel!32},
+  celQuina/.style={fill=mrAmber!28},
+  caixaTitulo/.style={
+    font=\bfseries\scriptsize,
+    text=mrNavy,
+    anchor=south west,
+    inner sep=1pt
+  }
+]
+
+% ==============================================================================
+% 1. PAINEL ESQUERDO — ESTADO PROVISÓRIO (HANDEDNESS_UNKNOWN)
+% ==============================================================================
+% Grade ilustrativa 6x6 (modelo do caso geral N x N par com N >= 2).
+% Escala adotada: 0,62 cm por célula (largura total = 3,72 cm).
+\def\uEs{0.62}
+\coordinate (O1) at (0, 0);
+
+\node[caixaTitulo] at ($(O1) + (0, 6*\uEs + 0.18)$) {(a) Mapa provisório (\texttt{HANDEDNESS\_UNKNOWN})};
+
+% Preenchimento das células visitadas provisoriamente na coluna x = 0 (y = 0, 1, 2)
+\foreach \yy in {0, 1, 2} {
+  \fill[celCol] ($(O1) + (0, \yy*\uEs)$) rectangle ++(\uEs, \uEs);
+}
+
+% Destaque da célula de largada provisória (0, 0)
+\fill[celStart] (O1) rectangle ++(\uEs, \uEs);
+\node[font=\tiny\bfseries, text=mrNavy] at ($(O1) + (0.5*\uEs, 0.25*\uEs)$) {$(0,0)$};
+
+% Destaque da zona central 2x2 invariante {(2,2), (3,2), (2,3), (3,3)}
+\fill[celCentro] ($(O1) + (2*\uEs, 2*\uEs)$) rectangle ++(2*\uEs, 2*\uEs);
+\node[font=\tiny\bfseries, text=mrTeal!85!black, align=center]
+  at ($(O1) + (3*\uEs, 3*\uEs)$) {Centro\\$2\times 2$};
+
+% Malha interna completa da grade 6x6
+\foreach \ii in {0, ..., 6} {
+  \draw[gradeFina] ($(O1) + (\ii*\uEs, 0)$) -- ($(O1) + (\ii*\uEs, 6*\uEs)$);
+  \draw[gradeFina] ($(O1) + (0, \ii*\uEs)$) -- ($(O1) + (6*\uEs, \ii*\uEs)$);
+}
+
+% Bordas externas definitivas (Sul, Norte e Leste) e borda provisória (Oeste x=0)
+\draw[bordaFixa] (O1) -- ($(O1) + (6*\uEs, 0)$);
+\draw[bordaFixa] ($(O1) + (0, 6*\uEs)$) -- ($(O1) + (6*\uEs, 6*\uEs)$);
+\draw[bordaFixa] ($(O1) + (6*\uEs, 0)$) -- ($(O1) + (6*\uEs, 6*\uEs)$);
+\draw[bordaProv] (O1) -- ($(O1) + (0, 6*\uEs)$);
+
+% Paredes laterais detectadas na coluna inicial antes da primeira abertura (y = 0, 1)
+\draw[bordaFixa] ($(O1) + (\uEs, 0)$) -- ($(O1) + (\uEs, 2*\uEs)$);
+
+% Representação do robô em (0, 2) apontado para Norte (+Y) e trajetória subida
+\draw[->, draw=mrNavy, line width=1.1pt]
+  ($(O1) + (0.5*\uEs, 0.5*\uEs)$) -- ($(O1) + (0.5*\uEs, 2.3*\uEs)$);
+\node[
+  isosceles triangle,
+  isosceles triangle apex angle=60,
+  rotate=90,
+  fill=mrNavy,
+  draw=white,
+  minimum size=5pt,
+  inner sep=0.5pt
+] at ($(O1) + (0.5*\uEs, 2.55*\uEs)$) {};
+
+% Indicação das duas possibilidades mutuamente exclusivas de 1a abertura em y = 2
+% Ramo Leste (DIR_EAST)
+\draw[->, draw=mrTeal, line width=1.4pt]
+  ($(O1) + (0.7*\uEs, 2.5*\uEs)$) -- ($(O1) + (1.75*\uEs, 2.5*\uEs)$);
+\node[font=\tiny\bfseries, text=mrTeal, anchor=west]
+  at ($(O1) + (1.72*\uEs, 2.5*\uEs)$) {E};
+
+% Ramo Oeste (DIR_WEST)
+\draw[->, draw=mrCrimson, line width=1.4pt]
+  ($(O1) + (0.3*\uEs, 2.5*\uEs)$) -- ($(O1) + (-0.65*\uEs, 2.5*\uEs)$);
+\node[font=\tiny\bfseries, text=mrCrimson, anchor=east]
+  at ($(O1) + (-0.62*\uEs, 2.5*\uEs)$) {W};
+
+% Rótulos dos eixos no painel esquerdo
+\node[font=\tiny, text=mrSlate] at ($(O1) + (0.5*\uEs, -0.32)$) {$x=0$};
+\node[font=\tiny, text=mrSlate] at ($(O1) + (5.5*\uEs, -0.32)$) {$x=N-1$};
+\node[font=\tiny, text=mrAmber!90!black, rotate=90]
+  at ($(O1) + (-0.28, 4.5*\uEs)$) {Oeste provisório};
+
+% ==============================================================================
+% 2. PAINEL DIREITO SUPERIOR — RESOLUÇÃO HANDEDNESS_RIGHT (DIR_EAST)
+% ==============================================================================
+\def\uDir{0.52}
+\coordinate (O2) at (8.5, 2.45);
+
+\node[caixaTitulo, text=mrTeal!85!black] at ($(O2) + (-0.1, 6*\uDir + 0.15)$)
+  {(b) \texttt{HANDEDNESS\_RIGHT} ($\Delta x = \SI{0}{\milli\metre}$)};
+
+% Células observadas mantidas na coluna x = 0
+\foreach \yy in {0, 1, 2} {
+  \fill[celCol] ($(O2) + (0, \yy*\uDir)$) rectangle ++(\uDir, \uDir);
+}
+\fill[celStart] (O2) rectangle ++(\uDir, \uDir);
+\fill[celCentro] ($(O2) + (2*\uDir, 2*\uDir)$) rectangle ++(2*\uDir, 2*\uDir);
+\fill[celQuina] ($(O2) + (5*\uDir, 5*\uDir)$) rectangle ++(\uDir, \uDir);
+
+% Malha e bordas externas agora todas definitivas (inclusive x = 0 Oeste)
+\foreach \ii in {0, ..., 6} {
+  \draw[gradeFina] ($(O2) + (\ii*\uDir, 0)$) -- ($(O2) + (\ii*\uDir, 6*\uDir)$);
+  \draw[gradeFina] ($(O2) + (0, \ii*\uDir)$) -- ($(O2) + (6*\uDir, \ii*\uDir)$);
+}
+\draw[bordaFixa] (O2) rectangle ++(6*\uDir, 6*\uDir);
+\draw[bordaFixa] ($(O2) + (\uDir, 0)$) -- ($(O2) + (\uDir, 2*\uDir)$);
+
+% Seta de abertura confirmada para Leste
+\draw[->, draw=mrTeal, line width=1.2pt]
+  ($(O2) + (0.5*\uDir, 2.5*\uDir)$) -- ($(O2) + (1.55*\uDir, 2.5*\uDir)$);
+
+% Rótulos semânticos do painel superior direito
+\node[font=\tiny\bfseries, text=mrNavy] at ($(O2) + (0.5*\uDir, 0.5*\uDir)$) {$S$};
+\node[font=\tiny\bfseries, text=mrAmber!90!black] at ($(O2) + (5.5*\uDir, 5.5*\uDir)$) {$Q$};
+\node[font=\tiny, text=mrTeal!85!black] at ($(O2) + (3*\uDir, 3*\uDir)$) {$C_N$};
+\node[font=\tiny, text=mrSlate, anchor=west] at ($(O2) + (6*\uDir + 0.15, 5.5*\uDir)$)
+  {$Q = (N-1, N-1)$};
+\node[font=\tiny, text=mrSlate, anchor=west] at ($(O2) + (6*\uDir + 0.15, 0.5*\uDir)$)
+  {$S = (0, 0)$};
+
+% ==============================================================================
+% 3. PAINEL DIREITO INFERIOR — RESOLUÇÃO HANDEDNESS_LEFT (DIR_WEST)
+% ==============================================================================
+\coordinate (O3) at (8.5, -1.95);
+
+\node[caixaTitulo, text=mrCrimson] at ($(O3) + (-0.1, 6*\uDir + 0.15)$)
+  {(c) \texttt{HANDEDNESS\_LEFT} ($\Delta x = +(N-1)\cellStep$)};
+
+% Coluna transladada x' = N - 1 e célula de largada (N - 1, 0)
+\foreach \yy in {0, 1, 2} {
+  \fill[celTrans] ($(O3) + (5*\uDir, \yy*\uDir)$) rectangle ++(\uDir, \uDir);
+}
+\fill[celStart] ($(O3) + (5*\uDir, 0)$) rectangle ++(\uDir, \uDir);
+\fill[celCentro] ($(O3) + (2*\uDir, 2*\uDir)$) rectangle ++(2*\uDir, 2*\uDir);
+\fill[celQuina] ($(O3) + (0, 5*\uDir)$) rectangle ++(\uDir, \uDir);
+
+% Malha e todas as 4 bordas externas imutáveis após resolução
+\foreach \ii in {0, ..., 6} {
+  \draw[gradeFina] ($(O3) + (\ii*\uDir, 0)$) -- ($(O3) + (\ii*\uDir, 6*\uDir)$);
+  \draw[gradeFina] ($(O3) + (0, \ii*\uDir)$) -- ($(O3) + (6*\uDir, \ii*\uDir)$);
+}
+\draw[bordaFixa] (O3) rectangle ++(6*\uDir, 6*\uDir);
+
+% Espelhamento da parede interna em (N-1, y) face Oeste / (N-2, y) face Leste
+\draw[bordaFixa] ($(O3) + (5*\uDir, 0)$) -- ($(O3) + (5*\uDir, 2*\uDir)$);
+
+% Seta de abertura confirmada para Oeste e seta de translação atômica x=0 -> x=N-1
+\draw[->, draw=mrCrimson, line width=1.2pt]
+  ($(O3) + (5.5*\uDir, 2.5*\uDir)$) -- ($(O3) + (4.45*\uDir, 2.5*\uDir)$);
+\draw[->, draw=mrCrimson!85!black, line width=1.0pt, densely dashed]
+  ($(O3) + (0.5*\uDir, 1.0*\uDir)$) to[bend right=22]
+  node[below, font=\tiny\bfseries, text=mrCrimson] {$T:\; x=0 \mapsto N-1$}
+  ($(O3) + (5.4*\uDir, 1.0*\uDir)$);
+
+% Rótulos semânticos do painel inferior direito
+\node[font=\tiny\bfseries, text=mrNavy] at ($(O3) + (5.5*\uDir, 0.5*\uDir)$) {$S$};
+\node[font=\tiny\bfseries, text=mrAmber!90!black] at ($(O3) + (0.5*\uDir, 5.5*\uDir)$) {$Q$};
+\node[font=\tiny, text=mrTeal!85!black] at ($(O3) + (3*\uDir, 3*\uDir)$) {$C_N$};
+\node[font=\tiny, text=mrSlate, anchor=west] at ($(O3) + (6*\uDir + 0.15, 5.5*\uDir)$)
+  {$Q = (0, N-1)$};
+\node[font=\tiny, text=mrSlate, anchor=west] at ($(O3) + (6*\uDir + 0.15, 0.5*\uDir)$)
+  {$S = (N-1, 0)$};
+
+% ==============================================================================
+% 4. SETAS DE DECISÃO TOPOLÓGICA ENTRE PAINÉIS
+% ==============================================================================
+% Transição para HANDEDNESS_RIGHT (1a abertura confirmada em DIR_EAST)
+\draw[->, draw=mrTeal, line width=1.2pt]
+  ($(O1) + (6*\uEs + 0.25, 4.1*\uEs)$) .. controls +(1.5, 0.6) and +(-1.5, 0.0) ..
+  node[above, sloped, font=\scriptsize, text=mrTeal!85!black, align=center]
+    {$\logodds_{0,y,\mathrm{E}} \le -\num{1,2}$\\[-1pt]{\tiny (\texttt{DIR\_EAST})}}
+  ($(O2) + (-0.25, 3*\uDir)$);
+
+% Transição para HANDEDNESS_LEFT (1a abertura confirmada em DIR_WEST)
+\draw[->, draw=mrCrimson, line width=1.2pt]
+  ($(O1) + (6*\uEs + 0.25, 1.9*\uEs)$) .. controls +(1.5, -0.6) and +(-1.5, 0.0) ..
+  node[above, sloped, font=\scriptsize, text=mrCrimson, align=center]
+    {$\logodds_{0,y,\mathrm{W}} \le -\num{1,2}$\\[-1pt]{\tiny (\texttt{DIR\_WEST})}}
+  ($(O3) + (-0.25, 3*\uDir)$);
+
+% ==============================================================================
+% 5. LEGENDA COMPACTA INFERIOR
+% ==============================================================================
+\node[
+  draw=mrBorder,
+  fill=mrBgSoft,
+  rounded corners=2pt,
+  inner sep=4pt,
+  font=\tiny,
+  anchor=north west,
+  align=left
+] at (0, -0.82) {%
+  \textbf{Legenda:}
+  $S$: célula de largada (\texttt{CELL\_FLAG\_START}) \quad
+  $Q$: quina oposta (\texttt{GOAL\_MODE\_OPPOSITE\_CORNER}) \\
+  $C_N$: subconjunto central $2\times 2$ invariante \quad
+  Linha contínua: borda travada ($\logodds = +\num{12,0}$) \quad
+  Tracejada: borda provisória
+};
+
+\end{tikzpicture}

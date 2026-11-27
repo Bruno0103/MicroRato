@@ -1,0 +1,209 @@
+% ==============================================================================
+% fig_clotoide_corredor.tex — Geometria Clotoidal no Corredor e Perfis kappa(s), theta(s)
+% ==============================================================================
+% Projeto   : Micromouse MicroRato — X Torneio Universitário de Robótica (X TUR)
+% Capítulo  : Capítulo 8 (cap08_trajetoria_clotoides.tex)
+% Restrição : Apenas ambiente tikzpicture puro (sem figure) e sem gnuplot.
+% Descrição : Painel (a) ilustra o traçado simétrico clotoide–arco–clotoide em
+%             uma curva de 90° dentro da célula nominal de 180 mm (vão livre de
+%             165 mm, tolerância construtiva +-30 mm e chassi W_rob = 108 mm).
+%             Painel (b) compara analiticamente a curvatura C^0 (trapezoidal) e
+%             a orientação C^1 do perfil implementado em motion_ctrl.c frente
+%             à junção descontínua reta–arco circular.
+% ==============================================================================
+\begin{tikzpicture}
+
+  % --------------------------------------------------------------------------
+  % PAINEL (a): Traçado Geométrico no Corredor Ortogonal (escala 0,027 cm/mm)
+  % --------------------------------------------------------------------------
+  \begin{scope}[scale=0.027, xshift=0cm, yshift=0cm]
+    % Título do Painel (a)
+    \node[anchor=south west, font=\footnotesize\bfseries, text=mrNavy]
+      at (-15, 385) {(a) Geometria da curva de \SI{90}{\deg} na célula X~TUR};
+
+    % Região útil interna do corredor em L (célula de entrada + célula de curva + saída)
+    \fill[mrBgSoft] (7.5, 40) rectangle (172.5, 352.5);
+    \fill[mrBgSoft] (172.5, 187.5) rectangle (295, 352.5);
+
+    % Faixas de tolerância construtiva de +-30 mm nas paredes externas da curva
+    \fill[mrAmber!14] (7.5, 40) rectangle (37.5, 352.5);
+    \fill[mrAmber!14] (7.5, 322.5) rectangle (295, 352.5);
+    \draw[mrAmber!70, densely dashed, line width=0.45pt] (37.5, 40) -- (37.5, 322.5) -- (295, 322.5);
+
+    % Paredes físicas do labirinto (espessura nominal de 15 mm -> +-7,5 mm nos eixos)
+    % Parede esquerda contínua (x = 0)
+    \fill[mrSlate!75] (-7.5, 40) rectangle (7.5, 360);
+    % Parede superior contínua (y = 360)
+    \fill[mrSlate!75] (-7.5, 352.5) rectangle (295, 367.5);
+    % Parede direita do corredor de entrada (abaixo da abertura da curva)
+    \fill[mrSlate!75] (172.5, 40) rectangle (187.5, 187.5);
+    % Parede inferior do corredor de saída
+    \fill[mrSlate!75] (172.5, 172.5) rectangle (295, 187.5);
+
+    % Grade nominal das células (passo de 180 mm)
+    \draw[mrBorder, loosely dashed, line width=0.4pt] (0, 180) -- (180, 180);
+    \draw[mrBorder, loosely dashed, line width=0.4pt] (180, 180) -- (180, 360);
+    % Linhas de centro nominais dos corredores (x = 90, y = 270)
+    \draw[mrSlate!45, dash dot, line width=0.45pt] (90, 40) -- (90, 270) -- (295, 270);
+
+    % Envoltória aproximada do chassi (W_rob = 108 mm) no ápice da curva (45°)
+    % Centro aproximado no ponto médio da curva: (114,2 ; 245,8)
+    \begin{scope}[shift={(114.2, 245.8)}, rotate=-45]
+      \fill[mrSteel!16, draw=mrSteel, line width=0.6pt, rounded corners=1.5pt]
+        (-59, -54) rectangle (59, 54);
+      \draw[<->, mrSteel, line width=0.45pt] (-44, -52) -- (-44, 52)
+        node[midway, sloped, above, font=\tiny] {$W_{\mathrm{rob}}=108$};
+    \end{scope}
+
+    % Trajetória sem clotoide (curva circular pura R = 90 mm, tracejada)
+    \draw[mrCrimson, dashed, line width=0.8pt]
+      (90, 45) -- (90, 180) arc (180:90:90) -- (290, 270);
+
+    % Trajetória real com perfil clotoide–arco–clotoide (R = 82,5 mm, s_c = 15 mm):
+    % 1) Reta de aproximação até p_arc_start = (90, 180)
+    % 2) Clotoide de entrada [0..15 mm] até (90,455 ; 194,999)
+    % 3) Arco circular R = 82,5 mm de 174,79 deg a 95,21 deg
+    % 4) Clotoide de saída até (180,00 ; 270,00) e reta de saída
+    \draw[mrNavy, line width=1.4pt]
+      (90, 45) -- (90, 180)
+      -- (90.056, 187.5) -- (90.455, 195.0)
+      arc (174.79:95.21:82.5)
+      -- (172.5, 269.94) -- (180.0, 270.0) -- (290, 270);
+
+    % Marcadores dos pontos de transição da clotoide e centro da célula
+    \fill[mrTeal] (90, 180) circle (3.2);
+    \fill[mrAmber] (90.455, 195.0) circle (3.0);
+    \fill[mrAmber] (165.0, 269.545) circle (3.0);
+    \fill[mrTeal] (180, 270) circle (3.2);
+    \fill[mrSlate] (90, 270) circle (2.2);
+
+    % Rótulos e cotas geométricas essenciais
+    \node[anchor=east, font=\tiny, text=mrNavy] at (86, 174) {$p_{\mathrm{ini}}$};
+    \node[anchor=south west, font=\tiny, text=mrTeal] at (180, 274) {$p_{\mathrm{fim}}$};
+    \node[anchor=west, font=\tiny, text=mrAmber] at (96, 196) {$s_c$};
+    \node[anchor=south east, font=\tiny, text=mrAmber] at (164, 274) {$L - s_c$};
+
+    % Cota do raio R_max e distância tangente d_tan
+    \draw[->, mrNavy, line width=0.55pt] (172.6, 187.5) -- (114.2, 245.8)
+      node[midway, below, sloped, font=\tiny] {$R = \SI{82,5}{\milli\metre}$};
+    \draw[<->, mrSlate, line width=0.45pt] (72, 180) -- (72, 270)
+      node[midway, left, font=\tiny] {$d_{\mathrm{tan}}$};
+
+    % Cota do vão livre nominal (165 mm) e tolerância (+-30 mm)
+    \draw[<->, mrTeal, line width=0.45pt] (7.5, 65) -- (172.5, 65)
+      node[midway, below, font=\tiny] {$\freeGap = \SI{165}{\milli\metre}$};
+    \node[anchor=center, font=\tiny, text=mrAmber!90!black] at (225, 337.5) {$\pm\SI{30}{\milli\metre}$};
+
+    % Legenda compacta do Painel (a)
+    \draw[mrNavy, line width=1.3pt] (15, -5) -- (45, -5);
+    \node[anchor=west, font=\tiny] at (48, -5) {Clotoide--arco--clotoide};
+    \draw[mrCrimson, dashed, line width=0.8pt] (175, -5) -- (205, -5);
+    \node[anchor=west, font=\tiny] at (208, -5) {Arco sem transição};
+  \end{scope}
+
+  % --------------------------------------------------------------------------
+  % PAINEL (b): Perfis Analíticos de Curvatura kappa(s) e Orientação theta(s)
+  % --------------------------------------------------------------------------
+  % Parâmetros reais do perfil PROFILE_FAST_RUN para curva de 90°:
+  %   R = 82,5 mm ; s_c = 15,0 mm ; L = (pi/2)*82,5 + 15,0 = 144,59 mm
+  %   kappa_max = (pi/2) / (L - s_c) = 1 / 82,5 = 0,012121 mm^-1
+  \begin{scope}[xshift=8.45cm, yshift=5.15cm]
+    \begin{axis}[
+      width=7.1cm,
+      height=4.3cm,
+      title={\footnotesize\bfseries (b) Curvatura contínua $\curvatura(\arcLen)$ vs.\ degrau circular},
+      title style={yshift=-3pt, text=mrNavy},
+      xmin=0, xmax=144.59,
+      ymin=-0.001, ymax=0.0148,
+      xtick={0, 15, 64.79, 129.59, 144.59},
+      xticklabels={$0$, $s_c$, $L/2$, $L{-}s_c$, $L$},
+      ytick={0, 0.00606, 0.01212},
+      yticklabels={$0$, $\frac{\curvatura_{\max}}{2}$, $\curvatura_{\max}$},
+      ylabel={$\curvatura(\arcLen)$ [\si{\per\milli\metre}]},
+      ylabel style={font=\scriptsize, yshift=-4pt},
+      tick label style={font=\tiny},
+      grid=major,
+      grid style={mrBorder!60, dashed},
+      axis lines=left,
+      legend style={
+        at={(0.5, 0.22)},
+        anchor=center,
+        font=\tiny,
+        draw=mrBorder,
+        fill=white,
+        fill opacity=0.9,
+        row sep=0pt
+      }
+    ]
+      % Perfil circular ingênuo (descontinuidade infinita de jerk em s=0 e s=L)
+      \addplot[mrCrimson, dashed, line width=0.85pt, const plot] coordinates {
+        (0, 0) (0.01, 0.012121) (144.58, 0.012121) (144.59, 0)
+      };
+      \addlegendentry{Arco direto ($C^{-1}$)}
+
+      % Perfil clotoide–arco–clotoide contínuo C^0 implementado em motion_ctrl.c
+      \addplot[mrNavy, line width=1.4pt] coordinates {
+        (0, 0)
+        (15, 0.012121)
+        (129.59, 0.012121)
+        (144.59, 0)
+      };
+      \addlegendentry{Clotoide--arco--clotoide ($C^0$)}
+
+      % Regiões clotoidais destacadas
+      \draw[mrAmber, densely dotted, line width=0.6pt] (axis cs:15,0) -- (axis cs:15,0.012121);
+      \draw[mrAmber, densely dotted, line width=0.6pt] (axis cs:129.59,0) -- (axis cs:129.59,0.012121);
+    \end{axis}
+  \end{scope}
+
+  % Subpainel inferior do lado direito: Orientação integrada theta(s) em C^1
+  \begin{scope}[xshift=8.45cm, yshift=0.25cm]
+    \begin{axis}[
+      width=7.1cm,
+      height=4.3cm,
+      xlabel={Comprimento de arco $\arcLen$ [\si{\milli\metre}] ($L = \SI{144,59}{\milli\metre}$)},
+      xlabel style={font=\scriptsize, yshift=2pt},
+      ylabel={$\theta(\arcLen) - \theta_0$ [\si{\radian}]},
+      ylabel style={font=\scriptsize, yshift=-4pt},
+      xmin=0, xmax=144.59,
+      ymin=-0.05, ymax=1.75,
+      xtick={0, 15, 64.79, 144.59},
+      xticklabels={$0$, $15$, $64{,}8$, $144{,}6$},
+      ytick={0, 0.7854, 1.5708},
+      yticklabels={$0$, $\pi/4$, $\pi/2$},
+      tick label style={font=\tiny},
+      grid=major,
+      grid style={mrBorder!60, dashed},
+      axis lines=left,
+      legend style={
+        at={(0.28, 0.78)},
+        anchor=center,
+        font=\tiny,
+        draw=mrBorder,
+        fill=white,
+        fill opacity=0.9
+      }
+    ]
+      % 1. Clotoide de entrada [0, 15]: theta(s) = 0.5 * (1/82.5) * s^2 / 15
+      \addplot[mrTeal, line width=1.4pt, domain=0:15, samples=20]
+        {0.5 * 0.0121212 * (x*x) / 15.0};
+      \addlegendentry{Clotoides (quadrática)}
+
+      % 2. Arco circular central [15, 129.59]: theta(s) = (1/82.5) * (s - 7.5)
+      \addplot[mrNavy, line width=1.4pt, domain=15:129.59, samples=25]
+        {0.0121212 * (x - 7.5)};
+      \addlegendentry{Arco central (linear)}
+
+      % 3. Clotoide de saída [129.59, 144.59]: pi/2 - 0.5*(1/82.5)*(L-s)^2/15
+      \addplot[mrTeal, line width=1.4pt, domain=129.59:144.59, samples=20, forget plot]
+        {1.5707963 - 0.5 * 0.0121212 * ((144.59 - x)^2) / 15.0};
+
+      % Pontos de emenda C^1
+      \addplot[only marks, mark=*, mark size=1.4pt, mrAmber, forget plot] coordinates {
+        (15, 0.09091)
+        (129.59, 1.47989)
+      };
+    \end{axis}
+  \end{scope}
+
+\end{tikzpicture}

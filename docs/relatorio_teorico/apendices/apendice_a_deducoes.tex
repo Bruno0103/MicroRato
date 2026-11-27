@@ -1,0 +1,691 @@
+% ==============================================================================
+% apendice_a_deducoes.tex — Deduções Matemáticas Completas e Provas Formais
+% ==============================================================================
+% Projeto   : Micromouse MicroRato — X Torneio Universitário de Robótica (X TUR)
+% Instituição: Universidade Federal de Uberlândia (UFU)
+% Conteúdo  : Demonstrações integrais, passo a passo e sem saltos algébricos de:
+%             1. Lema de Sherman-Morrison-Woodbury aplicado ao RLS 3x3 com fator
+%                de esquecimento exponencial lambda (ml_adaptive.c);
+%             2. Derivação por mínimos quadrados dos coeficientes do filtro
+%                derivador de Savitzky-Golay de 5 pontos (state_estimator.c e
+%                imu_auto_calib.c);
+%             3. Identidade algébrica da forma estabilizada de Joseph no EKF,
+%                com prova de simetria, semidefinidez positiva e estabilidade de
+%                primeira ordem (state_estimator.c).
+% ==============================================================================
+
+\chapter{Deduções Matemáticas Formais dos Algoritmos Embarcados}
+\label{apend:deducoes}
+
+Este apêndice apresenta as demonstrações algébricas completas dos três núcleos
+numéricos críticos executados em tempo real no firmware do robô
+\textit{MicroRato}. Cada passagem é conduzida de maneira explícita, preservando
+a correspondência direta entre os objetos matemáticos deduzidos e as estruturas
+em aritmética IEEE~754 \texttt{float32} implementadas nos componentes
+\texttt{mm\_ml\_adaptive} e \texttt{mm\_kinematics}.
+
+% ==============================================================================
+\section{Lema de Sherman--Morrison--Woodbury e o Estimador RLS \texorpdfstring{$3\times 3$}{3x3} com Esquecimento Exponencial}
+\label{sec:apend_rls_smw}
+% ==============================================================================
+
+No componente \texttt{mm\_ml\_adaptive} (\texttt{ml\_adaptive.c}, função
+\texttt{prv\_rls\_step}), cada conjunto motor--redutor $m \in \{\mathrm{L},
+\mathrm{R}\}$ é identificado em malha fechada a \SI{100}{\hertz} mediante um
+modelo linear nos parâmetros que relaciona o esforço PWM normalizado aplicado
+$u_k \in [-1,\, +1]$ ao vetor regressor $\phiRLS_k \in \R^3$:
+\begin{equation}
+  \label{eq:apend_rls_modelo}
+  u_k = \phiRLS_k\transp \thetaRLS_m + \varepsilon_k, \qquad
+  \phiRLS_k = \begin{bmatrix}
+    \tanh\!\left(\dfrac{v_k}{30}\right) \\[8pt]
+    v_k \\[4pt]
+    a_{\mathrm{lpf},k}
+  \end{bmatrix}, \qquad
+  \thetaRLS_m = \begin{bmatrix}
+    K_{s,m} \\ K_{v,m} \\ K_{a,m}
+  \end{bmatrix},
+\end{equation}
+em que $v_k$ denota a velocidade linear da roda (\si{\milli\metre\per\second}),
+$a_{\mathrm{lpf},k}$ representa a aceleração filtrada a \SI{20}{\hertz}
+(\si{\milli\metre\per\second\squared}), $\varepsilon_k$ é o resíduo de
+modelagem e $\thetaRLS_m$ agrupa os ganhos de atrito estático de Coulomb
+suavizado ($K_{s,m}$), força contraeletromotriz e amortecimento viscoso ($K_{v,m}$)
+e inércia equivalente ($K_{a,m}$).
+
+\subsection{Formulação por Mínimos Quadrados Ponderados Exponencialmente}
+
+Considere a sequência de observações $\{(\phiRLS_i, u_i)\}_{i=1}^{k}$ filtradas
+pelo critério de admissão (\textit{gate} cinemático sem escorregamento e fora da
+zona morta ou saturação PWM) e um fator de esquecimento $\lambdaForget \in
+(0,\, 1]$, fixado no firmware em $\lambdaForget = \num{0,995}$. Busca-se o
+vetor de parâmetros $\thetaRLS_k \in \R^n$ ($n = 3$) que minimiza o funcional
+quadrático regularizado com decaimento exponencial:
+\begin{equation}
+  \label{eq:apend_rls_funcional}
+  J_k(\thetaRLS)
+  = \frac{1}{2}\sum_{i=1}^{k} \lambdaForget^{k-i}\left(u_i - \phiRLS_i\transp \thetaRLS\right)^2
+  + \frac{1}{2}\lambdaForget^{k}\left(\thetaRLS - \thetaRLS_0\right)\transp
+    \covmat_0\inv \left(\thetaRLS - \thetaRLS_0\right),
+\end{equation}
+onde $\thetaRLS_0 \in \R^n$ e $\covmat_0 = \covmat_0\transp \succ \zeros$
+correspondem à estimativa inicial e à covariância \textit{a priori} definida em
+\texttt{prv\_rls\_init\_motor} como $\covmat_0 = \diag{10^{-2},\, 10^{-5},\, 10^{-8}}$.
+
+Expandindo os termos quadráticos de \eqref{eq:apend_rls_funcional} e calculando
+o gradiente em relação a $\thetaRLS$, obtém-se:
+\begin{equation}
+  \label{eq:apend_rls_grad}
+  \nabla_{\thetaRLS} J_k(\thetaRLS)
+  = -\sum_{i=1}^{k} \lambdaForget^{k-i}\phiRLS_i \left(u_i - \phiRLS_i\transp\thetaRLS\right)
+  + \lambdaForget^{k}\covmat_0\inv\left(\thetaRLS - \thetaRLS_0\right).
+\end{equation}
+Como o hessiano $\nabla^2_{\thetaRLS} J_k(\thetaRLS) = \lambdaForget^k \covmat_0\inv
++ \sum_{i=1}^{k}\lambdaForget^{k-i}\phiRLS_i\phiRLS_i\transp$ é estritamente
+definido positivo para $\lambdaForget > 0$ e $\covmat_0 \succ \zeros$, o ponto
+estacionário $\nabla_{\thetaRLS} J_k(\thetaRLS_k) = \zeros$ constitui o único
+mínimo global. Reagrupando os termos lineares em $\thetaRLS_k$, resultam as
+equações normais ponderadas:
+\begin{equation}
+  \label{eq:apend_rls_normais}
+  \mat{\Lambda}_k \thetaRLS_k = \vet{b}_k,
+\end{equation}
+nas quais definem-se a matriz de informação $\mat{\Lambda}_k \in \R^{n\times n}$
+e o vetor de excitação $\vet{b}_k \in \R^n$ por:
+\begin{align}
+  \label{eq:apend_rls_lambda_k}
+  \mat{\Lambda}_k
+  &= \lambdaForget^k \covmat_0\inv + \sum_{i=1}^{k}\lambdaForget^{k-i}\phiRLS_i\phiRLS_i\transp \nonumber\\
+  &= \lambdaForget \left(\lambdaForget^{k-1} \covmat_0\inv + \sum_{i=1}^{k-1}\lambdaForget^{k-1-i}\phiRLS_i\phiRLS_i\transp\right)
+   + \phiRLS_k\phiRLS_k\transp
+   = \lambdaForget\mat{\Lambda}_{k-1} + \phiRLS_k\phiRLS_k\transp, \\
+  \label{eq:apend_rls_b_k}
+  \vet{b}_k
+  &= \lambdaForget^k \covmat_0\inv\thetaRLS_0 + \sum_{i=1}^{k}\lambdaForget^{k-i}\phiRLS_i u_i \nonumber\\
+  &= \lambdaForget \left(\lambdaForget^{k-1} \covmat_0\inv\thetaRLS_0 + \sum_{i=1}^{k-1}\lambdaForget^{k-1-i}\phiRLS_i u_i\right)
+   + \phiRLS_k u_k
+   = \lambdaForget\vet{b}_{k-1} + \phiRLS_k u_k,
+\end{align}
+com condição inicial $\mat{\Lambda}_0 = \covmat_0\inv$ e $\vet{b}_0 =
+\covmat_0\inv \thetaRLS_0$.
+
+\subsection{Prova do Lema de Inversão de Matrizes (Sherman--Morrison--Woodbury)}
+
+Para atualizar diretamente a matriz de covariância $\covRLSk{k} =
+\mat{\Lambda}_k\inv$ sem executar inversão matricial $3\times 3$ a cada ciclo,
+demonstra-se o lema algébrico fundamental.
+
+\begin{lema}{Identidade de Sherman--Morrison--Woodbury}{smw-geral}
+Sejam $\mat{A} \in \R^{n\times n}$ e $\mat{C} \in \R^{m\times m}$ matrizes
+invertíveis, e sejam $\mat{U} \in \R^{n\times m}$ e $\mat{V} \in \R^{m\times n}$.
+Se a matriz $\left(\mat{C}\inv + \mat{V}\mat{A}\inv\mat{U}\right) \in \R^{m\times m}$
+for não singular, então $\left(\mat{A} + \mat{U}\mat{C}\mat{V}\right)$ é
+invertível e sua inversa é dada por:
+\begin{equation}
+  \label{eq:apend_smw_geral}
+  \left(\mat{A} + \mat{U}\mat{C}\mat{V}\right)\inv
+  = \mat{A}\inv - \mat{A}\inv\mat{U}\left(\mat{C}\inv + \mat{V}\mat{A}\inv\mat{U}\right)\inv\mat{V}\mat{A}\inv.
+\end{equation}
+\end{lema}
+
+\begin{demonstracao}
+Denote por $\mat{M}$ o lado direito de \eqref{eq:apend_smw_geral}. Basta
+verificar por multiplicação direta que $\left(\mat{A} + \mat{U}\mat{C}\mat{V}\right)\mat{M} = \identidade{n}$.
+Expandindo distributivamente o produto matricial:
+\begin{align*}
+  \left(\mat{A} + \mat{U}\mat{C}\mat{V}\right)\mat{M}
+  &= \left(\mat{A} + \mat{U}\mat{C}\mat{V}\right)
+     \left[\mat{A}\inv - \mat{A}\inv\mat{U}\left(\mat{C}\inv + \mat{V}\mat{A}\inv\mat{U}\right)\inv\mat{V}\mat{A}\inv\right] \\
+  &= \mat{A}\mat{A}\inv
+   - \mat{A}\mat{A}\inv\mat{U}\left(\mat{C}\inv + \mat{V}\mat{A}\inv\mat{U}\right)\inv\mat{V}\mat{A}\inv \\
+  &\quad + \mat{U}\mat{C}\mat{V}\mat{A}\inv
+   - \mat{U}\mat{C}\mat{V}\mat{A}\inv\mat{U}\left(\mat{C}\inv + \mat{V}\mat{A}\inv\mat{U}\right)\inv\mat{V}\mat{A}\inv.
+\end{align*}
+Substituindo $\mat{A}\mat{A}\inv = \identidade{n}$ e colocando $\mat{U}$ em
+evidência à esquerda e $\mat{V}\mat{A}\inv$ à direita nos últimos três termos:
+\begin{align*}
+  \left(\mat{A} + \mat{U}\mat{C}\mat{V}\right)\mat{M}
+  &= \identidade{n} + \mat{U}\left[
+      \mat{C}
+      - \left(\identidade{m} + \mat{C}\mat{V}\mat{A}\inv\mat{U}\right)
+        \left(\mat{C}\inv + \mat{V}\mat{A}\inv\mat{U}\right)\inv
+    \right]\mat{V}\mat{A}\inv.
+\end{align*}
+Fatora-se agora $\mat{C}$ à esquerda no produto $\left(\identidade{m} + \mat{C}\mat{V}\mat{A}\inv\mat{U}\right) = \mat{C}\left(\mat{C}\inv + \mat{V}\mat{A}\inv\mat{U}\right)$:
+\begin{align*}
+  \left(\mat{A} + \mat{U}\mat{C}\mat{V}\right)\mat{M}
+  &= \identidade{n} + \mat{U}\left[
+      \mat{C}
+      - \mat{C}\left(\mat{C}\inv + \mat{V}\mat{A}\inv\mat{U}\right)
+        \left(\mat{C}\inv + \mat{V}\mat{A}\inv\mat{U}\right)\inv
+    \right]\mat{V}\mat{A}\inv \\
+  &= \identidade{n} + \mat{U}\left[\mat{C} - \mat{C}\identidade{m}\right]\mat{V}\mat{A}\inv
+   = \identidade{n} + \zeros
+   = \identidade{n}.
+\end{align*}
+Como a igualdade vale em álgebra matricial quadrada de dimensão finita, a
+inversa à direita coincide com a inversa bilateral única.
+\end{demonstracao}
+
+\begin{corolario}{Fórmula de Sherman--Morrison (Atualização de Posto Um)}{sm-posto-um}
+Para $m = 1$, $\mat{C} = 1$, $\mat{U} = \vet{u} \in \R^n$ e $\mat{V} = \vet{v}\transp \in \R^{1\times n}$,
+com $1 + \vet{v}\transp\mat{A}\inv\vet{u} \neq 0$, a inversa de $\left(\mat{A} + \vet{u}\vet{v}\transp\right)$
+reduz-se à forma escalarizada:
+\begin{equation}
+  \label{eq:apend_sm_posto_um}
+  \left(\mat{A} + \vet{u}\vet{v}\transp\right)\inv
+  = \mat{A}\inv - \frac{\mat{A}\inv\vet{u}\vet{v}\transp\mat{A}\inv}{1 + \vet{v}\transp\mat{A}\inv\vet{u}}.
+\end{equation}
+\end{corolario}
+
+\begin{demonstracao}
+Substitui-se $m = 1$, $\mat{C} = \mat{C}\inv = 1$, $\mat{U} = \vet{u}$ e
+$\mat{V} = \vet{v}\transp$ diretamente em \eqref{eq:apend_smw_geral}. O termo
+$\left(\mat{C}\inv + \mat{V}\mat{A}\inv\mat{U}\right)\inv$ torna-se o inverso
+do escalar não nulo $1 + \vet{v}\transp\mat{A}\inv\vet{u}$, resultando em
+\eqref{eq:apend_sm_posto_um}.
+\end{demonstracao}
+
+\subsection{Derivação das Equações Recursivas de Covariância e Parâmetros}
+
+Aplicam-se agora o \corref{sm-posto-um} e a recursão \eqref{eq:apend_rls_lambda_k}
+para demonstrar as equações de atualização executadas em \texttt{prv\_rls\_step}.
+
+\begin{teorema}{Equações Recursivas do RLS $3\times 3$ com Esquecimento Exponencial}{rls-recursivo}
+Seja $\covRLSk{k} = \mat{\Lambda}_k\inv \in \R^{n\times n}$ com $\covRLSk{0} =
+\covmat_0 \succ \zeros$ e $\lambdaForget \in (0,\, 1]$. Definindo o vetor auxiliar
+$\vet{p}_{\phi,k} \in \R^n$ e o vetor de ganho de Kalman do RLS $\vet{k}_k \in \R^n$ por:
+\begin{equation}
+  \label{eq:apend_rls_ganho}
+  \vet{p}_{\phi,k} = \covRLSk{k-1}\,\phiRLS_k, \qquad
+  \vet{k}_k = \frac{\vet{p}_{\phi,k}}{\lambdaForget + \phiRLS_k\transp \vet{p}_{\phi,k}},
+\end{equation}
+então, para todo passo $k \ge 1$:
+\begin{enumerate}
+  \item A matriz de covariância $\covRLSk{k}$ é atualizada por
+    \begin{equation}
+      \label{eq:apend_rls_cov_upd}
+      \covRLSk{k} = \frac{1}{\lambdaForget}\left(\covRLSk{k-1} - \vet{k}_k\,\vet{p}_{\phi,k}\transp\right);
+    \end{equation}
+  \item O vetor de parâmetros $\thetaRLS_k$ obedece à recorrência
+    \begin{equation}
+      \label{eq:apend_rls_theta_upd}
+      \thetaRLS_k = \thetaRLS_{k-1} + \vet{k}_k\left(u_k - \phiRLS_k\transp\thetaRLS_{k-1}\right);
+    \end{equation}
+  \item A matriz $\covRLSk{k}$ permanece simétrica e estritamente definida positiva ($\covRLSk{k} = \covRLSk{k}\transp \succ \zeros$).
+\end{enumerate}
+\end{teorema}
+
+\begin{demonstracao}
+Demonstra-se por indução sobre $k \ge 1$ que $\mat{\Lambda}_k = \mat{\Lambda}_k\transp \succ \zeros$
+e deduzem-se explicitamente \eqref{eq:apend_rls_cov_upd} e \eqref{eq:apend_rls_theta_upd}.
+
+\textbf{Parte 1 (Simetria e positividade definida).}
+Para $k = 0$, tem-se $\mat{\Lambda}_0 = \covmat_0\inv$, que é simétrica e
+estritamente definida positiva por hipótese. Supondo $\mat{\Lambda}_{k-1} =
+\mat{\Lambda}_{k-1}\transp \succ \zeros$, verifica-se pela recorrência
+\eqref{eq:apend_rls_lambda_k} que $\mat{\Lambda}_k\transp = \lambdaForget
+\mat{\Lambda}_{k-1}\transp + (\phiRLS_k\phiRLS_k\transp)\transp = \lambdaForget
+\mat{\Lambda}_{k-1} + \phiRLS_k\phiRLS_k\transp = \mat{\Lambda}_k$. Além disso,
+para qualquer vetor não nulo $\vet{z} \in \R^n\setminus\{\zeros\}$:
+\[
+  \vet{z}\transp \mat{\Lambda}_k \vet{z}
+  = \lambdaForget \left(\vet{z}\transp \mat{\Lambda}_{k-1} \vet{z}\right)
+  + \left(\phiRLS_k\transp \vet{z}\right)^2 > 0,
+\]
+pois $\lambdaForget > 0$, $\vet{z}\transp \mat{\Lambda}_{k-1} \vet{z} > 0$ pela
+hipótese indutiva e $(\phiRLS_k\transp \vet{z})^2 \ge 0$. Logo, $\mat{\Lambda}_k
+\succ \zeros$ é invertível e sua inversa $\covRLSk{k} = \mat{\Lambda}_k\inv$
+também é simétrica e estritamente definida positiva, o que prova o item~3. Em
+particular, $\phiRLS_k\transp \covRLSk{k-1} \phiRLS_k \ge 0$ implica
+$\lambdaForget + \phiRLS_k\transp \vet{p}_{\phi,k} \ge \lambdaForget > 0$.
+
+\textbf{Parte 2 (Atualização da covariância).}
+Identificando $\mat{A} = \lambdaForget\mat{\Lambda}_{k-1} = \lambdaForget\covRLSk{k-1}\inv$
+e $\vet{u} = \vet{v} = \phiRLS_k$ em \eqref{eq:apend_rls_lambda_k}, tem-se
+$\mat{A}\inv = \lambdaForget\inv \covRLSk{k-1}$. Aplicando a fórmula
+\eqref{eq:apend_sm_posto_um} do \corref{sm-posto-um}:
+\begin{align*}
+  \covRLSk{k}
+  &= \left(\lambdaForget\mat{\Lambda}_{k-1} + \phiRLS_k\phiRLS_k\transp\right)\inv \\
+  &= \frac{1}{\lambdaForget}\covRLSk{k-1}
+   - \frac{\left(\frac{1}{\lambdaForget}\covRLSk{k-1}\right)\phiRLS_k\phiRLS_k\transp\left(\frac{1}{\lambdaForget}\covRLSk{k-1}\right)}
+          {1 + \phiRLS_k\transp\left(\frac{1}{\lambdaForget}\covRLSk{k-1}\right)\phiRLS_k}.
+\end{align*}
+Como $\covRLSk{k-1}$ é simétrica, vale $\phiRLS_k\transp \covRLSk{k-1} =
+(\covRLSk{k-1}\phiRLS_k)\transp = \vet{p}_{\phi,k}\transp$. Multiplicando o
+numerador e o denominador da fração por $\lambdaForget$:
+\[
+  \covRLSk{k}
+  = \frac{1}{\lambdaForget}\covRLSk{k-1}
+  - \frac{1}{\lambdaForget}\frac{\vet{p}_{\phi,k}\vet{p}_{\phi,k}\transp}{\lambdaForget + \phiRLS_k\transp\vet{p}_{\phi,k}}
+  = \frac{1}{\lambdaForget}\left(\covRLSk{k-1} - \vet{k}_k\,\vet{p}_{\phi,k}\transp\right),
+\]
+concluindo a dedução de \eqref{eq:apend_rls_cov_upd}.
+
+\textbf{Parte 3 (Identidade do ganho e atualização dos parâmetros).}
+Calcula-se primeiro o produto $\covRLSk{k}\phiRLS_k$ usando \eqref{eq:apend_rls_cov_upd}:
+\begin{align*}
+  \covRLSk{k}\phiRLS_k
+  &= \frac{1}{\lambdaForget}\left(\covRLSk{k-1}\phiRLS_k - \vet{k}_k\left(\vet{p}_{\phi,k}\transp\phiRLS_k\right)\right) \\
+  &= \frac{1}{\lambdaForget}\left(\vet{p}_{\phi,k} - \frac{\vet{p}_{\phi,k}\left(\phiRLS_k\transp\vet{p}_{\phi,k}\right)}{\lambdaForget + \phiRLS_k\transp\vet{p}_{\phi,k}}\right) \\
+  &= \frac{1}{\lambdaForget}\,\vet{p}_{\phi,k}\left(\frac{\lambdaForget + \phiRLS_k\transp\vet{p}_{\phi,k} - \phiRLS_k\transp\vet{p}_{\phi,k}}{\lambdaForget + \phiRLS_k\transp\vet{p}_{\phi,k}}\right)
+   = \frac{\vet{p}_{\phi,k}}{\lambdaForget + \phiRLS_k\transp\vet{p}_{\phi,k}}
+   = \vet{k}_k.
+\end{align*}
+Em seguida, da definição de inversa $\covRLSk{k}\mat{\Lambda}_k = \identidade{n}$
+combinada a \eqref{eq:apend_rls_lambda_k}, tem-se:
+\[
+  \covRLSk{k}\left(\lambdaForget\mat{\Lambda}_{k-1} + \phiRLS_k\phiRLS_k\transp\right) = \identidade{n}
+  \quad\Longrightarrow\quad
+  \lambdaForget\,\covRLSk{k}\mat{\Lambda}_{k-1}
+  = \identidade{n} - \left(\covRLSk{k}\phiRLS_k\right)\phiRLS_k\transp
+  = \identidade{n} - \vet{k}_k\phiRLS_k\transp.
+\]
+Substituindo \eqref{eq:apend_rls_b_k} e $\vet{b}_{k-1} = \mat{\Lambda}_{k-1}\thetaRLS_{k-1}$
+na solução das equações normais \eqref{eq:apend_rls_normais}:
+\begin{align*}
+  \thetaRLS_k
+  &= \covRLSk{k}\vet{b}_k
+   = \covRLSk{k}\left(\lambdaForget\mat{\Lambda}_{k-1}\thetaRLS_{k-1} + \phiRLS_k u_k\right) \\
+  &= \left(\lambdaForget\,\covRLSk{k}\mat{\Lambda}_{k-1}\right)\thetaRLS_{k-1} + \left(\covRLSk{k}\phiRLS_k\right)u_k \\
+  &= \left(\identidade{n} - \vet{k}_k\phiRLS_k\transp\right)\thetaRLS_{k-1} + \vet{k}_k u_k \\
+  &= \thetaRLS_{k-1} + \vet{k}_k\left(u_k - \phiRLS_k\transp\thetaRLS_{k-1}\right),
+\end{align*}
+demonstrando \eqref{eq:apend_rls_theta_upd}.
+\end{demonstracao}
+
+\paragraph{Conexão com o firmware (\texttt{ml\_adaptive.c}).}
+Em aritmética finita \texttt{float32} e na ausência de excitação persistente
+prolongada (por exemplo, velocidades constantes durante longos corredores), a
+divisão por $\lambdaForget = \num{0,995}$ poderia causar crescimento exponencial
+dos elementos diagonais de $\covRLS$ (\textit{covariance windup}). Por esse
+motivo, a rotina \texttt{prv\_rls\_step} impõe três salvaguardas consistentes
+com o \teoref{rls-recursivo}: (a) bloqueio de atualização quando
+$\absval{v_k} \le \SI{30,0}{\milli\metre\per\second}$,
+$\absval{u_k} \notin (\num{0,03},\, \num{0,95})$ ou durante escorregamento;
+(b) projeção dos parâmetros nos intervalos físicos seguros em caixa fechada; e
+(c) simetrização estrita do triângulo superior para o inferior acompanhada de
+saturação diagonal nos limites $[p_{\min,i},\, p_{\max,i}]$.
+
+% ==============================================================================
+\section{Derivação por Mínimos Quadrados do Filtro Derivador Savitzky--Golay de 5 Pontos}
+\label{sec:apend_savitzky_golay}
+% ==============================================================================
+
+A estimação da aceleração angular de guinada $\alphaz = \dot{\omega}_z$ é
+empregada em dois pontos centrais do \texttt{mm\_kinematics}: na translação de
+corpo rígido das acelerações da IMU para o centro do eixo das rodas em
+\texttt{state\_estimator.c} e na identificação do braço de alavanca
+$\vetrIMU = [r_x,\, r_y,\, 0]\transp$ na Fase~3 de \texttt{imu\_auto\_calib.c}.
+Em lugar de utilizar diferenças finitas simples, que amplificam o ruído de alta
+frequência do giroscópio \texttt{LSM6DS3} ($\SI{400}{\hertz}$), o firmware
+aplica o filtro derivador polinomial de Savitzky--Golay de \num{5} pontos.
+
+\subsection{Formulações Polinomial e Matricial por Mínimos Quadrados}
+
+Considere uma janela deslizante de \num{5} amostras consecutivas da velocidade
+angular $\omega_{z}$ adquiridas em instantes aproximadamente equidistantes
+$t_n = t_0 + n\,\Delta t$, indexados pela coordenada adimensional discreta
+$n \in \{-2,\, -1,\, 0,\, +1,\, +2\}$, onde $\Delta t$ corresponde ao passo
+médio da janela (\texttt{dt\_avg} no código C17). Seja o vetor de medições:
+\begin{equation}
+  \label{eq:apend_sg_y}
+  \vet{y} = \begin{bmatrix}
+    y_{-2} & y_{-1} & y_0 & y_1 & y_2
+  \end{bmatrix}\transp \in \R^5,
+\end{equation}
+no qual $y_n = \omega_z(t_0 + n\,\Delta t)$. Aproxima-se localmente o sinal por
+um polinômio de grau $p = 2$:
+\begin{equation}
+  \label{eq:apend_sg_poli}
+  q(n) = c_0 + c_1 n + c_2 n^2, \qquad \vet{c} = \begin{bmatrix} c_0 & c_1 & c_2 \end{bmatrix}\transp \in \R^3.
+\end{equation}
+
+\begin{teorema}{Coeficientes do Derivador Savitzky--Golay Quadrático de 5 Pontos}{sg-5pts}
+O polinômio quadrático $q(n) = c_0 + c_1 n + c_2 n^2$ que minimiza o erro
+quadrático $\norma{\vet{y} - \mat{J}\vet{c}}_2^2$ sobre os nós
+$n \in \{-2,\, -1,\, 0,\, +1,\, +2\}$ possui derivada temporal no ponto central
+$t_0$ ($n = 0$) dada exatamente por:
+\begin{equation}
+  \label{eq:apend_sg_formula}
+  \hat{\alpha}_z(t_0)
+  = \left.\frac{\mathrm{d}q}{\mathrm{d}t}\right|_{t=t_0}
+  = \frac{-2\,y_{-2} - y_{-1} + y_{1} + 2\,y_{2}}{10\,\Delta t}.
+\end{equation}
+\end{teorema}
+
+\begin{demonstracao}
+Avaliando $q(n) = c_0 + c_1 n + c_2 n^2$ em cada nó $n \in \{-2, -1, 0, 1, 2\}$,
+constrói-se a matriz de Vandermonde $\mat{J} \in \R^{5\times 3}$ tal que
+$\mat{J}\vet{c} = [q(-2),\, q(-1),\, q(0),\, q(1),\, q(2)]\transp$:
+\[
+  \mat{J} = \begin{bmatrix}
+    1 & -2 & 4 \\
+    1 & -1 & 1 \\
+    1 &  0 & 0 \\
+    1 &  1 & 1 \\
+    1 &  2 & 4
+  \end{bmatrix}.
+\]
+O problema de mínimos quadrados ordinários $\min_{\vet{c} \in \R^3}
+\frac{1}{2}\norma{\vet{y} - \mat{J}\vet{c}}_2^2$ conduz às equações normais
+$\left(\mat{J}\transp\mat{J}\right)\vet{c} = \mat{J}\transp\vet{y}$.
+Calculando explicitamente cada entrada do produto simétrico $\mat{J}\transp\mat{J}$:
+\begin{align*}
+  (\mat{J}\transp\mat{J})_{00} &= 1 + 1 + 1 + 1 + 1 = 5, \\
+  (\mat{J}\transp\mat{J})_{01} &= (-2) + (-1) + 0 + 1 + 2 = 0, \\
+  (\mat{J}\transp\mat{J})_{02} &= 4 + 1 + 0 + 1 + 4 = 10, \\
+  (\mat{J}\transp\mat{J})_{11} &= (-2)^2 + (-1)^2 + 0^2 + 1^2 + 2^2 = 10, \\
+  (\mat{J}\transp\mat{J})_{12} &= (-2)\cdot 4 + (-1)\cdot 1 + 0 + 1\cdot 1 + 2\cdot 4 = 0, \\
+  (\mat{J}\transp\mat{J})_{22} &= 4^2 + 1^2 + 0^2 + 1^2 + 4^2 = 34,
+\end{align*}
+donde resulta a matriz bloco-diagonal simétrica:
+\begin{equation}
+  \label{eq:apend_sg_jtj}
+  \mat{J}\transp\mat{J} = \begin{bmatrix}
+    5  &  0 & 10 \\
+    0  & 10 &  0 \\
+    10 &  0 & 34
+  \end{bmatrix}.
+\end{equation}
+Seu determinante é $\detmat{\mat{J}\transp\mat{J}} = 10\cdot(5\cdot 34 - 10^2)
+= 10\cdot 70 = 700 \neq 0$, assegurando invertibilidade única. Invertendo o
+bloco $2\times 2$ formado pelos índices $\{0, 2\}$ e o escalar central de
+índice $\{1\}$:
+\[
+  \begin{bmatrix} 5 & 10 \\ 10 & 34 \end{bmatrix}\inv
+  = \frac{1}{70}\begin{bmatrix} 34 & -10 \\ -10 & 5 \end{bmatrix}
+  = \begin{bmatrix} \frac{17}{35} & -\frac{1}{7} \\[4pt] -\frac{1}{7} & \frac{1}{14} \end{bmatrix},
+  \qquad
+  (10)\inv = \frac{1}{10}.
+\]
+Portanto, a matriz inversa completa é:
+\begin{equation}
+  \label{eq:apend_sg_inv}
+  \left(\mat{J}\transp\mat{J}\right)\inv = \begin{bmatrix}
+    \frac{17}{35} & 0 & -\frac{1}{7} \\[4pt]
+    0 & \frac{1}{10} & 0 \\[4pt]
+    -\frac{1}{7} & 0 & \frac{1}{14}
+  \end{bmatrix}.
+\end{equation}
+Como a segunda linha de $\left(\mat{J}\transp\mat{J}\right)\inv$ possui
+entradas nulas fora da diagonal principal devido à paridade simétrica do
+intervalo $[-2,\, +2]$, o coeficiente linear $c_1$ desacopla-se inteiramente de
+$c_0$ e $c_2$:
+\[
+  c_1 = \begin{bmatrix} 0 & \frac{1}{10} & 0 \end{bmatrix} \mat{J}\transp\vet{y}
+      = \frac{1}{10}\begin{bmatrix} -2 & -1 & 0 & 1 & 2 \end{bmatrix}\vet{y}
+      = \frac{-2\,y_{-2} - y_{-1} + y_{1} + 2\,y_{2}}{10}.
+\]
+Por fim, pela regra da cadeia entre a variável contínua $t = t_0 + n\,\Delta t$
+(isto é, $\frac{\mathrm{d}n}{\mathrm{d}t} = \frac{1}{\Delta t}$) e o polinômio
+$q(n)$ avaliado em $n = 0$:
+\[
+  \hat{\alpha}_z(t_0)
+  = \left.\frac{\mathrm{d}q}{\mathrm{d}n}\right|_{n=0}\frac{\mathrm{d}n}{\mathrm{d}t}
+  = \frac{\left.\left(c_1 + 2 c_2 n\right)\right|_{n=0}}{\Delta t}
+  = \frac{c_1}{\Delta t}
+  = \frac{-2\,y_{-2} - y_{-1} + y_{1} + 2\,y_{2}}{10\,\Delta t},
+\]
+provando integralmente \eqref{eq:apend_sg_formula}.
+\end{demonstracao}
+
+\subsection{Resposta em Frequência, Precisão Polinomial e Atraso de Grupo}
+
+A transformação linear definida por \eqref{eq:apend_sg_formula} corresponde a um
+filtro FIR antissimétrico. Quando aplicada de forma causal à amostra mais
+recente $y_k = \omega_z[k]$ (com $y_{-2},\dots,y_{2}$ mapeados ao histórico
+\texttt{s\_wz\_sg[0..4]}), a saída estima a derivada exatamente no instante
+central $k - 2$:
+\begin{equation}
+  \label{eq:apend_sg_causal}
+  \hat{\alpha}_z[k-2]
+  = \frac{-2\,\omega_z[k-4] - \omega_z[k-3] + \omega_z[k-1] + 2\,\omega_z[k]}{10\,\Delta t}.
+\end{equation}
+Substituindo $\omega_z(t) = e^{j\Omega t}$ na versão centrada não causal
+(atraso de grupo nulo em relação a $n=0$), a resposta em frequência de
+\eqref{eq:apend_sg_formula} vale:
+\begin{align}
+  H_{\mathrm{SG}}(e^{j\Omega\Delta t})
+  &= \frac{-2 e^{-j 2\Omega\Delta t} - e^{-j\Omega\Delta t} + e^{j\Omega\Delta t} + 2 e^{j 2\Omega\Delta t}}{10\,\Delta t} \nonumber\\
+  &= \frac{j}{5\,\Delta t}\Bigl[\sin(\Omega\Delta t) + 2\sin(2\Omega\Delta t)\Bigr].
+  \label{eq:apend_sg_dtft}
+\end{align}
+Expandindo em série de Maclaurin para baixas frequências ($\Omega\Delta t \ll 1$):
+\begin{align*}
+  \sin(\Omega\Delta t) + 2\sin(2\Omega\Delta t)
+  &= 5\,\Omega\Delta t - \frac{17}{6}(\Omega\Delta t)^3 + \mathcal{O}\!\left((\Omega\Delta t)^5\right) \\
+  &\Longrightarrow\quad
+  H_{\mathrm{SG}}(e^{j\Omega\Delta t})
+  = j\Omega\left[1 - \frac{17}{30}(\Omega\Delta t)^2 + \cdots\right].
+\end{align*}
+\begin{proposicao}{Propriedades Espectrais do Derivador Savitzky--Golay de 5 Pontos}{sg-espectro}
+Para a função de transferência discreta \eqref{eq:apend_sg_dtft}, verificam-se
+as três propriedades analíticas a seguir:
+\begin{enumerate}
+  \item \textbf{Consistência diferencial e precisão de segunda ordem:}
+    $H_{\mathrm{SG}}(e^{j\Omega\Delta t}) = j\Omega\left[1 - \frac{17}{30}(\Omega\Delta t)^2 + \mathcal{O}((\Omega\Delta t)^4)\right]$,
+    com exatidão algébrica para qualquer polinômio de grau $\le 2$;
+  \item \textbf{Rejeição na frequência de Nyquist:}
+    $H_{\mathrm{SG}}(e^{j\pi}) = \frac{j}{5\Delta t}[\sin(\pi) + 2\sin(2\pi)] = 0$,
+    suprimindo integralmente oscilações na metade da taxa de amostragem;
+  \item \textbf{Atraso de grupo constante:}
+    na implementação causal em tempo real (\texttt{state\_estimator.c}), o
+    atraso em relação à amostra corrente $k$ é fixo e igual a $2\,\Delta t \approx
+    \SI{5,0}{\milli\second}$ a \SI{400}{\hertz}, ao passo que na Fase~3 de
+    \texttt{imu\_auto\_calib.c} o alinhamento no índice central \texttt{[2]}
+    anula a defasagem relativa entre $\omega_z$, $\alpha_z$ e $\accelBody$.
+\end{enumerate}
+\end{proposicao}
+
+% ==============================================================================
+\section{Forma Estabilizada de Joseph no Filtro de Kalman Estendido (EKF)}
+\label{sec:apend_joseph_ekf}
+% ==============================================================================
+
+No estimador de estado de \num{6} estados (\texttt{state\_estimator.c}, função
+\texttt{prv\_ekf\_\allowbreak update\_\allowbreak scalar\_\allowbreak joseph}), a covariância $\covEKF \in \R^{6\times 6}$
+é atualizada sequencialmente para observações escalares do giroscópio Z,
+velocidades lineares e angulares dos encoders, posição lateral por paredes,
+inclinação espacial e detecção longitudinal de bordas. Em processadores de
+precisão simples (\texttt{float32}), a equação clássica reduzida
+$\covEKF_{k|k}^{\mathrm{red}} = \left(\ident - \kalmanK\jacobH\right)\covEKF_{k|k-1}$
+pode perder simetria e gerar autovalores negativos devido ao cancelamento
+catastrófico em subtrações numéricas. A implementação do \textit{MicroRato}
+emprega a forma estabilizada de Joseph.
+
+\subsection{Equivalência Algébrica Exata com a Forma Reduzida}
+
+Sejam $\covEKF^{-} = \covEKF_{k|k-1} \in \R^{n\times n}$ a matriz de covariância
+predita (simétrica e semidefinida positiva), $\jacobH \in \R^{m\times n}$ a
+matriz jacobiana de medição e $\measR \in \R^{m\times m}$ a covariância do
+ruído de medição (simétrica e estritamente definida positiva). Define-se a
+matriz de covariância da inovação:
+\begin{equation}
+  \label{eq:apend_ekf_S}
+  \mat{S} = \jacobH \covEKF^{-} \jacobH\transp + \measR,
+\end{equation}
+que é simétrica e estritamente definida positiva (pois $\covEKF^{-} \succeq \zeros$
+implica $\jacobH \covEKF^{-} \jacobH\transp \succeq \zeros$ e $\measR \succ \zeros$),
+logo invertível. O ganho ótimo de Kalman em variância mínima vale:
+\begin{equation}
+  \label{eq:apend_ekf_K}
+  \kalmanK^{\star} = \covEKF^{-} \jacobH\transp \mat{S}\inv.
+\end{equation}
+
+\begin{definicao}{Forma Estabilizada de Joseph da Covariância Posterior}{joseph-def}
+Dada uma matriz de covariância predita $\covEKF^{-} = (\covEKF^{-})\transp \succeq \zeros$
+em $\R^{n\times n}$, uma jacobiana de medição $\jacobH \in \R^{m\times n}$, uma
+matriz de ruído de medição $\measR = \measR\transp \succ \zeros$ em $\R^{m\times m}$
+e uma matriz de ganho arbitrária $\kalmanK \in \R^{n\times m}$, denomina-se
+\emph{atualização na forma estabilizada de Joseph} o operador matricial:
+\begin{equation}
+  \label{eq:apend_joseph_def}
+  \mathcal{J}(\kalmanK)
+  = \left(\ident - \kalmanK\jacobH\right)\covEKF^{-}\left(\ident - \kalmanK\jacobH\right)\transp
+  + \kalmanK\measR\kalmanK\transp.
+\end{equation}
+\end{definicao}
+
+\begin{teorema}{Identidade Algébrica e Propriedades da Forma de Joseph}{joseph-ekf}
+Assumindo $\covEKF^{-} = (\covEKF^{-})\transp \succeq \zeros$ e $\measR = \measR\transp \succ \zeros$,
+o operador $\mathcal{J}(\kalmanK)$ da \defref{joseph-def} satisfaz quatro propriedades
+fundamentais para qualquer $\kalmanK \in \R^{n\times m}$:
+\begin{enumerate}
+  \item \textbf{Simetria incondicional:} $\mathcal{J}(\kalmanK)\transp = \mathcal{J}(\kalmanK)$ para todo $\kalmanK \in \R^{n\times m}$;
+  \item \textbf{Semidefinidez positiva incondicional:} $\mathcal{J}(\kalmanK) \succeq \zeros$ para todo $\kalmanK \in \R^{n\times m}$; além disso, se $\covEKF^{-} \succ \zeros$, então $\mathcal{J}(\kalmanK) \succ \zeros$ estritamente;
+  \item \textbf{Equivalência exata no ganho ótimo:} $\mathcal{J}(\kalmanK^{\star}) = \left(\ident - \kalmanK^{\star}\jacobH\right)\covEKF^{-}$;
+  \item \textbf{Insensibilidade de primeira ordem a perturbações em $\kalmanK$:} para $\kalmanK = \kalmanK^{\star} + \delta\kalmanK$, vale $\mathcal{J}(\kalmanK^{\star} + \delta\kalmanK) = \mathcal{J}(\kalmanK^{\star}) + \delta\kalmanK\,\mat{S}\,\delta\kalmanK\transp$, isto é, o erro de primeira ordem é identicamente nulo.
+\end{enumerate}
+\end{teorema}
+
+\begin{demonstracao}
+Demonstram-se os quatro itens sequencialmente, sem omissão de termos.
+
+\textbf{Prova do item 1 (Simetria).}
+Aplicando a transposição matricial a \eqref{eq:apend_joseph_def} e utilizando
+$(\mat{A}\mat{B}\mat{C})\transp = \mat{C}\transp\mat{B}\transp\mat{A}\transp$:
+\begin{align*}
+  \left[\mathcal{J}(\kalmanK)\right]\transp
+  &= \left[\left(\ident - \kalmanK\jacobH\right)\covEKF^{-}\left(\ident - \kalmanK\jacobH\right)\transp\right]\transp
+   + \left[\kalmanK\measR\kalmanK\transp\right]\transp \\
+  &= \left(\ident - \kalmanK\jacobH\right)\left(\covEKF^{-}\right)\transp\left(\ident - \kalmanK\jacobH\right)\transp
+   + \kalmanK\measR\transp\kalmanK\transp.
+\end{align*}
+Como $(\covEKF^{-})\transp = \covEKF^{-}$ e $\measR\transp = \measR$, segue
+imediatamente $\left[\mathcal{J}(\kalmanK)\right]\transp = \mathcal{J}(\kalmanK)$.
+
+\textbf{Prova do item 2 (Semidefinidez e definidez positiva).}
+Seja $\vet{z} \in \R^n$ um vetor arbitrário. Calculando a forma quadrática
+$\vet{z}\transp \mathcal{J}(\kalmanK) \vet{z}$:
+\begin{align}
+  \vet{z}\transp \mathcal{J}(\kalmanK) \vet{z}
+  &= \vet{z}\transp\left(\ident - \kalmanK\jacobH\right)\covEKF^{-}\left(\ident - \kalmanK\jacobH\right)\transp\vet{z}
+   + \vet{z}\transp\kalmanK\measR\kalmanK\transp\vet{z} \nonumber\\
+  &= \vet{y}_1\transp \covEKF^{-} \vet{y}_1 + \vet{y}_2\transp \measR \vet{y}_2,
+  \label{eq:apend_joseph_quad}
+\end{align}
+onde se definem $\vet{y}_1 = \left(\ident - \kalmanK\jacobH\right)\transp\vet{z} \in \R^n$
+e $\vet{y}_2 = \kalmanK\transp\vet{z} \in \R^m$. Como $\covEKF^{-} \succeq \zeros$
+e $\measR \succ \zeros$, ambas as parcelas de \eqref{eq:apend_joseph_quad} são
+não negativas, garantindo $\vet{z}\transp \mathcal{J}(\kalmanK) \vet{z} \ge 0$
+para todo $\vet{z} \in \R^n$, ou seja, $\mathcal{J}(\kalmanK) \succeq \zeros$.
+
+Suponha agora que $\covEKF^{-} \succ \zeros$ estritamente. Se existisse
+$\vet{z} \in \R^n$ tal que $\vet{z}\transp \mathcal{J}(\kalmanK) \vet{z} = 0$,
+então a soma de dois termos não negativos obrigaria $\vet{y}_1\transp \covEKF^{-} \vet{y}_1 = 0$
+e $\vet{y}_2\transp \measR \vet{y}_2 = 0$. Pela definidez positiva estrita de
+$\covEKF^{-}$ e $\measR$, concluir-se-ia $\vet{y}_1 = \zeros$ e $\vet{y}_2 = \zeros$.
+Contudo, observe a identidade:
+\[
+  \vet{y}_1 + \jacobH\transp \vet{y}_2
+  = \left(\ident - \jacobH\transp\kalmanK\transp\right)\vet{z} + \jacobH\transp\kalmanK\transp\vet{z}
+  = \vet{z}.
+\]
+Logo, $\vet{y}_1 = \zeros$ e $\vet{y}_2 = \zeros$ forçam $\vet{z} = \zeros$.
+Portanto, para todo $\vet{z} \neq \zeros$, tem-se $\vet{z}\transp \mathcal{J}(\kalmanK) \vet{z} > 0$,
+provando que $\mathcal{J}(\kalmanK) \succ \zeros$ estritamente, independentemente
+de quão subótimo seja $\kalmanK$.
+
+\textbf{Prova do item 3 (Equivalência no ganho ótimo).}
+Expandindo todos os produtos de \eqref{eq:apend_joseph_def} para uma matriz
+$\kalmanK$ genérica e usando $(\ident - \kalmanK\jacobH)\transp = \ident - \jacobH\transp\kalmanK\transp$:
+\begin{align}
+  \mathcal{J}(\kalmanK)
+  &= \left(\covEKF^{-} - \kalmanK\jacobH\covEKF^{-}\right)\left(\ident - \jacobH\transp\kalmanK\transp\right)
+   + \kalmanK\measR\kalmanK\transp \nonumber\\
+  &= \covEKF^{-} - \covEKF^{-}\jacobH\transp\kalmanK\transp - \kalmanK\jacobH\covEKF^{-}
+   + \kalmanK\jacobH\covEKF^{-}\jacobH\transp\kalmanK\transp + \kalmanK\measR\kalmanK\transp \nonumber\\
+  &= \left(\ident - \kalmanK\jacobH\right)\covEKF^{-}
+   - \covEKF^{-}\jacobH\transp\kalmanK\transp
+   + \kalmanK\left(\jacobH\covEKF^{-}\jacobH\transp + \measR\right)\kalmanK\transp \nonumber\\
+  &= \left(\ident - \kalmanK\jacobH\right)\covEKF^{-}
+   + \left(\kalmanK\mat{S} - \covEKF^{-}\jacobH\transp\right)\kalmanK\transp.
+  \label{eq:apend_joseph_expansao}
+\end{align}
+Substituindo $\kalmanK = \kalmanK^{\star} = \covEKF^{-}\jacobH\transp\mat{S}\inv$
+em \eqref{eq:apend_joseph_expansao}, obtém-se $\kalmanK^{\star}\mat{S} =
+\covEKF^{-}\jacobH\transp\mat{S}\inv\mat{S} = \covEKF^{-}\jacobH\transp$.
+Logo, o segundo termo anula-se identicamente:
+\[
+  \mathcal{J}(\kalmanK^{\star})
+  = \left(\ident - \kalmanK^{\star}\jacobH\right)\covEKF^{-}
+  + \left(\covEKF^{-}\jacobH\transp - \covEKF^{-}\jacobH\transp\right)(\kalmanK^{\star})\transp
+  = \left(\ident - \kalmanK^{\star}\jacobH\right)\covEKF^{-}.
+\]
+
+\textbf{Prova do item 4 (Estabilidade de primeira ordem).}
+Escreve-se a forma de Joseph em termos do desvio $\kalmanK - \kalmanK^{\star}$.
+Como $\covEKF^{-}\jacobH\transp = \kalmanK^{\star}\mat{S}$ e $\mat{S} = \mat{S}\transp$,
+a expressão \eqref{eq:apend_joseph_expansao} reescreve-se como:
+\begin{align*}
+  \mathcal{J}(\kalmanK)
+  &= \covEKF^{-} - \kalmanK^{\star}\mat{S}\kalmanK\transp - \kalmanK\mat{S}(\kalmanK^{\star})\transp + \kalmanK\mat{S}\kalmanK\transp \\
+  &= \covEKF^{-} - \kalmanK^{\star}\mat{S}(\kalmanK^{\star})\transp
+   + \kalmanK^{\star}\mat{S}(\kalmanK^{\star})\transp
+   - \kalmanK^{\star}\mat{S}\kalmanK\transp - \kalmanK\mat{S}(\kalmanK^{\star})\transp + \kalmanK\mat{S}\kalmanK\transp \\
+  &= \left(\covEKF^{-} - \kalmanK^{\star}\mat{S}(\kalmanK^{\star})\transp\right)
+   + \left(\kalmanK - \kalmanK^{\star}\right)\mat{S}\left(\kalmanK - \kalmanK^{\star}\right)\transp.
+\end{align*}
+Avaliando o primeiro parêntese com $\kalmanK^{\star}\mat{S} = \covEKF^{-}\jacobH\transp$
+e a simetria de $\covEKF^{-}$:
+\[
+  \covEKF^{-} - \kalmanK^{\star}\mat{S}(\kalmanK^{\star})\transp
+  = \covEKF^{-} - \left(\covEKF^{-}\jacobH\transp\right)(\kalmanK^{\star})\transp
+  = \covEKF^{-} - \left(\kalmanK^{\star}\jacobH\covEKF^{-}\right)\transp
+  = \left(\ident - \kalmanK^{\star}\jacobH\right)\covEKF^{-}
+  = \mathcal{J}(\kalmanK^{\star}),
+\]
+onde a penúltima igualdade decorre do fato de $\mathcal{J}(\kalmanK^{\star})$
+ser simétrica pelo item~1. Substituindo $\kalmanK = \kalmanK^{\star} + \delta\kalmanK$
+obtém-se finalmente:
+\begin{equation}
+  \label{eq:apend_joseph_perturb}
+  \mathcal{J}(\kalmanK^{\star} + \delta\kalmanK)
+  = \mathcal{J}(\kalmanK^{\star}) + \delta\kalmanK\,\mat{S}\,\delta\kalmanK\transp.
+\end{equation}
+Portanto, erros de arredondamento de ordem $\mathcal{O}(\epsilon_{\mathrm{mach}})$
+no cálculo de $\kalmanK$ afetam a covariância atualizada apenas em segunda ordem
+$\mathcal{O}(\epsilon_{\mathrm{mach}}^2)$, preservando simetria e positividade
+definida sem deriva numérica. Em contraste, na forma reduzida
+$\left(\ident - \kalmanK\jacobH\right)\covEKF^{-}$, o erro vale
+$-\delta\kalmanK\,\jacobH\covEKF^{-}$, termo de primeira ordem que em geral não
+é simétrico.
+\end{demonstracao}
+
+\subsection{Especialização Escalar no Firmware (\texttt{state\_estimator.c})}
+
+Quando cada sensor atualiza o EKF individualmente ($m = 1$), a matriz
+$\jacobH$ reduz-se a um vetor linha $\vet{h}\transp \in \R^{1\times 6}$ e $\measR$
+a um escalar positivo $R > 0$. A variância escalar da inovação resulta em:
+\begin{equation}
+  \label{eq:apend_joseph_escalar}
+  \innovCov = R + \sum_{i=0}^{5} h_i \left(\sum_{j=0}^{5} P_{ij}^{-} h_j\right) > 0, \qquad
+  \vet{k} = \frac{1}{\innovCov}\,\covEKF^{-}\vet{h} \in \R^6.
+\end{equation}
+Definindo a matriz auxiliar $\mat{A} = \identidade{6} - \vet{k}\vet{h}\transp$,
+isto é, $A_{ij} = \delta_{ij} - k_i h_j$, a rotina
+\texttt{prv\_ekf\_\allowbreak update\_\allowbreak scalar\_\allowbreak joseph}
+calcula $\mat{A}\covEKF^{-}$ e compõe diretamente cada elemento do triângulo
+superior ($j \ge i$):
+\begin{equation}
+  \label{eq:apend_joseph_elem}
+  P_{ij}^{+} = k_i R k_j + \sum_{c=0}^{5} \left(\mat{A}\covEKF^{-}\right)_{ic} A_{jc}, \qquad
+  P_{ji}^{+} = P_{ij}^{+},
+\end{equation}
+aplicando o piso diagonal $\max(P_{ii}^{+},\, 10^{-7})$ para impedir colapso
+numérico completo de variância e bloqueio de inovações subsequentes, conforme
+sintetizado no \algref{ekf-joseph-escalar}.
+
+\begin{algoritmo}{Atualização Escalar Estabilizada de Joseph no EKF ($6\times 6$)}{ekf-joseph-escalar}
+\textbf{Entrada:} estado $\stateEKF \in \R^6$, covariância $\covEKF \in \R^{6\times 6}$, inovação $\innov \in \R$, linha $\vet{h} \in \R^6$ e variância $R > 0$.\\
+\textbf{Saída:} estado e covariância atualizados mantendo simetria estrita e $\covEKF \succ \zeros$.
+\begin{enumerate}
+  \item Calcular $(\covEKF\vet{h})_i \gets \sum_{j=0}^{5} P_{ij} h_j$ para $i=0,\dots,5$ e $\innovCov \gets R + \sum_{i=0}^{5} h_i (\covEKF\vet{h})_i$.
+  \item Se $\innovCov \le 10^{-9}$ ou não finito, interromper atualização.
+  \item Obter $\vet{k} \gets \innovCov\inv (\covEKF\vet{h})$ e atualizar $\stateEKF \gets \stateEKF + \vet{k}\,\innov$, normalizando $\theta \gets \wrappifn{\theta}$.
+  \item Montar $\mat{A} \gets \identidade{6} - \vet{k}\vet{h}\transp$ e o produto intermediário $\mat{M} \gets \mat{A}\covEKF$.
+  \item Para $i = 0,\dots,5$ e $j = i,\dots,5$: computar $P_{ij}^{+} \gets k_i R k_j + \sum_{c=0}^{5} M_{ic} A_{jc}$, impor $P_{ii}^{+} \gets \max(P_{ii}^{+},\, 10^{-7})$ e espelhar $P_{ji}^{+} \gets P_{ij}^{+}$.
+\end{enumerate}
+\end{algoritmo}
