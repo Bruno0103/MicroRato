@@ -74,6 +74,13 @@ esp_err_t storage_nvs_save_maze(const maze_map_t *maze);
 esp_err_t storage_nvs_load_maze(maze_map_t *out_maze);
 
 /**
+ * @brief Remove da NVS o bloco de calibração (`calib_v2`) salvo anteriormente.
+ * @note Caso não exista calibração persistida (`ESP_ERR_NVS_NOT_FOUND`), retorna `ESP_OK`.
+ * @return `ESP_OK` em sucesso, ou código de erro NVS.
+ */
+esp_err_t storage_nvs_erase_calib(void);
+
+/**
  * @brief Remove da NVS o mapa do labirinto salvo anteriormente.
  * @note Se não houver mapa salvo (`ESP_ERR_NVS_NOT_FOUND`), retorna `ESP_OK`.
  * @return `ESP_OK` em sucesso, ou código de erro NVS.

@@ -14,37 +14,52 @@ Este tratado apresenta a fundamentação teórico-matemática, o projeto de
 hardware, a modelagem dinâmica e a arquitetura de software embarcado em tempo
 real do robô autônomo Micromouse \textit{MicroRato}, concebido para disputar o
 X Torneio Universitário de Robótica (X TUR 2026) na Universidade Federal de
-Uberlândia (UFU). Sob dimensões compactas de \SI{108}{\milli\metre} por
-\SI{118}{\milli\metre}, abaixo do limite regulamentar de \SI{160}{\milli\metre},
-o sistema integra o módulo dual-core \texttt{ESP32-WROVER-E} a
-\SI{240}{\mega\hertz}, unidade inercial de seis eixos \texttt{LSM6DS3} a
-\SI{400}{\hertz}, três sensores ópticos infravermelhos \texttt{APDS-9960} a
-\SI{200}{\hertz} com multiplexação dinâmica de linha de dados via matriz GPIO
-no barramento \texttt{I2C1}, driver dual ponte-H \texttt{DRV8833} em modulação
-\textit{Slow Decay} a \SI{25}{\kilo\hertz} e decodificação em quadratura
-$4\times$ pelos contadores de pulso por hardware (\texttt{PCNT}) em
-\SI{1000}{\hertz}. O firmware, estruturado em \num{16} componentes modulares
-(\texttt{mm\_*}) distribuídos em \num{10} tarefas sobre \texttt{ESP-IDF
-v6.1.0} e \texttt{FreeRTOS} SMP sem alocação dinâmica em laços críticos,
-ocupa \SI{364604}{\byte} em imagem e \SI{45,15}{\percent} da memória DRAM
-interna estática, com escalonamento analisado por RMS/RTA. Do ponto de vista
-algorítmico, formalizam-se quatro pilares integrados: (i) autocalibração
-autônoma em quatro fases envolvendo estatística online de Welford,
-ortonormalização em $\SOthree$, estimação por mínimos quadrados ordinários do
-braço de alavanca inercial e ajuste não linear de curvas ópticas via
-Gauss--Newton com amortecimento Levenberg--Marquardt; (ii) Filtro de Kalman
-Estendido de seis estados em \SI{1000}{\hertz} com integração pelo método do
-ponto médio (RK2), atualização estabilizada de Joseph, filtro derivador
-Savitzky--Golay de cinco pontos e análise no domínio espacial com passo
-$\Delta s = \SI{2,0}{\milli\metre}$ para rejeição de escorregamento e detecção
-de bordas; (iii) controle em cascata com identificação online por Mínimos
-Quadrados Recursivos (RLS $3\times 3$, $\lambda = \num{0,995}$ a
-\SI{100}{\hertz}), escalonamento Fuzzy-PID de nove regras Sugeno e estimador de
-atrito pneu-piso; e (iv) mapeamento topológico Bayesiano em \textit{log-odds}
-com resolução automática de quiralidade e compensação de desvios construtivos
-de até \SI{\pm 30,0}{\milli\metre}, acoplado à busca por \textit{Flood Fill} e
-Dijkstra/A* em grafo de \num{1024} estados e compilação de trajetórias contínuas
-com clotoides, cortes diagonais e perfilamento ótimo \textit{Forward--Backward}.
+Uberlândia (UFU). Sob envoltória assimétrica de \SI{136,2}{\milli\metre} de
+largura por \SI{103,1}{\milli\metre} de comprimento, abaixo do limite
+regulamentar de \SI{160,0}{\milli\metre}, o sistema integra o módulo dual-core
+\texttt{ESP32-WROVER-E} a \SI{240}{\mega\hertz}, unidade inercial de seis eixos
+\texttt{LSM6DS3} a \SI{400}{\hertz} montada verticalmente, três sensores ópticos
+infravermelhos \texttt{APDS-9960} a \SI{200}{\hertz} com multiplexação dinâmica
+de linha de dados via matriz GPIO no barramento \texttt{I2C1}, driver dual
+ponte-H \texttt{DRV8833} alimentado por bateria Li-Ion 2S \num{18650} em
+modulação \textit{Slow Decay} a \SI{25}{\kilo\hertz} (saturação operacional em
+\num{0,85} e limitador preditivo de corrente $\le \SI{1,45}{\ampere}$), e
+micromotores N20 de \SI{6}{\volt} (\num{750} RPM, redução $20{,}5 \pm 0{,}3:1$)
+com rodas de $\varnothing\,\SI{66,5}{\milli\metre}$ e decodificação em
+quadratura $4\times$ por hardware (\texttt{PCNT}, \num{574} contagens/volta)
+com janela deslizante de oito amostras em \SI{1000}{\hertz}. O firmware,
+estruturado em \num{16} componentes modulares (\texttt{mm\_*}) distribuídos em
+\num{10} tarefas sobre \texttt{ESP-IDF v6.1.0} e \texttt{FreeRTOS} SMP sem
+alocação dinâmica em laços críticos, ocupa \SI{386184}{\byte} em imagem binária,
+\SI{45,33}{\percent} da memória DRAM interna estática (\SI{81934}{\byte}) e
+\SI{50736}{\byte} em PSRAM, com escalonamento analisado por RMS/RTA e validado
+fisicamente em bancada sem erros de barramento. Do ponto de vista algorítmico,
+formalizam-se quatro pilares integrados: (i) autocalibração tridimensional em
+quatro fases (\texttt{calib\_v2}, \SI{172}{\byte}) envolvendo estatística online
+de Welford, ortonormalização em $\SOthree$ protegida por \textit{gate} de
+correlação normalizada contra disparos no ar, estimação OLS com regularização
+de Tikhonov ($\lambda = \num{2,0}$) em torno do prior CAD 3D do braço de
+alavanca inercial ($r_z = \SI{-15,7}{\milli\metre}$), ajuste não linear de
+curvas ópticas via Gauss--Newton com amortecimento Levenberg--Marquardt e
+assistentes interativos de bancada via UART0; (ii) Filtro de Kalman Estendido
+de seis estados em \SI{1000}{\hertz} com integração pelo método do ponto médio
+(RK2), acumulação anti-quantização dos encoders, atualização estabilizada de
+Joseph, atualização estacionária de velocidade nula (ZUPT), filtro derivador
+Savitzky--Golay vetorial 3D de cinco pontos com transporte completo de corpo
+rígido e análise no domínio espacial ($\Delta s = \SI{2,0}{\milli\metre}$) para
+rejeição de escorregamento e detecção de bordas; (iii) controle em cascata com
+identificação online por Mínimos Quadrados Recursivos (RLS $3\times 3$,
+$\lambda = \num{0,995}$ a \SI{100}{\hertz}), escalonamento Fuzzy-PID de nove
+regras Sugeno normalizado na folga lateral real ($\SI{14,4}{\milli\metre}$),
+micro-recuo pré-pivô e estimador de atrito pneu-piso; e (iv) mapeamento
+topológico Bayesiano em \textit{log-odds} com resolução automática de
+quiralidade, descoberta autônoma de meta $2\times 2$ (\texttt{GOAL\_MODE\_AUTO\_2X2})
+e compensação de desvios construtivos de até \SI{\pm 30,0}{\milli\metre},
+acoplado à busca por \textit{Flood Fill} e Dijkstra/A* em grafo de \num{1024}
+estados e compilação de trajetórias contínuas com clotoides, restrições exatas de
+poste e varredura externa com \textit{fallback} para pivô, \textit{gate}
+geométrico diagonal de $\SI{45}{\deg}$, centralização pelo envelope assimétrico
+($\SI{-16,95}{\milli\metre}$) e perfilamento ótimo \textit{Forward--Backward}.
 
 \vspace{\onelineskip}
 \noindent
@@ -59,35 +74,49 @@ This treatise establishes the theoretical-mathematical foundations, hardware
 architecture, dynamic modeling, and real-time embedded software design of the
 autonomous Micromouse robot \textit{MicroRato}, engineered for the 10th
 University Robotics Tournament (X TUR 2026) at the Federal University of
-Uberlândia (UFU). Built within a compact \SI{108}{\milli\metre} by
-\SI{118}{\milli\metre} footprint below the \SI{160}{\milli\metre} competition
-limit, the platform combines a dual-core \texttt{ESP32-WROVER-E} microcontroller
-at \SI{240}{\mega\hertz}, a six-axis \texttt{LSM6DS3} inertial measurement unit
-sampled at \SI{400}{\hertz}, three \texttt{APDS-9960} infrared proximity sensors
-at \SI{200}{\hertz} multiplexed on \texttt{I2C1} through dynamic GPIO-matrix
-SDA switching, a \texttt{DRV8833} dual H-bridge driven at \SI{25}{\kilo\hertz}
-in \textit{Slow Decay} mode, and hardware $4\times$ quadrature pulse counters
-(\texttt{PCNT}) sampled at \SI{1000}{\hertz}. Implemented across \num{16}
-strictly acyclic components (\texttt{mm\_*}) and \num{10} tasks on
-\texttt{ESP-IDF v6.1.0} and \texttt{FreeRTOS} SMP without dynamic allocation
-in critical loops, the verified firmware image occupies \SI{364604}{\byte}
-while consuming \SI{45.15}{\percent} of internal static DRAM under verified
-real-time schedulability. Four coupled mathematical pillars
-are rigorously derived and mapped to the C17 implementation: (i) four-phase
-3D self-calibration combining Welford online variance estimation, $\SOthree$
-orthogonalization, closed-form ordinary least squares lever-arm identification,
-and damped Gauss--Newton infrared curve fitting; (ii) a six-state Extended
-Kalman Filter at \SI{1000}{\hertz} using RK2 midpoint propagation, Joseph
-stabilized covariance updates, a five-point Savitzky--Golay differentiator,
-and spatial-domain sampling ($\Delta s = \SI{2.0}{\milli\metre}$) for slip
-rejection and wall-edge localization; (iii) cascade velocity and heading
-control augmented by $3\times 3$ Recursive Least Squares feedforward
-($\lambda = \num{0.995}$ at \SI{100}{\hertz}), nine-rule Sugeno Fuzzy-PID gain
-scheduling, and online floor-friction estimation; and (iv) Bayesian log-odds
-maze mapping with automatic handedness resolution and \SI{\pm 30.0}{\milli\metre}
-structural tolerance compensation, coupled to \textit{Flood Fill}, a
-\num{1024}-state Dijkstra/A* solver, and continuous clothoid and diagonal
-trajectory generation via Forward--Backward velocity profiling.
+Uberlândia (UFU). Built within an asymmetric \SI{136.2}{\milli\metre} by
+\SI{103.1}{\milli\metre} footprint below the \SI{160.0}{\milli\metre}
+competition limit, the platform combines a dual-core \texttt{ESP32-WROVER-E}
+microcontroller at \SI{240}{\mega\hertz}, a vertically mounted six-axis
+\texttt{LSM6DS3} inertial measurement unit sampled at \SI{400}{\hertz}, three
+\texttt{APDS-9960} infrared proximity sensors at \SI{200}{\hertz} multiplexed on
+\texttt{I2C1} through dynamic GPIO-matrix SDA switching, a \texttt{DRV8833} dual
+H-bridge powered by a 2S \num{18650} Li-Ion battery at \SI{25}{\kilo\hertz} in
+\textit{Slow Decay} mode (capped at \num{0.85} duty with a predictive
+$\le \SI{1.45}{\ampere}$ current limiter), and \SI{6}{\volt} \num{750}~RPM N20
+gearmotors ($20.5 \pm 0.3:1$, $\varnothing\,\SI{66.5}{\milli\metre}$ wheels)
+equipped with hardware $4\times$ quadrature pulse counters (\texttt{PCNT},
+\num{574} counts/rev) using an eight-sample sliding window at
+\SI{1000}{\hertz}. Implemented across \num{16} strictly acyclic components
+(\texttt{mm\_*}) and \num{10} tasks on \texttt{ESP-IDF v6.1.0} and
+\texttt{FreeRTOS} SMP without dynamic allocation in critical loops, the verified
+firmware binary occupies \SI{386184}{\byte} while consuming \SI{45.33}{\percent}
+of internal static DRAM (\SI{81934}{\byte}) and \SI{50736}{\byte} of PSRAM,
+with verified real-time schedulability and bench-validated motor, encoder, and
+I2C telemetry. Four coupled mathematical pillars are rigorously derived and
+mapped to the C17 implementation: (i) four-phase 3D self-calibration
+(\texttt{calib\_v2}, \SI{172}{\byte}) combining Welford online variance
+estimation, $\SOthree$ orthogonalization guarded by a normalized correlation
+gate against in-air triggers, Tikhonov-regularized OLS ($\lambda = \num{2.0}$)
+around the 3D CAD lever-arm prior ($r_z = \SI{-15.7}{\milli\metre}$), damped
+Gauss--Newton infrared curve fitting, and UART0 bench calibration assistants;
+(ii) a six-state Extended Kalman Filter at \SI{1000}{\hertz} using RK2 midpoint
+propagation, encoder anti-quantization accumulation, Joseph stabilized
+covariance updates, stationary Zero-Velocity Update (ZUPT), a 3D five-point
+Savitzky--Golay differentiator with full 3D rigid-body transport, and
+spatial-domain sampling ($\Delta s = \SI{2.0}{\milli\metre}$) for slip rejection
+and wall-edge localization; (iii) cascade velocity and heading control augmented
+by $3\times 3$ Recursive Least Squares feedforward ($\lambda = \num{0.995}$ at
+\SI{100}{\hertz}), nine-rule Sugeno Fuzzy-PID gain scheduling normalized by the
+real lateral clearance ($\SI{14.4}{\milli\metre}$), pre-pivot micro-retraction,
+and online floor-friction estimation; and (iv) Bayesian log-odds maze mapping
+with automatic handedness resolution, autonomous $2\times 2$ goal discovery
+(\texttt{GOAL\_MODE\_AUTO\_2X2}), and \SI{\pm 30.0}{\milli\metre} structural
+tolerance compensation, coupled to \textit{Flood Fill}, a \num{1024}-state
+Dijkstra/A* solver, and continuous trajectory compilation featuring clothoids,
+exact post and outer-tire sweep constraints with pivot fallback, a $\SI{45}{\deg}$
+diagonal clearance gate, asymmetric envelope centering
+($\SI{-16.95}{\milli\metre}$), and Forward--Backward velocity profiling.
 
 \vspace{\onelineskip}
 \noindent

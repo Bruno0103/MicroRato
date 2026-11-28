@@ -15,8 +15,8 @@ extern "C" {
 /** @brief Palavra mágica ASCII "MMCB" (MicroMouse Calibration Blob) para validação NVS. */
 #define CALIB_BLOB_MAGIC    0x4D4D4342UL
 
-/** @brief Versão do layout binário de `calib_blob_t` (incrementar em quebras de ABI). */
-#define CALIB_BLOB_VERSION  1U
+/** @brief Versão do layout binário de `calib_blob_t` (v2 inclui `gear_ratio_eff` e escalas L/R por roda). */
+#define CALIB_BLOB_VERSION  2U
 
 /** @brief Índices padrão do vetor `calib_blob_t::ir[3]` (alinhados com `ir_channel_t`). */
 #define CALIB_IR_IDX_FRONT  0U
@@ -65,6 +65,9 @@ typedef struct {
     float g_local;                /**< Aceleração gravitacional local medida na calibração estática (m/s²) */
     calib_ir_curve_t ir[3];       /**< Curvas calibradas dos 3 APDS-9960: [0]=Frontal, [1]=Esquerdo, [2]=Direito */
     float wheel_diam_mm;          /**< Diâmetro efetivo calibrado das rodas motrizes em mm */
+    float gear_ratio_eff;         /**< Razão de redução efetiva medida para os motores N20 (nominal 20,5 ± 0,3) */
+    float mm_per_count_left;      /**< Fator de escala linear individual da roda esquerda em mm/tick */
+    float mm_per_count_right;     /**< Fator de escala linear individual da roda direita em mm/tick */
     float track_width_mm;         /**< Bitola efetiva calibrada entre rodas em mm */
     float mu_floor;               /**< Coeficiente de atrito pneu-piso estimado para limitar aceleração centrípeta */
     uint32_t crc32;               /**< CRC-32 IEEE 802.3 little-endian calculado até `offsetof(calib_blob_t, crc32)` */

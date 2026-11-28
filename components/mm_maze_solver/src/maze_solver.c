@@ -32,9 +32,14 @@
 #define SOLVER_TURN90_OVERHEAD_MS   85.0f
 #define SOLVER_UTURN180_PENALTY_MS  650.0f
 
-/** @brief Custo mínimo admissível por passo Manhattan (ms) para heurística A* estritamente segura:
- *         `1000 * 0.7071 * (180 - 30) / 1400 = 75.76 ms` -> usa 74.0 ms para folga numérica. */
-#define SOLVER_A_STAR_MIN_STEP_MS   74.0f
+/** @brief Custo mínimo admissível por passo Manhattan (ms) calculado dinamicamente para heurística A*.
+ *  @note  Se diagonais a 45° forem fisicamente possíveis (`ROBOT_CAN_DIAG_45`), considera fator `sqrt(2)/2`;
+ *         caso contrário (largura 136,2 mm > vão diagonal útil), usa o menor passo ortogonal com tolerância
+ *         construtiva negativa (`180 - 30 = 150 mm`) dividido por `FAST_V_MAX_MM_S`, com margem `0,97`. */
+#define SOLVER_MIN_STEP_LEN_MM      (MAZE_CELL_SIZE_MM - MAZE_CONSTRUCT_TOL_MM)
+#define SOLVER_A_STAR_MIN_STEP_MS   (0.97f * (ROBOT_CAN_DIAG_45(MAZE_FREE_GAP_NOMINAL_MM) \
+                                        ? ((1000.0f * (0.70710678f * SOLVER_MIN_STEP_LEN_MM)) / FAST_V_MAX_MM_S) \
+                                        : ((1000.0f * SOLVER_MIN_STEP_LEN_MM) / FAST_V_MAX_MM_S)))
 
 /* ============================================================================
  * Buffers Estáticos em PSRAM (.ext_ram.bss) Protegidos por Mutex em DRAM
@@ -50,6 +55,7 @@ static StaticSemaphore_t s_solver_mutex_buf;
 static EXT_RAM_BSS_ATTR uint16_t s_ff_dist[MAZE_MAX_SIZE][MAZE_MAX_SIZE];
 static EXT_RAM_BSS_ATTR uint16_t s_ff_dist_aux[MAZE_MAX_SIZE][MAZE_MAX_SIZE];
 static EXT_RAM_BSS_ATTR uint8_t s_ff_queue[SOLVER_CELL_COUNT][2];
+static EXT_RAM_BSS_ATTR uint8_t s_unvis_seeds[SOLVER_CELL_COUNT][2];
 
 /* Buffers estáticos do Dijkstra/A* em 1024 estados (x, y, dir) */
 typedef struct {
@@ -176,7 +182,7 @@ static bool prv_can_traverse(const maze_map_t *map, uint8_t x, uint8_t y,
  * @brief Preenche matriz de distâncias `dist_grid[16][16]` via BFS com fila circular de 256 posições.
  */
 static void prv_compute_flood_field(const maze_map_t *map,
-                                    const uint8_t seeds[][2], uint8_t seed_count,
+                                    const uint8_t seeds[][2], uint16_t seed_count,
                                     uint16_t dist_grid[MAZE_MAX_SIZE][MAZE_MAX_SIZE])
 {
     const uint8_t sz = map->size;
@@ -190,7 +196,7 @@ static void prv_compute_flood_field(const maze_map_t *map,
     uint16_t tail = 0U;
     uint16_t count = 0U;
 
-    for (uint8_t i = 0U; i < seed_count; i++) {
+    for (uint16_t i = 0U; i < seed_count; i++) {
         const uint8_t sx = seeds[i][0];
         const uint8_t sy = seeds[i][1];
         if ((sx < sz) && (sy < sz) && (dist_grid[sx][sy] == SOLVER_INF_DIST)) {
@@ -392,6 +398,49 @@ esp_err_t solver_flood_fill_to_target(const maze_map_t *map,
     return err;
 }
 
+esp_err_t solver_flood_fill_nearest_unvisited(const maze_map_t *map,
+                                              uint8_t cur_x, uint8_t cur_y,
+                                              maze_dir_t cur_dir,
+                                              uint8_t *out_next_x, uint8_t *out_next_y,
+                                              maze_dir_t *out_next_dir)
+{
+    esp_err_t err = prv_validate_ff_args(map, cur_x, cur_y, cur_dir,
+                                         out_next_x, out_next_y, out_next_dir);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    err = prv_acquire_solver_lock();
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    /* Coleta em PSRAM todas as células não visitadas fora de becos fechados como sementes 0 */
+    uint16_t seed_count = 0U;
+    for (uint8_t x = 0U; x < map->size; x++) {
+        for (uint8_t y = 0U; y < map->size; y++) {
+            const maze_cell_t *c = &map->grid[x][y];
+            if ((c->visited_count == 0U) && ((c->flags & CELL_FLAG_DEAD_END) == 0U)) {
+                s_unvis_seeds[seed_count][0] = x;
+                s_unvis_seeds[seed_count][1] = y;
+                seed_count++;
+            }
+        }
+    }
+
+    if (seed_count == 0U) {
+        prv_release_solver_lock();
+        return ESP_ERR_NOT_FOUND;
+    }
+
+    prv_compute_flood_field(map, (const uint8_t (*)[2])s_unvis_seeds, seed_count, s_ff_dist);
+    err = prv_pick_flood_neighbor(map, s_ff_dist, cur_x, cur_y, cur_dir,
+                                  out_next_x, out_next_y, out_next_dir);
+
+    prv_release_solver_lock();
+    return err;
+}
+
 /* ============================================================================
  * Min-Heap Binário Estático (1024 estados) e Modelo de Custos Dijkstra/A*
  * ========================================================================== */
@@ -560,7 +609,7 @@ static float prv_edge_cost_ms(const maze_map_t *map,
 
     const float gap_ratio = fmaxf(0.55f, fminf(1.1f, min_gap / MAZE_FREE_GAP_NOMINAL_MM));
 
-    if (is_alt_diag && (min_gap >= 152.0f)) {
+    if (is_alt_diag && ROBOT_CAN_DIAG_45(min_gap)) {
         /* Trecho diagonal 45°: encurta caminho efetivo por sqrt(2)/2 e mantém alta velocidade */
         const float v_diag = fmaxf(150.0f, fminf(v_cap, FAST_V_DIAG_MM_S * gap_ratio));
         return (1000.0f * (0.70710678f * step_mm)) / v_diag;

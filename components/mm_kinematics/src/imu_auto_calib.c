@@ -15,6 +15,7 @@
 #include "freertos/task.h"
 
 #include "drv_drv8833.h"
+#include "drv_encoder_pcnt.h"
 #include "robot_params.h"
 #include "storage_nvs.h"
 #include "topic_bus.h"
@@ -29,7 +30,7 @@ static const char *TAG = "mm_imu_calib";
 #define CALIB_HALF_PI_F             1.57079633f
 #define CALIB_REST_DURATION_MS      1000U
 #define CALIB_REST_MAX_GYRO_VAR     1e-4f     /**< Limite de variância angular em repouso (rad²/s²) */
-#define CALIB_LINEAR_PULSE_MM       50.0f     /**< Deslocamento controlado +-50 mm na Fase 2 */
+#define CALIB_LINEAR_PULSE_MM       40.0f     /**< Deslocamento controlado +-40 mm na Fase 2 */
 #define CALIB_ROTATE_RAD            CALIB_HALF_PI_F /**< Giro +-90 deg na Fase 3 */
 #define CALIB_IR_MAX_SAMPLES        256U
 #define CALIB_GN_ITERS              5U        /**< Iterações Gauss-Newton para curvas IR */
@@ -198,10 +199,14 @@ void imu_auto_calib_init_defaults(calib_blob_t *out_calib)
     out_calib->magic = CALIB_BLOB_MAGIC;
     out_calib->version = CALIB_BLOB_VERSION;
 
-    /* Matriz identidade como montagem nominal */
+    /* Matriz identidade como montagem nominal e prior CAD 3D da alavanca da IMU */
     out_calib->R_imu_to_body[0][0] = 1.0f;
     out_calib->R_imu_to_body[1][1] = 1.0f;
     out_calib->R_imu_to_body[2][2] = 1.0f;
+
+    out_calib->r_imu_m[0] = IMU_LEVER_X_CAD_M;
+    out_calib->r_imu_m[1] = IMU_LEVER_Y_CAD_M;
+    out_calib->r_imu_m[2] = IMU_LEVER_Z_CAD_M;
 
     out_calib->g_local = GRAVITY_DEFAULT_M_S2;
 
@@ -219,6 +224,9 @@ void imu_auto_calib_init_defaults(calib_blob_t *out_calib)
     }
 
     out_calib->wheel_diam_mm = WHEEL_DIAMETER_MM_DEFAULT;
+    out_calib->gear_ratio_eff = N20_GEAR_RATIO;
+    out_calib->mm_per_count_left = MM_PER_COUNT_DEFAULT;
+    out_calib->mm_per_count_right = MM_PER_COUNT_DEFAULT;
     out_calib->track_width_mm = TRACK_WIDTH_MM_DEFAULT;
     out_calib->mu_floor = MU_FLOOR_DEFAULT;
 }
@@ -229,12 +237,19 @@ esp_err_t imu_auto_calib_set_active(const calib_blob_t *calib)
         return ESP_ERR_INVALID_ARG;
     }
 
-    /* Valida finitude dos campos críticos antes de ativar na malha de 1 kHz */
+    /* Valida finitude e limites físicos dos campos críticos antes de ativar na malha de 1 kHz */
     if (!isfinite(calib->g_local) || (calib->g_local < 7.0f) || (calib->g_local > 13.0f)) {
         return ESP_ERR_INVALID_ARG;
     }
     float det = prv_det3x3(calib->R_imu_to_body);
     if (!isfinite(det) || (fabsf(det - 1.0f) > 0.05f)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!isfinite(calib->wheel_diam_mm) || (calib->wheel_diam_mm < 10.0f) || (calib->wheel_diam_mm > 150.0f) ||
+        !isfinite(calib->gear_ratio_eff) || (calib->gear_ratio_eff < 5.0f) || (calib->gear_ratio_eff > 200.0f) ||
+        !isfinite(calib->mm_per_count_left) || (calib->mm_per_count_left < 0.02f) || (calib->mm_per_count_left > 2.0f) ||
+        !isfinite(calib->mm_per_count_right) || (calib->mm_per_count_right < 0.02f) || (calib->mm_per_count_right > 2.0f) ||
+        !isfinite(calib->track_width_mm) || (calib->track_width_mm < 30.0f) || (calib->track_width_mm > 200.0f)) {
         return ESP_ERR_INVALID_ARG;
     }
 
@@ -493,8 +508,8 @@ static esp_err_t prv_phase2_linear_pulse(calib_blob_t *calib, const float a_mean
     (void)topic_bus_peek_odom_raw(&odom);
     (void)topic_bus_peek_ir_dist(&ir);
 
-    /* Decide sentido inicial com segurança: se houver parede muito próxima à frente, recua primeiro */
-    bool front_blocked_close = (ir.front.valid && ((ir.front.dist_mm < 65.0f) || (ir.front.raw_prox > 170U)));
+    /* Decide sentido inicial com segurança: para L_FRONT=68 mm em célula padrão, 45 mm já indica obstáculo próximo */
+    bool front_blocked_close = (ir.front.valid && ((ir.front.dist_mm < 45.0f) || (ir.front.raw_prox > 170U)));
     const float targets_mm[2] = {
         front_blocked_close ? -CALIB_LINEAR_PULSE_MM : +CALIB_LINEAR_PULSE_MM,
         0.0f
@@ -511,6 +526,7 @@ static esp_err_t prv_phase2_linear_pulse(calib_blob_t *calib, const float a_mean
     float a_enc_lpf = 0.0f;
     float a_horiz_lpf[3] = {0.0f, 0.0f, 0.0f};
     float corr_dx[3] = {0.0f, 0.0f, 0.0f};
+    float sum_a_enc2 = 0.0f;
     uint32_t imu_samples_phase2 = 0U;
 
     (void)drv_drv8833_enable(true);
@@ -578,10 +594,10 @@ static esp_err_t prv_phase2_linear_pulse(calib_blob_t *calib, const float a_mean
 
             float v_enc = 0.5f * (odom.vel_left_mm_s + odom.vel_right_mm_s);
             float u_ff = (fabsf(v_cmd) > 5.0f) ? (0.08f * tanhf(v_cmd / 30.0f) + RLS_KV_INIT * v_cmd) : 0.0f;
-            float u_fb = 0.0014f * (v_cmd - v_enc);
+            float u_fb = KP_VEL_LIN_INIT * (v_cmd - v_enc);
             float u_diff = prv_clampf(-0.012f * s_diff_mm, -0.15f, 0.15f);
-            float u_l = prv_clampf(u_ff + u_fb - u_diff, -0.75f, 0.75f);
-            float u_r = prv_clampf(u_ff + u_fb + u_diff, -0.75f, 0.75f);
+            float u_l = prv_clampf(u_ff + u_fb - u_diff, -0.58f, 0.58f);
+            float u_r = prv_clampf(u_ff + u_fb + u_diff, -0.58f, 0.58f);
             (void)drv_drv8833_set_motors(u_l, u_r);
 
             /* Correlação síncrona na chegada de amostra IMU (400 Hz) */
@@ -610,6 +626,7 @@ static esp_err_t prv_phase2_linear_pulse(calib_blob_t *calib, const float a_mean
                     a_horiz_lpf[k] += alpha_lpf * (a_h - a_horiz_lpf[k]);
                     corr_dx[k] += a_enc_lpf * a_horiz_lpf[k];
                 }
+                sum_a_enc2 += a_enc_lpf * a_enc_lpf;
 
                 /* Registra pares (s_mm, raw_prox, raw_amb) para a Fase 4 */
                 if ((s_ir_cap.count < CALIB_IR_MAX_SAMPLES) && ir.front.valid) {
@@ -628,10 +645,14 @@ static esp_err_t prv_phase2_linear_pulse(calib_blob_t *calib, const float a_mean
         vTaskDelay(pdMS_TO_TICKS(150));
     }
 
-    float corr_norm = prv_norm3(corr_dx);
-    if ((imu_samples_phase2 < 20U) || (corr_norm < 1e-3f)) {
+    /* Exige excitação linear mínima e ganho normalizado significativo entre encoder e IMU,
+     * impedindo aceitar vibrações espúrias com o robô suspenso no ar como eixo +X válido. */
+    const float corr_norm = prv_norm3(corr_dx);
+    const float corr_gain = (sum_a_enc2 > 1e-3f) ? (corr_norm / sum_a_enc2) : 0.0f;
+    if ((imu_samples_phase2 < 20U) || (sum_a_enc2 < 5.0f) || (corr_gain < 0.25f)) {
         (void)drv_drv8833_enable(false);
-        ESP_LOGE(TAG, "Fase 2 falhou: correlação linear insuficiente (||d_x||=%.4e)", corr_norm);
+        ESP_LOGE(TAG, "Fase 2 falhou: aceleracao linear nao observada pela IMU (gain=%.3f, E_enc=%.2f — robo suspenso no ar?)",
+                 (double)corr_gain, (double)sum_a_enc2);
         return ESP_ERR_INVALID_STATE;
     }
 
@@ -797,8 +818,8 @@ static esp_err_t prv_phase3_inplace_rotation(calib_blob_t *calib)
                 settle_ticks = 0U;
             }
 
-            float w_lim = 5.5f;
-            float alpha_lim = 35.0f;
+            float w_lim = 4.2f;
+            float alpha_lim = 25.0f;
             float w_mag = fminf(w_lim, sqrtf(2.0f * alpha_lim * fabsf(err_th)));
             if (fabsf(err_th) < 0.025f) {
                 w_mag = 0.0f;
@@ -816,8 +837,8 @@ static esp_err_t prv_phase3_inplace_rotation(calib_blob_t *calib)
             float v_wheel = 0.5f * calib->track_width_mm * w_cmd;
             float u_rot_ff = (fabsf(w_cmd) > 0.1f) ? (0.08f * tanhf(v_wheel / 30.0f) + RLS_KV_INIT * v_wheel) : 0.0f;
             float u_rot_fb = KP_OMEGA_INIT * (w_cmd - wz_cur);
-            float u_l = prv_clampf(u_lin - (u_rot_ff + u_rot_fb), -0.80f, 0.80f);
-            float u_r = prv_clampf(u_lin + (u_rot_ff + u_rot_fb), -0.80f, 0.80f);
+            float u_l = prv_clampf(u_lin - (u_rot_ff + u_rot_fb), -0.60f, 0.60f);
+            float u_r = prv_clampf(u_lin + (u_rot_ff + u_rot_fb), -0.60f, 0.60f);
             (void)drv_drv8833_set_motors(u_l, u_r);
 
             (void)xTaskDelayUntil(&last_wake, pdMS_TO_TICKS(2));
@@ -838,19 +859,24 @@ static esp_err_t prv_phase3_inplace_rotation(calib_blob_t *calib)
         calib->track_width_mm = new_track;
     }
 
+    /* Preserva a cota vertical física rz=-15,7 mm medida no CAD (não identificável em rotação planar Z) */
+    calib->r_imu_m[2] = IMU_LEVER_Z_CAD_M;
     if (sum_D > 1.0) {
-        float rx = prv_clampf((float)(sum_num_x / sum_D), -0.08f, 0.08f);
-        float ry = prv_clampf((float)(sum_num_y / sum_D), -0.08f, 0.08f);
+        /* Regularização Tikhonov leve em torno do prior CAD evita viés quando a excitação angular é moderada */
+        const double lambda_r = 2.0;
+        const float rx = prv_clampf((float)((sum_num_x + lambda_r * (double)IMU_LEVER_X_CAD_M) / (sum_D + lambda_r)),
+                                    -0.08f, 0.08f);
+        const float ry = prv_clampf((float)((sum_num_y + lambda_r * (double)IMU_LEVER_Y_CAD_M) / (sum_D + lambda_r)),
+                                    -0.08f, 0.08f);
         calib->r_imu_m[0] = rx;
         calib->r_imu_m[1] = ry;
-        calib->r_imu_m[2] = 0.0f;
-        ESP_LOGI(TAG, "Fase 3 OK: r_imu_m=[%.4f, %.4f, 0.0] m (D=%.1f), track=%.2f mm",
-                 rx, ry, (float)sum_D, calib->track_width_mm);
+        ESP_LOGI(TAG, "Fase 3 OK: r_imu_m=[%.4f, %.4f, %.4f] m (D=%.1f), track=%.2f mm",
+                 rx, ry, calib->r_imu_m[2], (float)sum_D, calib->track_width_mm);
     } else {
-        calib->r_imu_m[0] = 0.0f;
-        calib->r_imu_m[1] = 0.0f;
-        calib->r_imu_m[2] = 0.0f;
-        ESP_LOGW(TAG, "Fase 3: excitação angular insuficiente (D=%.2f); mantendo r_imu_m=0", (float)sum_D);
+        calib->r_imu_m[0] = IMU_LEVER_X_CAD_M;
+        calib->r_imu_m[1] = IMU_LEVER_Y_CAD_M;
+        ESP_LOGW(TAG, "Fase 3: excitação angular insuficiente (D=%.2f); mantendo prior CAD r_imu_m=[%.4f, %.4f, %.4f]",
+                 (float)sum_D, calib->r_imu_m[0], calib->r_imu_m[1], calib->r_imu_m[2]);
     }
 
     return ESP_OK;
@@ -1028,8 +1054,31 @@ esp_err_t imu_auto_calib_run(calib_blob_t *out_calib)
         return ESP_ERR_TIMEOUT;
     }
 
+    /* Preserva escalas de encoder ('c') e crosstalk óptico ('k') já calibrados anteriormente */
+    calib_blob_t prev_calib;
+    (void)imu_auto_calib_get_active(&prev_calib);
+
     calib_blob_t calib;
     imu_auto_calib_init_defaults(&calib);
+    if (isfinite(prev_calib.wheel_diam_mm) && (prev_calib.wheel_diam_mm >= 10.0f) && (prev_calib.wheel_diam_mm <= 150.0f)) {
+        calib.wheel_diam_mm = prev_calib.wheel_diam_mm;
+    }
+    if (isfinite(prev_calib.gear_ratio_eff) && (prev_calib.gear_ratio_eff >= 5.0f) && (prev_calib.gear_ratio_eff <= 200.0f)) {
+        calib.gear_ratio_eff = prev_calib.gear_ratio_eff;
+    }
+    if (isfinite(prev_calib.mm_per_count_left) && (prev_calib.mm_per_count_left >= 0.02f) && (prev_calib.mm_per_count_left <= 2.0f) &&
+        isfinite(prev_calib.mm_per_count_right) && (prev_calib.mm_per_count_right >= 0.02f) && (prev_calib.mm_per_count_right <= 2.0f)) {
+        calib.mm_per_count_left = prev_calib.mm_per_count_left;
+        calib.mm_per_count_right = prev_calib.mm_per_count_right;
+    }
+    for (uint32_t i = 0U; i < IR_CH_COUNT; i++) {
+        if (isfinite(prev_calib.ir[i].p_crosstalk) &&
+            (prev_calib.ir[i].p_crosstalk >= 0.0f) &&
+            (prev_calib.ir[i].p_crosstalk <= 120.0f)) {
+            calib.ir[i].p_crosstalk = prev_calib.ir[i].p_crosstalk;
+        }
+    }
+
     float a_mean[3] = {0.0f, 0.0f, GRAVITY_DEFAULT_M_S2};
 
     /* Garante motores freados e desabilitados antes da Fase 1 */
@@ -1061,6 +1110,128 @@ esp_err_t imu_auto_calib_run(calib_blob_t *out_calib)
     /* Caminho único de limpeza segura dos motores */
     (void)drv_drv8833_brake_all();
     (void)drv_drv8833_enable(false);
+
+    xSemaphoreGive(s_run_mutex);
+    return err;
+}
+
+esp_err_t imu_auto_calib_measure_ir_crosstalk(calib_blob_t *out_calib)
+{
+    if (s_run_mutex == NULL) {
+        s_run_mutex = xSemaphoreCreateMutexStatic(&s_run_mutex_buf);
+        if (s_run_mutex == NULL) {
+            return ESP_ERR_INVALID_STATE;
+        }
+    }
+
+    if (xSemaphoreTake(s_run_mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
+        return ESP_ERR_TIMEOUT;
+    }
+
+    calib_blob_t calib;
+    (void)imu_auto_calib_get_active(&calib);
+
+    float sum_prox[IR_CH_COUNT] = {0.0f, 0.0f, 0.0f};
+    float sum_amb[IR_CH_COUNT] = {0.0f, 0.0f, 0.0f};
+    uint32_t cnt[IR_CH_COUNT] = {0U, 0U, 0U};
+    int64_t last_ts[IR_CH_COUNT] = {0, 0, 0};
+
+    msg_ir_dist_t ir = {0};
+    const int64_t start_us = esp_timer_get_time();
+
+    /* Coleta amostras contínuas em campo aberto durante 1000 ms aceitando apenas timestamps novos */
+    while ((esp_timer_get_time() - start_us) < 1000000LL) {
+        if (topic_bus_peek_ir_dist(&ir) == ESP_OK) {
+            const ir_sample_t *ch_samples[IR_CH_COUNT] = { &ir.front, &ir.left, &ir.right };
+            for (uint32_t ch = 0U; ch < IR_CH_COUNT; ch++) {
+                const ir_sample_t *s = ch_samples[ch];
+                if ((s->timestamp_us > 0) && (s->timestamp_us != last_ts[ch])) {
+                    last_ts[ch] = s->timestamp_us;
+                    sum_prox[ch] += (float)s->raw_prox;
+                    sum_amb[ch] += (float)s->raw_ambient;
+                    cnt[ch]++;
+                }
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(5));
+    }
+
+    static const char *const k_ch_names[IR_CH_COUNT] = { "FRONT", "LEFT", "RIGHT" };
+    for (uint32_t ch = 0U; ch < IR_CH_COUNT; ch++) {
+        if (cnt[ch] < 10U) {
+            ESP_LOGW(TAG, "Crosstalk IR [%s]: poucas amostras (%lu < 10); mantendo p_crosstalk=%.2f",
+                     k_ch_names[ch], (unsigned long)cnt[ch], calib.ir[ch].p_crosstalk);
+            continue;
+        }
+        const float mean_prox = sum_prox[ch] / (float)cnt[ch];
+        const float mean_amb = sum_amb[ch] / (float)cnt[ch];
+        if (mean_prox >= 230.0f) {
+            ESP_LOGW(TAG, "Crosstalk IR [%s]: reflexo/saturacao excessiva (prox=%.1f >= 230); mantendo p_crosstalk=%.2f",
+                     k_ch_names[ch], mean_prox, calib.ir[ch].p_crosstalk);
+            continue;
+        }
+
+        /* Remove c_offset e componente ambiente k_amb*CDATA para isolar apenas o vazamento estrutural */
+        const float p_xtalk = prv_clampf(mean_prox - calib.ir[ch].c_offset - (calib.ir[ch].k_amb * mean_amb),
+                                         0.0f, 120.0f);
+        calib.ir[ch].p_crosstalk = p_xtalk;
+        ESP_LOGI(TAG, "Crosstalk IR [%s] (%lu amostras): prox=%.2f amb=%.2f -> p_crosstalk=%.2f",
+                 k_ch_names[ch], (unsigned long)cnt[ch], mean_prox, mean_amb, p_xtalk);
+    }
+
+    esp_err_t err = imu_auto_calib_set_active(&calib);
+    if (err == ESP_OK) {
+        esp_err_t nvs_err = storage_nvs_save_calib(&calib);
+        if (nvs_err != ESP_OK) {
+            ESP_LOGW(TAG, "Crosstalk IR ativo em RAM, mas falha ao gravar NVS: %s", esp_err_to_name(nvs_err));
+            err = nvs_err;
+        }
+    }
+    if (out_calib != NULL) {
+        memcpy(out_calib, &calib, sizeof(calib));
+    }
+
+    xSemaphoreGive(s_run_mutex);
+    return err;
+}
+
+esp_err_t imu_auto_calib_apply_wheel_scale(float mm_per_count_l,
+                                           float mm_per_count_r,
+                                           float gear_ratio_eff,
+                                           float wheel_diam_mm)
+{
+    if (!isfinite(mm_per_count_l) || (mm_per_count_l < 0.02f) || (mm_per_count_l > 2.0f) ||
+        !isfinite(mm_per_count_r) || (mm_per_count_r < 0.02f) || (mm_per_count_r > 2.0f) ||
+        !isfinite(gear_ratio_eff) || (gear_ratio_eff < 5.0f) || (gear_ratio_eff > 200.0f) ||
+        !isfinite(wheel_diam_mm) || (wheel_diam_mm < 10.0f) || (wheel_diam_mm > 150.0f)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    if (s_run_mutex == NULL) {
+        s_run_mutex = xSemaphoreCreateMutexStatic(&s_run_mutex_buf);
+        if (s_run_mutex == NULL) {
+            return ESP_ERR_INVALID_STATE;
+        }
+    }
+
+    if (xSemaphoreTake(s_run_mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
+        return ESP_ERR_TIMEOUT;
+    }
+
+    calib_blob_t calib;
+    (void)imu_auto_calib_get_active(&calib);
+    calib.mm_per_count_left = mm_per_count_l;
+    calib.mm_per_count_right = mm_per_count_r;
+    calib.gear_ratio_eff = gear_ratio_eff;
+    calib.wheel_diam_mm = wheel_diam_mm;
+
+    esp_err_t err = imu_auto_calib_set_active(&calib);
+    if (err == ESP_OK) {
+        err = drv_encoder_pcnt_set_scale(mm_per_count_l, mm_per_count_r);
+    }
+    if (err == ESP_OK) {
+        err = storage_nvs_save_calib(&calib);
+    }
 
     xSemaphoreGive(s_run_mutex);
     return err;

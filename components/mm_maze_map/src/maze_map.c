@@ -26,8 +26,9 @@ static const char *TAG = "mm_maze_map";
 
 /** @brief Ângulo máximo de desalinhamento do robô (rad) para aceitar projeção ortogonal de IR (~20°). */
 #define MAPPER_MAX_HEADING_ERR_RAD  0.35f
-/** @brief Faixa longitudinal ao redor do centro da célula (mm) para evitar postes intercelulares nas leituras laterais. */
-#define MAPPER_SIDE_TANG_MAX_MM     52.0f
+/** @brief Faixa longitudinal ao redor do centro da célula (mm) para evitar postes intercelulares nas leituras laterais.
+ *  @note  Com L_SIDE_MM=50,1 mm (CAD), +/-68 mm no centro deixa >=14,5 mm de folga antes dos postes (82,5..90 mm). */
+#define MAPPER_SIDE_TANG_MAX_MM     68.0f
 /** @brief Coeficiente de filtro exponencial (EMA) para convergência suave da geometria medida. */
 #define MAPPER_GEOM_EMA_ALPHA       0.35f
 /** @brief Diferença máxima de timestamp (us) aceita entre `ROBOT_POSE` e `IR_DIST` (50 ms). */
@@ -240,7 +241,12 @@ static void prv_recompute_start_and_goals(maze_map_t *map)
     }
     map->grid[map->start_x][map->start_y].flags |= CELL_FLAG_START;
 
-    /* Atualiza células da zona objetivo */
+    /* Atualiza células da zona objetivo (limpa flag anterior antes de aplicar novo modo) */
+    for (uint8_t x = 0U; x < sz; x++) {
+        for (uint8_t y = 0U; y < sz; y++) {
+            map->grid[x][y].flags &= (uint8_t)~CELL_FLAG_GOAL;
+        }
+    }
     memset(map->goal_cells, 0, sizeof(map->goal_cells));
     if (map->goal_mode == GOAL_MODE_CENTER) {
         if ((sz % 2U) == 0U) {
@@ -257,13 +263,32 @@ static void prv_recompute_start_and_goals(maze_map_t *map)
             map->goal_cells[0][1] = mid;
             map->goal_count = 1U;
         }
-    } else {
+    } else if (map->goal_mode == GOAL_MODE_OPPOSITE_CORNER) {
         /* GOAL_MODE_OPPOSITE_CORNER: canto diagonalmente oposto à largada */
         const uint8_t gx = (map->handedness == HANDEDNESS_LEFT) ? 0U : (uint8_t)(sz - 1U);
         const uint8_t gy = (uint8_t)(sz - 1U);
         map->goal_cells[0][0] = gx;
         map->goal_cells[0][1] = gy;
         map->goal_count = 1U;
+    } else {
+        /* GOAL_MODE_AUTO_2X2: se uma sala 2x2 já foi mapeada, fixa-a como meta; caso contrário
+         * utiliza o centro geométrico apenas como semente exploratória sem marcar confirmação. */
+        uint8_t bx = 0U, by = 0U;
+        if (maze_map_find_open_2x2(map, &bx, &by)) {
+            map->goal_cells[0][0] = bx;               map->goal_cells[0][1] = by;
+            map->goal_cells[1][0] = (uint8_t)(bx + 1U); map->goal_cells[1][1] = by;
+            map->goal_cells[2][0] = bx;               map->goal_cells[2][1] = (uint8_t)(by + 1U);
+            map->goal_cells[3][0] = (uint8_t)(bx + 1U); map->goal_cells[3][1] = (uint8_t)(by + 1U);
+            map->goal_count = 4U;
+        } else {
+            const uint8_t lo = (uint8_t)((sz >= 2U) ? ((sz / 2U) - 1U) : 0U);
+            const uint8_t hi = (uint8_t)((lo + 1U < sz) ? (lo + 1U) : lo);
+            map->goal_cells[0][0] = lo; map->goal_cells[0][1] = lo;
+            map->goal_cells[1][0] = hi; map->goal_cells[1][1] = lo;
+            map->goal_cells[2][0] = lo; map->goal_cells[2][1] = hi;
+            map->goal_cells[3][0] = hi; map->goal_cells[3][1] = hi;
+            map->goal_count = (lo != hi) ? 4U : 1U;
+        }
     }
 
     for (uint8_t i = 0U; i < map->goal_count; i++) {
@@ -302,12 +327,11 @@ static void prv_update_cell_dynamic_limits(maze_cell_t *cell, uint8_t x, uint8_t
     }
 
     /* Fator proporcional de redução de velocidade baseado na folga útil real do robô.
-     * Folga nominal por parede = (165 - 108) = 57 mm totais. Se o vão encolher
-     * até o limite de -30 mm (135 mm -> 27 mm de folga total), reduz o teto
-     * proporcionalmente sem baixar além de EXPLORE_V_TURN_MM_S. */
+     * Folga nominal para pneus externos = (165 - 136,2) = 28,8 mm totais (14,4 mm/lado).
+     * Se o vão encolher em células com tolerância negativa, evita superestimar a folga. */
     const float min_gap = fminf(cell->free_gap_x_mm, cell->free_gap_y_mm);
     const float nom_clearance = fmaxf(1.0f, MAZE_FREE_GAP_NOMINAL_MM - ROBOT_WIDTH_MM);
-    const float cur_clearance = fmaxf(5.0f, min_gap - ROBOT_WIDTH_MM);
+    const float cur_clearance = fmaxf(2.0f, min_gap - ROBOT_WIDTH_MM);
     float gap_scale = prv_clampf(cur_clearance / nom_clearance, 0.35f, 1.0f);
 
     /* Se houver anomalia dimensional > 15 mm (mesmo com vão largo, ex.: passo deslocado),
@@ -365,9 +389,10 @@ esp_err_t maze_map_reset(uint8_t size, maze_goal_mode_t goal_mode)
     s_last_visit_y = 0xFFU;
 
     topic_bus_maze_release_write(true);
+    const char *mode_str = (goal_mode == GOAL_MODE_CENTER) ? "CENTRO"
+                         : ((goal_mode == GOAL_MODE_OPPOSITE_CORNER) ? "QUINA_OPOSTA" : "AUTO_2X2");
     ESP_LOGI(TAG, "Mapa reiniciado: %ux%u, modo=%s, quiralidade=UNKNOWN",
-             (unsigned)size, (unsigned)size,
-             (goal_mode == GOAL_MODE_CENTER) ? "CENTRO" : "QUINA_OPOSTA");
+             (unsigned)size, (unsigned)size, mode_str);
     return ESP_OK;
 }
 
@@ -399,8 +424,10 @@ esp_err_t maze_map_set_goal_mode(maze_goal_mode_t mode)
     }
 
     topic_bus_maze_release_write(true);
+    const char *mode_str = (mode == GOAL_MODE_CENTER) ? "CENTRO"
+                         : ((mode == GOAL_MODE_OPPOSITE_CORNER) ? "QUINA_OPOSTA" : "AUTO_2X2");
     ESP_LOGI(TAG, "Modo de meta atualizado para %s (quiralidade=%u)",
-             (mode == GOAL_MODE_CENTER) ? "CENTRO" : "QUINA_OPOSTA",
+             mode_str,
              (unsigned)map->handedness);
     return ESP_OK;
 }
@@ -888,16 +915,48 @@ static bool prv_process_sensor_snapshot(maze_map_t *map,
         }
     }
 
-    /* 5. Detecta sala aberta 2x2 e atualiza confirmação se pertencer à meta (caso visitada) */
-    if ((map->goal_mode == GOAL_MODE_CENTER) && ((map->size % 2U) == 0U) && !map->goal_confirmed) {
-        const uint8_t c_lo = (uint8_t)(map->size / 2U - 1U);
-        if (maze_map_is_open_2x2(map, c_lo, c_lo)) {
-            for (uint8_t i = 0U; i < map->goal_count; i++) {
-                if (map->grid[map->goal_cells[i][0]][map->goal_cells[i][1]].visited_count > 0U) {
-                    map->goal_confirmed = true;
-                    modified = true;
-                    break;
+    /* 5. Detecta sala aberta 2x2 e atualiza confirmação para GOAL_MODE_CENTER ou GOAL_MODE_AUTO_2X2 */
+    if (!map->goal_confirmed) {
+        if ((map->goal_mode == GOAL_MODE_CENTER) && ((map->size % 2U) == 0U)) {
+            const uint8_t c_lo = (uint8_t)(map->size / 2U - 1U);
+            if (maze_map_is_open_2x2(map, c_lo, c_lo)) {
+                for (uint8_t i = 0U; i < map->goal_count; i++) {
+                    if (map->grid[map->goal_cells[i][0]][map->goal_cells[i][1]].visited_count > 0U) {
+                        map->goal_confirmed = true;
+                        modified = true;
+                        break;
+                    }
                 }
+            }
+        } else if (map->goal_mode == GOAL_MODE_AUTO_2X2) {
+            uint8_t bx = 0U, by = 0U;
+            if (maze_map_find_open_2x2(map, &bx, &by)) {
+                /* Atualiza dinamicamente goal_cells e CELL_FLAG_GOAL para a sala 2x2 descoberta */
+                for (uint8_t gx = 0U; gx < map->size; gx++) {
+                    for (uint8_t gy = 0U; gy < map->size; gy++) {
+                        map->grid[gx][gy].flags &= (uint8_t)~CELL_FLAG_GOAL;
+                    }
+                }
+                map->goal_cells[0][0] = bx;               map->goal_cells[0][1] = by;
+                map->goal_cells[1][0] = (uint8_t)(bx + 1U); map->goal_cells[1][1] = by;
+                map->goal_cells[2][0] = bx;               map->goal_cells[2][1] = (uint8_t)(by + 1U);
+                map->goal_cells[3][0] = (uint8_t)(bx + 1U); map->goal_cells[3][1] = (uint8_t)(by + 1U);
+                map->goal_count = 4U;
+
+                bool visited_any = false;
+                for (uint8_t i = 0U; i < 4U; i++) {
+                    const uint8_t gx = map->goal_cells[i][0];
+                    const uint8_t gy = map->goal_cells[i][1];
+                    map->grid[gx][gy].flags |= CELL_FLAG_GOAL;
+                    map->grid[gx][gy].flags &= (uint8_t)~CELL_FLAG_DEAD_END;
+                    if (map->grid[gx][gy].visited_count > 0U) {
+                        visited_any = true;
+                    }
+                }
+                if (visited_any) {
+                    map->goal_confirmed = true;
+                }
+                modified = true;
             }
         }
     }

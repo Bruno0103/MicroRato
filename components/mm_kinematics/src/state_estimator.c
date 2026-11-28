@@ -15,6 +15,7 @@
 #include "state_estimator.h"
 
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -44,8 +45,9 @@ static const char *TAG = "mm_state_est";
 #define EST_EDGE_MIN_GAP_MM         80.0f   /**< Distância mínima entre resets longitudinais */
 
 /* Variâncias base de processo e medição */
-#define EST_R_V_ENC_BASE            (18.0f * 18.0f)    /**< (mm/s)² */
-#define EST_R_W_ENC_BASE            (0.10f * 0.10f)    /**< (rad/s)² */
+/* Variâncias base dos encoders elevadas para absorver quantização residual da redução 20,5:1 + roda Ø66,5 mm */
+#define EST_R_V_ENC_BASE            (32.0f * 32.0f)    /**< (mm/s)² */
+#define EST_R_W_ENC_BASE            (0.16f * 0.16f)    /**< (rad/s)² */
 #define EST_R_GYRO_Z                (0.008f * 0.008f)  /**< (rad/s)² */
 #define EST_R_WALL_2_LAT            (5.0f * 5.0f)      /**< mm² com 2 paredes */
 #define EST_R_WALL_1_LAT            (11.0f * 11.0f)    /**< mm² com 1 parede */
@@ -95,17 +97,25 @@ static ekf_ctx_t s_ekf;
 static spatial_ctx_t s_spatial;
 static state_est_spatial_metrics_t s_metrics_pub;
 
-/* Buffers Savitzky-Golay (400 Hz IMU) */
-static float s_wz_sg[EST_SG_LEN];
+/* Buffers Savitzky-Golay 3D (400 Hz IMU) para aceleração angular nos 3 eixos */
+static float s_w_sg[EST_SG_LEN][3];
 static float s_dt_sg[EST_SG_LEN];
 static uint32_t s_sg_fill = 0U;
 static int64_t s_last_imu_ts = 0;
 static int64_t s_last_odom_ts = 0;
+static float s_alpha_body[3] = {0.0f, 0.0f, 0.0f};
 static float s_alpha_z = 0.0f;
 static float s_a_cm_x = 0.0f;
 static float s_a_cm_y = 0.0f;
 static float s_w_body_z = 0.0f;
 static bool s_imu_fresh = false;
+
+/* Acumuladores de deslocamento/tempo dos encoders para atualização anti-quantização (ds/dtheta) */
+static float s_enc_ds_acc_mm = 0.0f;
+static float s_enc_dth_acc_rad = 0.0f;
+static float s_enc_dt_acc_s = 0.0f;
+static uint32_t s_enc_ticks_acc = 0U;
+static bool s_last_slip_now = false;
 
 /* Rastreamento de eventos de célula */
 static uint8_t s_last_cell_x = 0xFFU;
@@ -193,6 +203,12 @@ static void prv_ekf_reset_internal(float x_mm, float y_mm, float theta_rad)
     s_ekf.P[3][3] = 100.0f;
     s_ekf.P[4][4] = 0.25f;
     s_ekf.P[5][5] = 0.002f;
+
+    s_enc_ds_acc_mm = 0.0f;
+    s_enc_dth_acc_rad = 0.0f;
+    s_enc_dt_acc_s = 0.0f;
+    s_enc_ticks_acc = 0U;
+    s_last_slip_now = false;
 
     memset(&s_spatial, 0, sizeof(s_spatial));
     s_spatial.measured_cell_len_mm = MAZE_CELL_SIZE_MM;
@@ -513,6 +529,8 @@ static void task_state_estimator(void *arg)
 
         if (do_reset) {
             prv_ekf_reset_internal(rx, ry, rth);
+            memset(s_w_sg, 0, sizeof(s_w_sg));
+            memset(s_alpha_body, 0, sizeof(s_alpha_body));
             s_sg_fill = 0U;
             s_alpha_z = 0.0f;
         } else if ((odx != 0.0f) || (ody != 0.0f)) {
@@ -540,28 +558,49 @@ static void task_state_estimator(void *arg)
                 imu_auto_calib_transform_imu(&imu, w_body, a_body);
                 s_w_body_z = w_body[2];
 
-                /* Derivada Savitzky-Golay 5 pontos para alpha_z */
+                /* Derivada Savitzky-Golay 5 pontos vetorial 3D para alpha_body = [ax, ay, az] */
                 for (uint32_t j = 0U; j < (EST_SG_LEN - 1U); j++) {
-                    s_wz_sg[j] = s_wz_sg[j + 1U];
+                    s_w_sg[j][0] = s_w_sg[j + 1U][0];
+                    s_w_sg[j][1] = s_w_sg[j + 1U][1];
+                    s_w_sg[j][2] = s_w_sg[j + 1U][2];
                     s_dt_sg[j] = s_dt_sg[j + 1U];
                 }
-                s_wz_sg[4] = s_w_body_z;
+                s_w_sg[4][0] = w_body[0];
+                s_w_sg[4][1] = w_body[1];
+                s_w_sg[4][2] = w_body[2];
                 s_dt_sg[4] = dt_imu;
                 if (s_sg_fill < EST_SG_LEN) {
                     s_sg_fill++;
                 }
                 if (s_sg_fill >= EST_SG_LEN) {
-                    float dt_avg = 0.2f * (s_dt_sg[0] + s_dt_sg[1] + s_dt_sg[2] + s_dt_sg[3] + s_dt_sg[4]);
-                    s_alpha_z = (-2.0f * s_wz_sg[0] - s_wz_sg[1] + s_wz_sg[3] + 2.0f * s_wz_sg[4])
-                              / (10.0f * fmaxf(dt_avg, 1e-4f));
+                    const float dt_avg = 0.2f * (s_dt_sg[0] + s_dt_sg[1] + s_dt_sg[2] + s_dt_sg[3] + s_dt_sg[4]);
+                    const float denom = 10.0f * fmaxf(dt_avg, 1e-4f);
+                    for (uint32_t ax = 0U; ax < 3U; ax++) {
+                        s_alpha_body[ax] = (-2.0f * s_w_sg[0][ax] - s_w_sg[1][ax] +
+                                            s_w_sg[3][ax] + 2.0f * s_w_sg[4][ax]) / denom;
+                    }
+                    s_alpha_z = s_alpha_body[2];
                 }
 
-                /* Translação de corpo rígido da IMU para o eixo das rodas */
+                /* Translação de corpo rígido 3D completa: a_CM = a_IMU - (alpha x r) - w x (w x r),
+                 * preservando a cota vertical física rz = -15,7 mm da IMU montada na vertical. */
                 const float rx_m = calib.r_imu_m[0];
                 const float ry_m = calib.r_imu_m[1];
-                const float wz2 = s_w_body_z * s_w_body_z;
-                s_a_cm_x = a_body[0] + s_alpha_z * ry_m + wz2 * rx_m;
-                s_a_cm_y = a_body[1] - s_alpha_z * rx_m + wz2 * ry_m;
+                const float rz_m = calib.r_imu_m[2];
+
+                const float alpha_x_r_x = (s_alpha_body[1] * rz_m) - (s_alpha_body[2] * ry_m);
+                const float alpha_x_r_y = (s_alpha_body[2] * rx_m) - (s_alpha_body[0] * rz_m);
+
+                const float w_x_r[3] = {
+                    (w_body[1] * rz_m) - (w_body[2] * ry_m),
+                    (w_body[2] * rx_m) - (w_body[0] * rz_m),
+                    (w_body[0] * ry_m) - (w_body[1] * rx_m),
+                };
+                const float w_x_wxr_x = (w_body[1] * w_x_r[2]) - (w_body[2] * w_x_r[1]);
+                const float w_x_wxr_y = (w_body[2] * w_x_r[0]) - (w_body[0] * w_x_r[2]);
+
+                s_a_cm_x = a_body[0] - alpha_x_r_x - w_x_wxr_x;
+                s_a_cm_y = a_body[1] - alpha_x_r_y - w_x_wxr_y;
             }
         }
 
@@ -576,8 +615,28 @@ static void task_state_estimator(void *arg)
             }
         }
 
-        /* 4. Predição EKF RK2 */
-        prv_ekf_predict_rk2(dt_step, s_a_cm_x * 1000.0f);
+        /* 4. Predição EKF RK2 com proteção ZUPT em estados estacionários (evita drift por inclinação/calib) */
+        const bool has_sys = (topic_bus_peek_system_state(&sys_state) == ESP_OK);
+        const bool static_state = !has_sys ||
+                                  (sys_state.state == STATE_IDLE) ||
+                                  (sys_state.state == STATE_ARMED_EXPLORE) ||
+                                  (sys_state.state == STATE_READY_FAST_RUN) ||
+                                  (sys_state.state == STATE_COUNTDOWN) ||
+                                  (sys_state.state == STATE_GOAL_STOPPED) ||
+                                  (sys_state.state == STATE_FAULT);
+        const bool wheels_still = (!odom_fresh) ||
+                                  ((odom.delta_ticks_left == 0) && (odom.delta_ticks_right == 0));
+
+        const float a_pred_mm_s2 = (static_state && wheels_still) ? 0.0f : (s_a_cm_x * 1000.0f);
+        prv_ekf_predict_rk2(dt_step, a_pred_mm_s2);
+
+        if (static_state && wheels_still) {
+            /* Zero-Velocity Update (ZUPT): fixa v=0 e omega=0 quando parado fora de navegação */
+            const float h_zupt_v[6] = {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
+            const float h_zupt_w[6] = {0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f};
+            prv_ekf_update_scalar_joseph(0.0f - s_ekf.x[3], h_zupt_v, 4.0f);
+            prv_ekf_update_scalar_joseph(0.0f - s_ekf.x[4], h_zupt_w, 1e-4f);
+        }
 
         /* 5. Atualização IMU Z-gyro: z_gyro = omega + b_wz */
         if (s_imu_fresh) {
@@ -586,24 +645,39 @@ static void task_state_estimator(void *arg)
             prv_ekf_update_scalar_joseph(innov_g, h_gyro, EST_R_GYRO_Z);
         }
 
-        /* 6. Atualização Encoders + Detecção de Slip (infla R_enc 25x) */
-        bool slip_now = false;
+        /* 6. Atualização Encoders acumulada em ds/dtheta + Detecção de Slip (anti-quantização) */
         if (odom_fresh) {
-            float v_enc = 0.5f * (odom.vel_left_mm_s + odom.vel_right_mm_s);
-            float w_enc = (odom.vel_right_mm_s - odom.vel_left_mm_s)
-                        / fmaxf(calib.track_width_mm, 20.0f);
+            const float ds_inc = 0.5f * (odom.dist_left_mm + odom.dist_right_mm);
+            const float dth_inc = (odom.dist_right_mm - odom.dist_left_mm)
+                                / fmaxf(calib.track_width_mm, 20.0f);
 
-            if (fabsf(v_enc - s_ekf.x[3]) > SLIP_RESIDUAL_THRESH_MM_S) {
-                slip_now = true;
+            s_enc_ds_acc_mm += ds_inc;
+            s_enc_dth_acc_rad += dth_inc;
+            s_enc_dt_acc_s += dt_step;
+            s_enc_ticks_acc += (uint32_t)(labs((long)odom.delta_ticks_left) +
+                                          labs((long)odom.delta_ticks_right));
+            s_spatial.s_total_mm += fabsf(ds_inc);
+
+            /* Só injeta inovação de velocidade no EKF após >= 4 pulsos totais ou >= 8 ms acumulados */
+            if ((s_enc_ticks_acc >= 4U) || (s_enc_dt_acc_s >= 0.008f)) {
+                const float dt_acc = fmaxf(s_enc_dt_acc_s, 1e-4f);
+                const float v_enc = s_enc_ds_acc_mm / dt_acc;
+                const float w_enc = s_enc_dth_acc_rad / dt_acc;
+
+                const bool slip_now = (fabsf(v_enc - s_ekf.x[3]) > SLIP_RESIDUAL_THRESH_MM_S);
+                s_last_slip_now = slip_now;
+
+                const float r_mult = slip_now ? EST_SLIP_INFLATE_FACTOR : 1.0f;
+                const float h_v[6] = {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
+                const float h_w[6] = {0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f};
+                prv_ekf_update_scalar_joseph(v_enc - s_ekf.x[3], h_v, EST_R_V_ENC_BASE * r_mult);
+                prv_ekf_update_scalar_joseph(w_enc - s_ekf.x[4], h_w, EST_R_W_ENC_BASE * r_mult);
+
+                s_enc_ds_acc_mm = 0.0f;
+                s_enc_dth_acc_rad = 0.0f;
+                s_enc_dt_acc_s = 0.0f;
+                s_enc_ticks_acc = 0U;
             }
-
-            const float r_mult = slip_now ? EST_SLIP_INFLATE_FACTOR : 1.0f;
-            const float h_v[6] = {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
-            const float h_w[6] = {0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f};
-            prv_ekf_update_scalar_joseph(v_enc - s_ekf.x[3], h_v, EST_R_V_ENC_BASE * r_mult);
-            prv_ekf_update_scalar_joseph(w_enc - s_ekf.x[4], h_w, EST_R_W_ENC_BASE * r_mult);
-
-            s_spatial.s_total_mm += fabsf(0.5f * (odom.dist_left_mm + odom.dist_right_mm));
         }
 
         /* 7. Compensação geométrica dos 3 APDS-9960 (L_FRONT, L_SIDE, W_SIDE) */
@@ -634,7 +708,7 @@ static void task_state_estimator(void *arg)
 
         /* 8. Correção Lateral por Paredes no EKF (alinhado ao corredor) */
         uint8_t grid_size = MAZE_MAX_SIZE;
-        if ((topic_bus_peek_system_state(&sys_state) == ESP_OK) &&
+        if (has_sys &&
             (sys_state.grid_size >= 2U) && (sys_state.grid_size <= MAZE_MAX_SIZE)) {
             grid_size = sys_state.grid_size;
         }
@@ -727,7 +801,7 @@ static void task_state_estimator(void *arg)
         s_metrics_pub.front_wall_present = front_wall;
         s_metrics_pub.left_wall_present = left_wall;
         s_metrics_pub.right_wall_present = right_wall;
-        s_metrics_pub.slip_detected = slip_now;
+        s_metrics_pub.slip_detected = s_last_slip_now;
         s_metrics_pub.a_cm_x_m_s2 = s_a_cm_x;
         s_metrics_pub.a_cm_y_m_s2 = s_a_cm_y;
         s_metrics_pub.alpha_z_rad_s2 = s_alpha_z;
@@ -750,7 +824,7 @@ static void task_state_estimator(void *arg)
         /* 11. Emissão de `TOPIC_CELL_EVENT` na troca de célula ou passagem pelo centro */
         const float dx_c = s_ekf.x[0] - (((float)cell_x + 0.5f) * MAZE_CELL_SIZE_MM);
         const float dy_c = s_ekf.x[1] - (((float)cell_y + 0.5f) * MAZE_CELL_SIZE_MM);
-        const bool in_center_zone = ((dx_c * dx_c + dy_c * dy_c) < (24.0f * 24.0f));
+        const bool in_center_zone = ((dx_c * dx_c + dy_c * dy_c) < (28.0f * 28.0f));
         const bool cell_changed = (cell_x != s_last_cell_x) || (cell_y != s_last_cell_y);
 
         if (cell_changed) {

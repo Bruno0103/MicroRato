@@ -1,0 +1,15 @@
+\babel@toc {brazilian}{}\relax 
+\contentsline {section}{\numberline {1}Visão Geral da Interface de Controle}{2}{section.1}%
+\contentsline {section}{\numberline {2}Tabela de Cores e Padrões do LED RGB}{2}{section.2}%
+\contentsline {section}{\numberline {3}Comandos do Botão \texttt {Key1} e Aceno Frontal}{2}{section.3}%
+\contentsline {subsection}{\numberline {3.1}Como Executar o Aceno Frontal Corretamente}{2}{subsection.3.1}%
+\contentsline {section}{\numberline {4}Diagrama de Estados Operacionais}{4}{section.4}%
+\contentsline {section}{\numberline {5}Como Calibrar o Carrinho (\texttt {STATE\_CALIBRATING})}{4}{section.5}%
+\contentsline {subsection}{\numberline {5.1}Preparação Antes de Calibrar}{4}{subsection.5.1}%
+\contentsline {subsection}{\numberline {5.2}Passo a Passo e Comportamento nas 4 Fases}{5}{subsection.5.2}%
+\contentsline {section}{\numberline {6}Como Iniciar o Mapeamento (Exploração)}{5}{section.6}%
+\contentsline {subsection}{\numberline {6.1}Passo a Passo para Mapear}{5}{subsection.6.1}%
+\contentsline {section}{\numberline {7}Como Iniciar o Modo Corrida Rápida (\texttt {FAST\_RUN})}{6}{section.7}%
+\contentsline {subsection}{\numberline {7.1}Cenário A — Imediatamente Após o Mapeamento}{6}{subsection.7.1}%
+\contentsline {subsection}{\numberline {7.2}Cenário B — Após Desligar ou Reiniciar o Robô (Via NVS)}{6}{subsection.7.2}%
+\contentsline {section}{\numberline {8}Proteções Automáticas e Diagnóstico de Falhas}{7}{section.8}%

@@ -112,37 +112,55 @@ extern "C" {
  * 4. Encoders Magnéticos em Quadratura (Unidades PCNT do ESP32)
  * ========================================================================== */
 
-/** @brief Canal A do encoder do motor esquerdo (entrada PCNT Unidade 0). */
-#define PIN_ENC_L_A GPIO_NUM_18
-
-/** @brief Canal B do encoder do motor esquerdo (entrada PCNT Unidade 0). */
-#define PIN_ENC_L_B GPIO_NUM_19
+/**
+ * @brief Canal A do encoder do motor esquerdo (entrada PCNT Unidade 0).
+ * @note Fases A/B invertidas em software (A=GPIO13, B=GPIO14) para compensar a
+ *       montagem mecânica espelhada do motor esquerdo N20 e garantir contagem
+ *       positiva no sentido frontal (+X).
+ */
+#define PIN_ENC_L_A GPIO_NUM_13
 
 /**
- * @brief Canal A do encoder do motor direito (entrada PCNT Unidade 1).
+ * @brief Canal B do encoder do motor esquerdo (entrada PCNT Unidade 0).
  * @note GPIO14 é pino TMS (JTAG) com pull-up interno fraco no boot; o estágio
  *       push-pull ou coletor-aberto com pull-up do sensor Hall do N20 não
  *       conflita com o boot normal da Flash.
  */
-#define PIN_ENC_R_A GPIO_NUM_14
+#define PIN_ENC_L_B GPIO_NUM_14
+
+/**
+ * @brief Canal A do encoder do motor direito (entrada PCNT Unidade 1).
+ * @note Validado em bancada: roda direita ligada a GPIO18/GPIO19, com contagem
+ *       positiva no sentido frontal (+X).
+ */
+#define PIN_ENC_R_A GPIO_NUM_18
 
 /** @brief Canal B do encoder do motor direito (entrada PCNT Unidade 1). */
-#define PIN_ENC_R_B GPIO_NUM_13
+#define PIN_ENC_R_B GPIO_NUM_19
 
 /* ============================================================================
  * 5. Driver de Motores Dual Ponte-H (DRV8833 / Equivalente PWM)
  * ========================================================================== */
 
-/** @brief Entrada AIN1 do driver (controle PWM motor esquerdo, sentido
- * direto/freio). */
-#define PIN_DRV_AIN1 GPIO_NUM_33
+/**
+ * @brief Entrada AIN1 do driver (controle PWM motor esquerdo, sentido
+ *        direto/freio).
+ * @note Polaridade AIN1/AIN2 invertida em software (AIN1=GPIO25, AIN2=GPIO33)
+ *       para compensar a montagem espelhada do motor esquerdo no chassi,
+ *       garantindo movimento frontal (+X) para esforço `u_left > 0`.
+ */
+#define PIN_DRV_AIN1 GPIO_NUM_25
 
 /** @brief Entrada AIN2 do driver (controle PWM motor esquerdo, sentido
  * reverso/freio). */
-#define PIN_DRV_AIN2 GPIO_NUM_25
+#define PIN_DRV_AIN2 GPIO_NUM_33
 
-/** @brief Entrada BIN1 do driver (controle PWM motor direito, sentido
- * direto/freio). */
+/**
+ * @brief Entrada BIN1 do driver (controle PWM motor direito, sentido
+ *        direto/freio).
+ * @note Polaridade direta em software (BIN1=GPIO26, BIN2=GPIO32), garantindo
+ *       movimento frontal (+X) do lado direito para esforço `u_right > 0`.
+ */
 #define PIN_DRV_BIN1 GPIO_NUM_26
 
 /** @brief Entrada BIN2 do driver (controle PWM motor direito, sentido

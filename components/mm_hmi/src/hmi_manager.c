@@ -54,6 +54,7 @@ typedef struct {
     bool raw_pressed;
     int64_t raw_change_ms;
     bool debounced_pressed;
+    bool boot_release_seen; /**< Garante soltura estável de GPIO0 (>= 25 ms HIGH) antes de aceitar cliques/DTR */
     int64_t press_start_ms;
     bool long_press_emitted;
     uint8_t pending_clicks;
@@ -97,6 +98,16 @@ static void prv_process_button(hmi_btn_fsm_t *btn, int64_t now_ms)
     if ((btn->debounced_pressed != btn->raw_pressed) &&
         ((now_ms - btn->raw_change_ms) >= (int64_t)HMI_BTN_DEBOUNCE_MS)) {
         btn->debounced_pressed = btn->raw_pressed;
+    }
+
+    /* Bloqueia eventos até GPIO0 permanecer continuamente solto (HIGH) por >= 25 ms,
+     * evitando falso LONG_PRESS ou clique espúrio gerado pelo sinal DTR/boot na UART0. */
+    if (!btn->boot_release_seen) {
+        if (!btn->debounced_pressed && !btn->raw_pressed &&
+            ((now_ms - btn->raw_change_ms) >= (int64_t)HMI_BTN_DEBOUNCE_MS)) {
+            btn->boot_release_seen = true;
+        }
+        return;
     }
 
     /* Borda de pressionamento (solto -> pressionado) */
@@ -175,16 +186,26 @@ static void prv_render_rgb(const msg_system_state_t *sys,
             *out_b = 0U;
             return;
         }
-        if (flash_mode == GOAL_MODE_CENTER) {
+        switch (flash_mode) {
+        case GOAL_MODE_CENTER:
             /* Ciano para meta no CENTRO */
             *out_r = 0U;
             *out_g = 255U;
             *out_b = 255U;
-        } else {
+            break;
+        case GOAL_MODE_OPPOSITE_CORNER:
             /* Magenta para meta na QUINA OPOSTA */
             *out_r = 255U;
             *out_g = 0U;
             *out_b = 255U;
+            break;
+        case GOAL_MODE_AUTO_2X2:
+        default:
+            /* Âmbar para descoberta autônoma de sala aberta 2x2 */
+            *out_r = 255U;
+            *out_g = 180U;
+            *out_b = 0U;
+            break;
         }
         return;
     }
@@ -304,10 +325,12 @@ static void prv_task_hmi_led_btn(void *arg)
     const TickType_t period_ticks = pdMS_TO_TICKS(TASK_HMI_PERIOD_MS);
     TickType_t last_wake = xTaskGetTickCount();
 
+    const bool init_pressed = (gpio_get_level(PIN_BTN_BOOT) == 0);
     hmi_btn_fsm_t btn = {
-        .raw_pressed = (gpio_get_level(PIN_BTN_BOOT) == 0),
+        .raw_pressed = init_pressed,
         .raw_change_ms = esp_timer_get_time() / 1000LL,
-        .debounced_pressed = false,
+        .debounced_pressed = init_pressed,
+        .boot_release_seen = false,
         .press_start_ms = 0,
         .long_press_emitted = false,
         .pending_clicks = 0U,

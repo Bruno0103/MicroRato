@@ -36,10 +36,15 @@ static const char *TAG = "mm_motion_ctrl";
 #define MC_ANTI_WINDUP_KB           12.0f
 #define MC_INTEGRAL_MAX_U           0.60f
 
-/* Travas de segurança frontal (distância face do sensor -> parede, mm) */
-#define MC_FRONT_HARD_STOP_MM       16.0f
-#define MC_FRONT_LOCK_ENGAGE_MM     55.0f
-#define MC_FRONT_GOAL_TARGET_MM     30.5f
+/* Travas de segurança frontal (distância face do sensor -> parede, mm) para L_FRONT=68,0 mm */
+#define MC_FRONT_HARD_STOP_MM           8.5f
+#define MC_FRONT_LOCK_ENGAGE_MM         58.0f
+#define MC_FRONT_GOAL_TARGET_MM         (0.5f * MAZE_FREE_GAP_NOMINAL_MM - SENSOR_IR_L_FRONT_MM + ROBOT_ENVELOPE_OFFSET_X_MM)
+
+/* Pré-recuo automático antes de pivô quando a face frontal está muito próxima da parede */
+#define MC_PIVOT_FRONT_CLEAR_ENGAGE_MM  18.0f
+#define MC_PIVOT_FRONT_CLEAR_TARGET_MM  24.0f
+#define MC_PIVOT_PREBACK_MAX_MM         20.0f
 
 #define MC_PIVOT_TOL_RAD            0.025f
 #define MC_PIVOT_TIMEOUT_US         2500000LL
@@ -80,10 +85,12 @@ typedef struct {
     float a_ref_l_lpf;
     float a_ref_r_lpf;
 
-    /* Supervisão de stall, atualização RLS 100 Hz e sequência */
+    /* Supervisão de stall, atualização RLS 100 Hz, pré-recuo pré-pivô e sequência */
     uint32_t stall_ms;
     bool stall_latched;
     bool goal_hold_brake;
+    float pivot_preback_mm;
+    bool pivot_prebacking;
     uint32_t rls_div_cnt;
     uint32_t seg_seq_done;
     bool abort_req;
@@ -120,6 +127,21 @@ static inline float prv_wrap_pi(float a)
         a += 2.0f * MC_PI_F;
     }
     return a;
+}
+
+/**
+ * @brief Limitador preditivo de corrente de armadura para proteção da ponte-H DRV8833.
+ * @note  Modela a força contra-eletromotriz real `V_emf = K_e * v_roda` e limita a tensão
+ *        aplicada em 2S cheia (`BATTERY_MAX_V = 8,4 V`) de forma que
+ *        `|V_app - V_emf| / R_a <= DRV8833_MAX_SAFE_CURRENT_A` (1,45 A < 2,0 A OCP).
+ */
+static inline float prv_clamp_current_u(float u_raw, float v_wheel_mm_s)
+{
+    const float v_emf = MOTOR_KE_V_PER_MM_S * v_wheel_mm_s;
+    const float dv_i = DRV8833_MAX_SAFE_CURRENT_A * MOTOR_RA_OHM;
+    const float u_hi = fminf(MOTOR_PWM_MAX_DUTY, (v_emf + dv_i) / BATTERY_MAX_V);
+    const float u_lo = fmaxf(-MOTOR_PWM_MAX_DUTY, (v_emf - dv_i) / BATTERY_MAX_V);
+    return prv_clampf(u_raw, u_lo, u_hi);
 }
 
 static inline bool prv_is_arc_seg(const motion_segment_t *seg)
@@ -177,6 +199,8 @@ static void prv_setup_segment(const motion_segment_t *seg, const msg_robot_pose_
     s_mc.seg = *seg;
     s_mc.active = true;
     s_mc.goal_hold_brake = false;
+    s_mc.pivot_preback_mm = 0.0f;
+    s_mc.pivot_prebacking = false;
     s_mc.s_progress_mm = 0.0f;
     s_mc.seg_start_us = esp_timer_get_time();
 
@@ -239,7 +263,7 @@ static void prv_eval_segment_kinematics(const msg_robot_pose_t *pose,
         *out_len = 0.0f;
         *out_theta_ref = seg->target_heading_rad;
         float e_th = prv_wrap_pi(seg->target_heading_rad - pose->theta_rad);
-        if ((fabsf(e_th) <= MC_PIVOT_TOL_RAD) && (fabsf(pose->omega_rad_s) < 0.25f)) {
+        if (!s_mc.pivot_prebacking && (fabsf(e_th) <= MC_PIVOT_TOL_RAD) && (fabsf(pose->omega_rad_s) < 0.25f)) {
             *out_finished = true;
         }
         return;
@@ -579,8 +603,30 @@ static void task_motion_ctrl(void *arg)
         const float j_max = is_fast ? FAST_JERK_MAX_MM_S3 : 18000.0f;
 
         if (s_mc.seg.type == SEG_PIVOT) {
-            v_target = 0.0f;
-            s_mc.v_ref_mm_s = 0.0f;
+            /* Pré-recuo de segurança antes do pivô caso L_FRONT=68 mm esteja muito próximo da parede */
+            float ir_scales_piv[3] = {1.0f, 1.0f, 1.0f};
+            ml_adaptive_get_ir_scales(ir_scales_piv);
+            const float d_front_face = ir.front.valid ? (ir.front.dist_mm * ir_scales_piv[IR_CH_FRONT]) : 999.0f;
+
+            if (ir.front.valid &&
+                (d_front_face < MC_PIVOT_FRONT_CLEAR_ENGAGE_MM) &&
+                (s_mc.pivot_preback_mm < MC_PIVOT_PREBACK_MAX_MM)) {
+                s_mc.pivot_prebacking = true;
+            } else if (s_mc.pivot_prebacking &&
+                       (!ir.front.valid ||
+                        (d_front_face >= MC_PIVOT_FRONT_CLEAR_TARGET_MM) ||
+                        (s_mc.pivot_preback_mm >= MC_PIVOT_PREBACK_MAX_MM))) {
+                s_mc.pivot_prebacking = false;
+            }
+
+            if (s_mc.pivot_prebacking) {
+                v_target = -80.0f;
+                s_mc.v_ref_mm_s = 80.0f;
+                s_mc.pivot_preback_mm += fabsf(fminf(pose.v_mm_s, 0.0f)) * dt;
+            } else {
+                v_target = 0.0f;
+                s_mc.v_ref_mm_s = 0.0f;
+            }
         } else {
             const float d_rem = fmaxf(seg_len - s_cur, 0.0f);
             const float a_acc = fmaxf(s_mc.seg.a_acc_mm_s2, 500.0f);
@@ -660,14 +706,18 @@ static void task_motion_ctrl(void *arg)
         /* 8. Malha externa de orientação e velocidade angular de referência */
         float omega_ref = 0.0f;
         if (s_mc.seg.type == SEG_PIVOT) {
-            float e_th = prv_wrap_pi(s_mc.seg.target_heading_rad - pose.theta_rad);
-            float w_mag = fminf(omega_prof_max, sqrtf(2.0f * alpha_prof_max * fabsf(e_th)));
-            if (fabsf(e_th) < 0.020f) {
-                w_mag = 0.0f;
+            if (s_mc.pivot_prebacking) {
+                omega_ref = 0.0f;
+            } else {
+                float e_th = prv_wrap_pi(s_mc.seg.target_heading_rad - pose.theta_rad);
+                float w_mag = fminf(omega_prof_max, sqrtf(2.0f * alpha_prof_max * fabsf(e_th)));
+                if (fabsf(e_th) < 0.020f) {
+                    w_mag = 0.0f;
+                }
+                float w_trapez = (e_th >= 0.0f) ? w_mag : -w_mag;
+                omega_ref = prv_clampf(0.5f * w_trapez + (KP_HEADING_INIT * 0.8f) * e_th,
+                                       -omega_prof_max, omega_prof_max);
             }
-            float w_trapez = (e_th >= 0.0f) ? w_mag : -w_mag;
-            omega_ref = prv_clampf(0.5f * w_trapez + (KP_HEADING_INIT * 0.8f) * e_th,
-                                   -omega_prof_max, omega_prof_max);
         } else {
             const float omega_ff = v_target * kappa;
             const float omega_wall = prv_clampf(
@@ -739,8 +789,9 @@ static void task_motion_ctrl(void *arg)
             }
         }
 
-        const float u_l_sat = prv_clampf(u_l_raw, -MOTOR_PWM_MAX_DUTY, MOTOR_PWM_MAX_DUTY);
-        const float u_r_sat = prv_clampf(u_r_raw, -MOTOR_PWM_MAX_DUTY, MOTOR_PWM_MAX_DUTY);
+        /* Saturação física conjunta com limitador preditivo de corrente EMF no DRV8833 (<= 1,45 A) */
+        const float u_l_sat = prv_clamp_current_u(u_l_raw, odom.vel_left_mm_s);
+        const float u_r_sat = prv_clamp_current_u(u_r_raw, odom.vel_right_mm_s);
 
         /* Anti-windup por back-calculation nos dois integradores */
         const float u_lin_sat = 0.5f * (u_l_sat + u_r_sat) - 0.5f * (u_ff_l + u_ff_r);

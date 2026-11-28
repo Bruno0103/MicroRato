@@ -44,21 +44,57 @@ extern "C" {
  */
 #define MAZE_CONSTRUCT_TOL_MM       30.0f
 
-/** @brief Altura padrão das paredes do labirinto Micromouse em mm. */
-#define MAZE_WALL_HEIGHT_MM         50.0f
+/** @brief Altura padrão das paredes do labirinto Micromouse em mm (Regra X TUR 2026, p. 14). */
+#define MAZE_WALL_HEIGHT_MM         60.0f
 
 /* ============================================================================
- * 2. Dimensões do Chassi e Offsets dos Sensores APDS-9960
+ * 2. Dimensões do Chassi e Offsets dos Sensores APDS-9960 (Fusion 360 Montagem)
  * ========================================================================== */
 
-/** @brief Limite máximo regulamentar de largura e comprimento do robô em mm. */
+/** @brief Limite máximo regulamentar de largura e comprimento do robô em mm (Regra X TUR). */
 #define ROBOT_MAX_DIM_MM            160.0f
 
-/** @brief Largura total nominal do robô em mm (<= ROBOT_MAX_DIM_MM). */
-#define ROBOT_WIDTH_MM              108.0f
+/** @brief Largura total externa entre as faces laterais dos pneus Ø65–68 mm em mm (CAD). */
+#define ROBOT_WIDTH_MM              136.2f
 
-/** @brief Comprimento total nominal do robô em mm (<= ROBOT_MAX_DIM_MM). */
-#define ROBOT_LENGTH_MM             118.0f
+/** @brief Comprimento total do envelope do chassi em mm (`ROBOT_FRONT_EXTENT_MM + ROBOT_REAR_EXTENT_MM`). */
+#define ROBOT_LENGTH_MM             103.1f
+
+/**
+ * @brief Extensão longitudinal frontal e traseira medidas a partir da origem no ponto médio
+ *        do eixo das rodas motrizes (referencial do corpo +X para frente, Fusion 360).
+ * @note  Como `ROBOT_FRONT_EXTENT_MM != ROBOT_REAR_EXTENT_MM`, o centro geométrico do envelope
+ *        fica deslocado `+ROBOT_ENVELOPE_OFFSET_X_MM` à frente do eixo das rodas.
+ */
+#define ROBOT_FRONT_EXTENT_MM        68.5f
+#define ROBOT_REAR_EXTENT_MM         34.6f
+
+/** @brief Deslocamento longitudinal do centro do envelope em relação ao eixo das rodas (mm). */
+#define ROBOT_ENVELOPE_OFFSET_X_MM   (0.5f * (ROBOT_FRONT_EXTENT_MM - ROBOT_REAR_EXTENT_MM))
+
+/** @brief Raio máximo de varredura rotacional medido a partir do eixo das rodas (mm, CAD). */
+#define ROBOT_PIVOT_RADIUS_MM        77.3f
+
+/** @brief Metade do comprimento longitudinal do pneu Ø65–68 mm em contato/projeção lateral (mm). */
+#define ROBOT_TIRE_HALF_LEN_MM       34.5f
+
+/** @brief Folga lateral nominal de cada lado dentro do corredor de 165 mm livres (mm). */
+#define ROBOT_LAT_CLEARANCE_NOM_MM   (0.5f * (MAZE_FREE_GAP_NOMINAL_MM - ROBOT_WIDTH_MM))
+
+/** @brief Gate geométrico universal de corredores diagonais a 45° entre postes de 15 mm. */
+#define TRAJ_DIAG_CLEARANCE_MIN_MM   12.0f
+#define ROBOT_DIAG_FREE_WIDTH_MM(gap_mm) (((gap_mm) * 0.70710678f) - (0.70710678f * MAZE_WALL_THICKNESS_MM))
+#define ROBOT_CAN_DIAG_45(gap_mm)    ((ROBOT_DIAG_FREE_WIDTH_MM(gap_mm) - ROBOT_WIDTH_MM) >= TRAJ_DIAG_CLEARANCE_MIN_MM)
+
+/**
+ * @brief Prior CAD 3D da posição da IMU LSM6DS3 no referencial do corpo (metros),
+ *        com origem no ponto médio do eixo das rodas (+X frente, +Y esquerda, +Z cima).
+ * @note  Placa montada verticalmente na parede interna direita; preserva `rz = -15,7 mm`
+ *        para compensar integralmente `alpha x r + omega x (omega x r)` na cinemática 3D.
+ */
+#define IMU_LEVER_X_CAD_M            (+0.0325f)
+#define IMU_LEVER_Y_CAD_M            (-0.0319f)
+#define IMU_LEVER_Z_CAD_M            (-0.0157f)
 
 /**
  * @brief Offsets físicos dos 3 sensores APDS-9960 no referencial do corpo do robô.
@@ -74,9 +110,12 @@ extern "C" {
  *       eixo de simetria longitudinal; a distância da linha central até a parede é
  *       `W_SIDE_MM + dist_lateral_mm`.
  */
-#define SENSOR_IR_L_FRONT_MM        52.0f
-#define SENSOR_IR_L_SIDE_MM         34.0f
-#define SENSOR_IR_W_SIDE_MM         44.0f
+#define SENSOR_IR_L_FRONT_MM        68.0f
+#define SENSOR_IR_L_SIDE_MM         50.1f
+#define SENSOR_IR_W_SIDE_MM         36.0f
+
+/** @brief Altura do plano óptico dos 3 APDS-9960 em relação ao piso da arena (mm, CAD). */
+#define SENSOR_IR_Z_GROUND_MM       25.3f
 
 /** @brief Aliases curtos para os offsets dos sensores IR APDS-9960 (mm). */
 #define L_FRONT_MM                  SENSOR_IR_L_FRONT_MM
@@ -87,7 +126,7 @@ extern "C" {
 #define SENSOR_IR_SIDE_YAW_RAD      0.0f
 
 /** @brief Faixa útil de medição calibrada para o APDS-9960 em mm. */
-#define SENSOR_IR_MIN_VALID_MM      8.0f
+#define SENSOR_IR_MIN_VALID_MM      6.0f
 #define SENSOR_IR_MAX_VALID_MM      220.0f
 
 /**
@@ -115,25 +154,28 @@ extern "C" {
  * @note Pode ser sobrescrita via flag de compilação `-DN20_GEAR_RATIO=30.0f`.
  */
 #ifndef N20_GEAR_RATIO
-#define N20_GEAR_RATIO              50.0f
+#define N20_GEAR_RATIO              20.5f
 #endif
+
+/** @brief Incerteza nominal de fabricação da caixa de redução planetária/metálica N20. */
+#define N20_GEAR_RATIO_TOL          0.3f
 
 /**
  * @brief Contagens totais do encoder por volta completa da roda motriz.
  * @note Fórmula: `7 PPR * 4x quadratura * N20_GEAR_RATIO`
- *       (Ex.: 50:1 -> 1400 contagens/volta; 30:1 -> 840 contagens/volta).
+ *       (Ex.: 20,5:1 -> 574,0 contagens/volta; faixa nominal ±0,3 -> 565,6..582,4 contagens/volta).
  */
 #define ENCODER_CPR_WHEEL           (N20_ENC_PPR_MOTOR * N20_QUADRATURE_FACTOR * N20_GEAR_RATIO)
 
-/** @brief Diâmetro nominal padrão das rodas com pneu de silicone em mm (sobrescrito por calibração). */
-#define WHEEL_DIAMETER_MM_DEFAULT   32.0f
+/** @brief Diâmetro nominal padrão das rodas Ø65–68 mm em mm (sobrescrito por calibração `'c'`). */
+#define WHEEL_DIAMETER_MM_DEFAULT   66.5f
 #define WHEEL_DIAMETER_MM           WHEEL_DIAMETER_MM_DEFAULT
 
 /** @brief Circunferência nominal da roda em mm (`pi * D`). */
 #define WHEEL_CIRCUMFERENCE_MM_DEFAULT (3.14159265f * WHEEL_DIAMETER_MM_DEFAULT)
 
-/** @brief Bitola nominal padrão entre os centros das rodas esquerda e direita em mm. */
-#define TRACK_WIDTH_MM_DEFAULT      88.0f
+/** @brief Bitola nominal padrão entre os centros dos pneus esquerdo e direito em mm (CAD). */
+#define TRACK_WIDTH_MM_DEFAULT      111.2f
 #define TRACK_WIDTH_MM              TRACK_WIDTH_MM_DEFAULT
 
 /** @brief Fator nominal de conversão de contagens PCNT para deslocamento linear em mm/tick. */
@@ -142,37 +184,50 @@ extern "C" {
 /** @brief Frequência do sinal PWM aplicado ao driver DRV8833 em Hz (acima do espectro audível). */
 #define MOTOR_PWM_FREQ_HZ           25000U
 
-/** @brief Esforço normalizado máximo de atuação nos motores `[-1.0, +1.0]`. */
-#define MOTOR_PWM_MAX_DUTY          1.0f
-
-/** @brief Tensão nominal da bateria LiPo 2S utilizada para compensação de ganho (V). */
+/**
+ * @brief Parâmetros elétricos dos motores N20 6 V 750 RPM, bateria Li-Ion 2S 18650
+ *        e limites de corrente seguros para o estágio de potência DRV8833.
+ * @note  Datasheet DRV8833: 1,5 A RMS contínuos / 2,0 A pico por ponte H. Com R_a = 3,75 Ohm,
+ *        limitar o esforço máximo a 0,85 e restringir a corrente preditiva a 1,45 A evita
+ *        desarme por OCP (Sobrecorrente) em 2S cheia (8,4 V).
+ */
+#define MOTOR_NOMINAL_V             6.0f
 #define BATTERY_NOMINAL_V           7.4f
+#define BATTERY_MAX_V               8.4f
+#define MOTOR_RA_OHM                3.75f
+#define MOTOR_NO_LOAD_RPM_6V        750.0f
+#define MOTOR_KE_V_PER_MM_S         (MOTOR_NOMINAL_V / ((MOTOR_NO_LOAD_RPM_6V / 60.0f) * WHEEL_CIRCUMFERENCE_MM_DEFAULT))
+#define DRV8833_MAX_SAFE_CURRENT_A  1.45f
+#define DRV8833_NFAULT_ENABLE_TRIP  0U
+
+/** @brief Esforço normalizado máximo de atuação nos motores `[-0.85, +0.85]` (~6,3–7,1 V em 2S). */
+#define MOTOR_PWM_MAX_DUTY          0.85f
 
 /* ============================================================================
  * 4. Limites Dinâmicos e Cinemáticos — Modos EXPLORE vs FAST_RUN
  * ========================================================================== */
 
-/** @name Perfil EXPLORE (Mapeamento seguro e determinístico) */
+/** @name Perfil EXPLORE (Mapeamento seguro e determinístico para rodas Ø66,5 mm / 20,5:1) */
 /** @{ */
-#define EXPLORE_V_MAX_MM_S          450.0f
-#define EXPLORE_V_TURN_MM_S         260.0f
-#define EXPLORE_ACCEL_MM_S2         1800.0f
-#define EXPLORE_DECEL_MM_S2         2000.0f
-#define EXPLORE_OMEGA_MAX_RAD_S     8.0f
-#define EXPLORE_ALPHA_MAX_RAD_S2    45.0f
+#define EXPLORE_V_MAX_MM_S          400.0f
+#define EXPLORE_V_TURN_MM_S         220.0f
+#define EXPLORE_ACCEL_MM_S2         1400.0f
+#define EXPLORE_DECEL_MM_S2         1600.0f
+#define EXPLORE_OMEGA_MAX_RAD_S     5.5f
+#define EXPLORE_ALPHA_MAX_RAD_S2    30.0f
 /** @} */
 
-/** @name Perfil FAST_RUN (Corrida de velocidade com curvas em clotoide/diagonais) */
+/** @name Perfil FAST_RUN (Corrida de velocidade respeitando folga lateral reduzida e limite DRV8833) */
 /** @{ */
-#define FAST_V_MAX_MM_S             1400.0f
-#define FAST_V_TURN_90_MM_S         550.0f
-#define FAST_V_TURN_180_MM_S        480.0f
-#define FAST_V_DIAG_MM_S            1100.0f
-#define FAST_ACCEL_MM_S2            4500.0f
-#define FAST_DECEL_MM_S2            5000.0f
-#define FAST_JERK_MAX_MM_S3         35000.0f
-#define FAST_OMEGA_MAX_RAD_S        14.0f
-#define FAST_ALPHA_MAX_RAD_S2       90.0f
+#define FAST_V_MAX_MM_S             1350.0f
+#define FAST_V_TURN_90_MM_S         450.0f
+#define FAST_V_TURN_180_MM_S        400.0f
+#define FAST_V_DIAG_MM_S            950.0f
+#define FAST_ACCEL_MM_S2            2800.0f
+#define FAST_DECEL_MM_S2            3200.0f
+#define FAST_JERK_MAX_MM_S3         22000.0f
+#define FAST_OMEGA_MAX_RAD_S        9.5f
+#define FAST_ALPHA_MAX_RAD_S2       55.0f
 /** @} */
 
 /** @brief Coeficiente de atrito pneu-piso padrão usado para limitar `v² / R <= mu * g`. */
@@ -189,39 +244,39 @@ extern "C" {
 #define CTRL_LOOP_HZ                1000U
 #define CTRL_LOOP_DT_S              0.001f
 
-/** @name Ganhos iniciais PID de velocidade linear (entrada: erro em mm/s, saída: esforço [-1, 1]) */
+/** @name Ganhos iniciais PID de velocidade linear (entrada: erro em mm/s, saída: esforço [-0.85, 0.85]) */
 /** @{ */
-#define KP_VEL_LIN_INIT             0.0014f
-#define KI_VEL_LIN_INIT             0.0120f
-#define KD_VEL_LIN_INIT             0.00002f
+#define KP_VEL_LIN_INIT             0.00045f
+#define KI_VEL_LIN_INIT             0.0040f
+#define KD_VEL_LIN_INIT             0.000008f
 /** @} */
 
 /** @name Ganhos iniciais PID de velocidade angular / yaw (entrada: erro rad/s, saída: esforço diferencial) */
 /** @{ */
-#define KP_OMEGA_INIT               0.065f
-#define KI_OMEGA_INIT               0.450f
-#define KD_OMEGA_INIT               0.0008f
+#define KP_OMEGA_INIT               0.030f
+#define KI_OMEGA_INIT               0.200f
+#define KD_OMEGA_INIT               0.00035f
 /** @} */
 
 /** @name Ganhos iniciais de malha externa de orientação e alinhamento em célula */
 /** @{ */
 #define KP_HEADING_INIT             6.0f
 #define KD_HEADING_INIT             0.18f
-#define KP_WALL_ALIGN_INIT          0.025f
-#define KD_WALL_ALIGN_INIT          0.004f
-#define WALL_ALIGN_MAX_OMEGA_RAD_S  2.5f
+#define KP_WALL_ALIGN_INIT          0.032f
+#define KD_WALL_ALIGN_INIT          0.005f
+#define WALL_ALIGN_MAX_OMEGA_RAD_S  2.2f
 #define KP_FRONT_DIST_INIT          4.0f
-#define FRONT_STOP_DIST_MM          42.0f
+#define FRONT_STOP_DIST_MM          24.0f
 /** @} */
 
 /** @name Parâmetros do estimador online RLS (Recursive Least Squares) e detecção de falha */
 /** @{ */
 #define RLS_LAMBDA_FORGET           0.995f   /**< Fator de esquecimento exponencial do RLS */
-#define RLS_KV_INIT                 0.0011f  /**< Estimativa inicial (esforço / (mm/s)) por motor */
-#define SLIP_RESIDUAL_THRESH_MM_S   180.0f   /**< Diferença máxima entre odometria e IMU/modelo */
-#define STALL_PWM_MIN               0.45f    /**< Esforço mínimo para suspeitar de motor travado */
-#define STALL_VEL_MAX_MM_S          15.0f    /**< Velocidade abaixo da qual caracteriza stall */
-#define STALL_TIMEOUT_MS            250U     /**< Persistência contínua de stall para disparar proteção */
+#define RLS_KV_INIT                 0.00032f /**< Estimativa inicial (esforço / (mm/s)) para 20,5:1 + Ø66,5 mm */
+#define SLIP_RESIDUAL_THRESH_MM_S   220.0f   /**< Diferença máxima entre odometria e IMU/modelo */
+#define STALL_PWM_MIN               0.35f    /**< Esforço mínimo para suspeitar de motor travado */
+#define STALL_VEL_MAX_MM_S          20.0f    /**< Velocidade abaixo da qual caracteriza stall */
+#define STALL_TIMEOUT_MS            220U     /**< Persistência contínua de stall para disparar proteção */
 /** @} */
 
 /* ============================================================================

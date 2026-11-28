@@ -110,6 +110,39 @@ void imu_auto_calib_transform_imu(const msg_imu_raw_t *raw,
  */
 float imu_auto_calib_eval_ir_mm(ir_channel_t ch, uint16_t raw_prox, uint16_t raw_amb);
 
+/**
+ * @brief Mede e calibra o crosstalk óptico (`p_crosstalk`) dos 3 sensores APDS-9960 em campo aberto.
+ *
+ * @details
+ * Deve ser executada com o robô parado em área sem paredes próximas (`> 220 mm`). Coleta
+ * amostras de `TOPIC_IR_DIST` por `1000 ms`, computa a média de `PDATA` e `CDATA` por canal
+ * e atualiza `p_crosstalk = clamp(mean_prox - c_offset - k_amb * mean_amb, 0, 120)`,
+ * preservando o valor anterior caso algum canal esteja saturado (`mean_prox >= 230`).
+ * Persiste o resultado atualizado na NVS (`calib_v2`).
+ *
+ * @note Não invoca `drv_apds9960_set_calib()` diretamente para preservar o grafo DAG do CMake;
+ *       o chamador (`mm_supervisor`) deve propagar `out_calib->ir` ao driver APDS-9960.
+ *
+ * @param[out] out_calib Ponteiro opcional que recebe o bloco completo atualizado.
+ * @return `ESP_OK` em sucesso, `ESP_ERR_TIMEOUT` se o mutex estiver ocupado ou código NVS/estado.
+ */
+esp_err_t imu_auto_calib_measure_ir_crosstalk(calib_blob_t *out_calib);
+
+/**
+ * @brief Aplica e persiste em NVS (`calib_v2`) as escalas individuais de encoder por roda
+ *        medidas na bancada (`mm/tick` esquerdo/direito, razão de redução e diâmetro).
+ *
+ * @param[in] mm_per_count_l Fator linear da roda esquerda em mm/tick (`0.02..2.0`).
+ * @param[in] mm_per_count_r Fator linear da roda direita em mm/tick (`0.02..2.0`).
+ * @param[in] gear_ratio_eff Razão de redução medida na caixa N20 (`5.0..200.0`).
+ * @param[in] wheel_diam_mm  Diâmetro efetivo equivalente das rodas em mm (`10.0..150.0`).
+ * @return `ESP_OK` em sucesso, `ESP_ERR_INVALID_ARG` ou erro de persistência NVS.
+ */
+esp_err_t imu_auto_calib_apply_wheel_scale(float mm_per_count_l,
+                                           float mm_per_count_r,
+                                           float gear_ratio_eff,
+                                           float wheel_diam_mm);
+
 #ifdef __cplusplus
 }
 #endif

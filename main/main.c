@@ -157,9 +157,9 @@ void app_main(void)
     const esp_err_t calib_load_err = imu_auto_calib_load_or_defaults(&boot_calib);
     const bool calib_loaded = (calib_load_err == ESP_OK);
 
-    /* Propaga parâmetros calibrados aos drivers de distância IR e odometria */
+    /* Propaga parâmetros calibrados aos drivers de distância IR e odometria (escala L/R independente) */
     (void)drv_apds9960_set_calib(boot_calib.ir);
-    (void)drv_encoder_pcnt_set_wheel_params(boot_calib.wheel_diam_mm);
+    (void)drv_encoder_pcnt_set_scale(boot_calib.mm_per_count_left, boot_calib.mm_per_count_right);
 
     if (ml_adaptive_init(boot_calib.mu_floor) != ESP_OK) {
         ESP_LOGE(TAG, "Falha ao inicializar modulo ml_adaptive");
@@ -275,7 +275,7 @@ void app_main(void)
         ESP_LOGE(TAG, "Boot finalizado com falha de hardware; entrando em STATE_FAULT");
         supervisor_trigger_fault(SUP_FAULT_BOOT_HW);
     } else {
-        ESP_LOGI(TAG, "Boot completo! Use Key1 (GPIO0): 1=Meta, 2=6x6, 3=16x16, 4=FastNVS, Longo=Calib");
-        ESP_LOGI(TAG, "UART0 diag (em IDLE/FAULT): 'e'=sensores/encoders/GPIOs | 'm'=teste motores (RODAS FORA DO CHAO!) | 'p'=pausa tela | '?'=ajuda");
+        ESP_LOGI(TAG, "Boot completo! Use Key1 (GPIO0): 1=Meta(Centro/Quina/Auto2x2), 2=6x6, 3=16x16, 4=FastNVS, Longo=Calib");
+        ESP_LOGI(TAG, "UART0 diag (em IDLE/FAULT): 'e'=sensores/encoders/GPIOs | 'm'=teste motores | 'c'=calib CPR/mm_tick | 'k'=calib crosstalk IR | 'z'=reset calib CAD | 'p'=pausa tela | '?'=ajuda");
     }
 }

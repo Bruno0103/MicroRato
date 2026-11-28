@@ -20,19 +20,20 @@ static const char *TAG = "mm_ml_adapt";
  * Limites Seguros em Caixa Fechada e Constantes de Adaptação
  * ========================================================================== */
 
-#define ML_RLS_KS_INIT          0.080f
-#define ML_RLS_KS_MIN           0.020f
+/* Limites e calibração inicial do RLS para motores N20 6 V 750 RPM (20,5:1 + Ø66,5 mm em 2S) */
+#define ML_RLS_KS_INIT          0.095f
+#define ML_RLS_KS_MIN           0.025f
 #define ML_RLS_KS_MAX           0.350f
 
-#define ML_RLS_KV_MIN           0.00030f
-#define ML_RLS_KV_MAX           0.00400f
+#define ML_RLS_KV_MIN           0.00010f
+#define ML_RLS_KV_MAX           0.00180f
 
-#define ML_RLS_KA_INIT          0.000040f
+#define ML_RLS_KA_INIT          0.000090f
 #define ML_RLS_KA_MIN           0.000000f
-#define ML_RLS_KA_MAX           0.000500f
+#define ML_RLS_KA_MAX           0.001000f
 
 #define ML_RLS_V_GATE_MM_S      30.0f
-#define ML_RLS_PWM_SAT_MAX      0.95f
+#define ML_RLS_PWM_SAT_MAX      (MOTOR_PWM_MAX_DUTY - 0.03f)
 #define ML_RLS_PWM_DEAD_MIN     0.03f
 
 #define ML_MU_MIN               0.35f
@@ -105,8 +106,8 @@ static void prv_rls_init_motor(rls_motor_ctx_t *m)
     m->theta[2] = ML_RLS_KA_INIT;
 
     m->P[0][0] = 0.010f;
-    m->P[1][1] = 1e-5f;
-    m->P[2][2] = 1e-8f;
+    m->P[1][1] = 2e-6f;
+    m->P[2][2] = 5e-8f;
 }
 
 /**
@@ -260,9 +261,9 @@ void ml_fuzzy_pid_compute(float abs_e_lat_mm,
         return;
     }
 
-    /* Normalização das 4 entradas em [0, 1] */
-    const float e_n = prv_clampf(abs_e_lat_mm / 30.0f, 0.0f, 1.0f);
-    const float de_n = prv_clampf(abs_de_lat_mm_s / 120.0f, 0.0f, 1.0f);
+    /* Normalização das 4 entradas em [0, 1] pela folga lateral real (14,4 mm) e derivada segura (80 mm/s) */
+    const float e_n = prv_clampf(abs_e_lat_mm / fmaxf(ROBOT_LAT_CLEARANCE_NOM_MM, 10.0f), 0.0f, 1.0f);
+    const float de_n = prv_clampf(abs_de_lat_mm_s / 80.0f, 0.0f, 1.0f);
     const float v_n = prv_clampf(abs_v_mm_s / fmaxf(v_max_mm_s, 50.0f), 0.0f, 1.0f);
     const float k_n = prv_clampf(abs_kappa_1_mm / 0.025f, 0.0f, 1.0f);
 

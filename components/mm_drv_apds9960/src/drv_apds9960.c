@@ -157,12 +157,14 @@ static const char *prv_ch_name(ir_channel_t ch)
  */
 static void prv_set_default_curves(void)
 {
+    /* Alinha a curva padrão inicial com imu_auto_calib_init_defaults() para leitura consistente
+     * antes mesmo de carregar ou executar a calibração NVS. */
     const calib_ir_curve_t def = {
-        .alpha = 200000.0f,
-        .beta = 2.0f,
+        .alpha = 160000.0f,
+        .beta = 1.90f,
         .c_offset = 2.0f,
-        .d0_mm = 5.0f,
-        .k_amb = 0.0f,
+        .d0_mm = 12.0f,
+        .k_amb = 0.002f,
         .p_crosstalk = 3.0f,
     };
     portENTER_CRITICAL(&s_state_mux);

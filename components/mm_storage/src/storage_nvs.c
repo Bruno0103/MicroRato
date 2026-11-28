@@ -20,8 +20,8 @@ static const char *TAG = "mm_storage";
 /** @brief Namespace NVS dedicado ao MicroRato (máximo 15 caracteres + '\0'). */
 #define STORAGE_NVS_NAMESPACE   "micromouse"
 
-/** @brief Chaves dos blobs persistidos em Flash NVS. */
-#define STORAGE_KEY_CALIB       "calib_v1"
+/** @brief Chaves dos blobs persistidos em Flash NVS (v2 separa novo layout com escalas L/R e redução efetiva). */
+#define STORAGE_KEY_CALIB       "calib_v2"
 #define STORAGE_KEY_MAZE        "maze_v1"
 
 static bool s_nvs_initialized = false;
@@ -295,7 +295,13 @@ esp_err_t storage_nvs_load_maze(maze_map_t *out_maze)
     return err;
 }
 
-esp_err_t storage_nvs_erase_maze(void)
+/**
+ * @brief Função auxiliar interna para remover uma chave específica da NVS com segurança.
+ * @param[in] key Nome da chave NVS a apagar.
+ * @param[in] desc Descrição legível do registro para mensagens de log.
+ * @return `ESP_OK` em sucesso (inclusive quando a chave não existe), ou código de erro NVS.
+ */
+static esp_err_t prv_erase_key(const char *key, const char *desc)
 {
     if (!s_nvs_initialized || (s_nvs_mutex == NULL)) {
         return ESP_ERR_INVALID_STATE;
@@ -312,12 +318,12 @@ esp_err_t storage_nvs_erase_maze(void)
         return ESP_OK;
     }
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Falha ao abrir NVS para apagar mapa: %s", esp_err_to_name(err));
+        ESP_LOGE(TAG, "Falha ao abrir NVS para apagar %s: %s", desc, esp_err_to_name(err));
         (void)xSemaphoreGive(s_nvs_mutex);
         return err;
     }
 
-    err = nvs_erase_key(handle, STORAGE_KEY_MAZE);
+    err = nvs_erase_key(handle, key);
     if (err == ESP_ERR_NVS_NOT_FOUND) {
         err = ESP_OK;
     } else if (err == ESP_OK) {
@@ -325,12 +331,22 @@ esp_err_t storage_nvs_erase_maze(void)
     }
 
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Falha ao apagar chave '%s': %s", STORAGE_KEY_MAZE, esp_err_to_name(err));
+        ESP_LOGE(TAG, "Falha ao apagar chave '%s': %s", key, esp_err_to_name(err));
     } else {
-        ESP_LOGI(TAG, "Mapa removido da NVS");
+        ESP_LOGI(TAG, "%s removido da NVS", desc);
     }
 
     nvs_close(handle);
     (void)xSemaphoreGive(s_nvs_mutex);
     return err;
+}
+
+esp_err_t storage_nvs_erase_calib(void)
+{
+    return prv_erase_key(STORAGE_KEY_CALIB, "Bloco de calibracao");
+}
+
+esp_err_t storage_nvs_erase_maze(void)
+{
+    return prv_erase_key(STORAGE_KEY_MAZE, "Mapa");
 }

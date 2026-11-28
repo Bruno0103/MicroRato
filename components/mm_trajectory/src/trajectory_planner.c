@@ -25,8 +25,6 @@ static const char *TAG = "mm_trajectory";
 #define TRAJ_LAT_MU_FACTOR  0.75f
 /** @brief Raio mínimo aceitável em mm para curvas contínuas sem degenerar em pivô. */
 #define TRAJ_MIN_RADIUS_MM  25.0f
-/** @brief Vão mínimo (mm) exigido para liberar corte diagonal de 45° em alta velocidade. */
-#define TRAJ_DIAG_MIN_GAP_MM 152.0f
 
 typedef struct {
     float v_straight_max;
@@ -143,28 +141,95 @@ static traj_profile_cfg_t prv_get_profile_cfg(motion_profile_mode_t mode)
 }
 
 /**
- * @brief Calcula o raio máximo de curva permitido pela folga real da célula.
+ * @brief Retorna `true` se a célula possui parede conhecida e confirmada na direção `dir`.
+ */
+static inline bool prv_cell_has_confirmed_wall(const maze_cell_t *cell, maze_dir_t dir)
+{
+    const uint8_t bit = (uint8_t)(1U << (uint8_t)dir);
+    return ((cell->known_mask & bit) != 0U) && ((cell->walls_mask & bit) != 0U);
+}
+
+/**
+ * @brief Converte ângulo em radianos para a direção cardeal mais próxima.
+ */
+static maze_dir_t prv_rad_to_dir(float theta_rad)
+{
+    const float c = cosf(theta_rad);
+    const float s = sinf(theta_rad);
+    if (fabsf(c) >= fabsf(s)) {
+        return (c >= 0.0f) ? DIR_EAST : DIR_WEST;
+    }
+    return (s >= 0.0f) ? DIR_NORTH : DIR_SOUTH;
+}
+
+/**
+ * @brief Calcula o ponto-alvo de parada/pivô centrado no envelope físico do robô.
+ * @note  Quando `use_offset` é verdadeiro, recua `-ROBOT_ENVELOPE_OFFSET_X_MM` (16,95 mm)
+ *        ao longo de `arrive_vec`, mantendo igual margem frontal e traseira dentro da célula
+ *        e garantindo parada 100% no interior da meta (Regra 6.3 X TUR).
+ */
+static inline traj_pt_t prv_envelope_centered_pt(traj_pt_t cell_center,
+                                                 traj_pt_t arrive_vec,
+                                                 bool use_offset)
+{
+    if (!use_offset) {
+        return cell_center;
+    }
+    return (traj_pt_t){
+        cell_center.x - ROBOT_ENVELOPE_OFFSET_X_MM * arrive_vec.x,
+        cell_center.y - ROBOT_ENVELOPE_OFFSET_X_MM * arrive_vec.y,
+    };
+}
+
+/**
+ * @brief Calcula o raio seguro de curva contínuo aplicando as 3 restrições geométricas
+ *        exatas do robô (poste interno a 45°, varredura externa do pneu e limite intercelular).
  *
  * @details
- * Fórmula de segurança geométrica:
- * \f[
- *   R_{\max} = \min\left(R_{nom},\ \frac{free\_gap - ROBOT\_WIDTH}{2} + \frac{cell\_len}{2} - margin\right)
- * \f]
- * Também limita pelo meio-passo geométrico subtraído de `0.5 * clothoid_mm` para garantir
- * que curvas em células consecutivas nunca invadam o espaço umas das outras.
+ * 1. **Poste interno a 45° (`margin_post = 5,0 mm`)**: limita o raio máximo `r_post_max`
+ *    para que o lado interno dos pneus preserve folga mínima em relação ao vértice interno.
+ * 2. **Varredura externa do pneu (`margin_ext = 4,0 mm`)**: resolve a inequação linear fechada
+ *    `(R + w_h)^2 + L_tire^2 <= (0.5*min_gap - margin_ext + R)^2` via
+ *    `c_eff = (0.5 * min_gap - margin_ext) - 0.5 * ROBOT_WIDTH_MM`, obtendo o raio mínimo
+ *    `r_min_ext`. Se `c_eff <= 0` ou `r_min_ext > r_max`, o arco colidiria com a parede externa.
+ * 3. **Limite intercelular**: `0.5 * cell_len_mm - 0.5 * clothoid_mm`.
+ *
+ * @return Raio seguro em `[TRAJ_MIN_RADIUS_MM, r_max]` ou `0.0f` quando a curva deve
+ *         degradar em `SEG_STRAIGHT` + `SEG_PIVOT`.
  */
 static float prv_compute_safe_radius(const maze_cell_t *cell,
                                      float r_nom_mm,
                                      float cell_len_mm,
                                      float clothoid_mm)
 {
+    const float margin_post = 5.0f;
+    const float margin_ext = 4.0f;
     const float min_gap = fminf(cell->free_gap_x_mm, cell->free_gap_y_mm);
-    const float r_gap_limit = 0.5f * (min_gap - ROBOT_WIDTH_MM) +
-                              0.5f * cell_len_mm - TRAJ_CORNER_MARGIN_MM;
-    const float r_cell_limit = 0.5f * cell_len_mm - 0.5f * clothoid_mm;
+    const float half_w = 0.5f * ROBOT_WIDTH_MM;
 
-    const float r_safe = fminf(r_nom_mm, fminf(r_gap_limit, r_cell_limit));
-    return fmaxf(TRAJ_MIN_RADIUS_MM, r_safe);
+    /* 1. Teto geométrico pelo poste interno a 45° */
+    const float r_post_max = (0.70710678f * (min_gap - clothoid_mm) - (half_w + margin_post))
+                           / 0.41421356f;
+
+    /* 3. Limite intercelular para nunca invadir a célula adjacente */
+    const float r_cell_limit = 0.5f * cell_len_mm - 0.5f * clothoid_mm;
+    const float r_max = fminf(r_nom_mm, fminf(r_post_max, r_cell_limit));
+    if (r_max < TRAJ_MIN_RADIUS_MM) {
+        return 0.0f;
+    }
+
+    /* 2. Piso geométrico pela varredura externa do pneu (L = ROBOT_TIRE_HALF_LEN_MM) */
+    const float c_eff = (0.5f * min_gap - margin_ext) - half_w;
+    if (c_eff <= 0.0f) {
+        return 0.0f;
+    }
+    const float l_tire = ROBOT_TIRE_HALF_LEN_MM;
+    const float r_min_ext = ((l_tire * l_tire) - (c_eff * c_eff)) / (2.0f * c_eff) - half_w;
+    if (r_min_ext > r_max) {
+        return 0.0f;
+    }
+
+    return fmaxf(TRAJ_MIN_RADIUS_MM, r_max);
 }
 
 /**
@@ -404,12 +469,11 @@ static bool prv_try_compile_diagonal(const maze_map_t *map, const maze_path_t *p
         return false;
     }
 
-    /* Verifica se todas as células do corredor diagonal possuem vão suficiente */
+    /* Verifica se todas as células do corredor diagonal satisfazem o gate físico ROBOT_CAN_DIAG_45 */
     for (uint16_t i = turn_idx; i <= m_end; i++) {
         const maze_cell_t *c = &map->grid[path->cells[i][0]][path->cells[i][1]];
-        if (((c->flags & CELL_FLAG_DIM_ANOMALY) != 0U) ||
-            (c->free_gap_x_mm < TRAJ_DIAG_MIN_GAP_MM) ||
-            (c->free_gap_y_mm < TRAJ_DIAG_MIN_GAP_MM)) {
+        const float min_gap = fminf(c->free_gap_x_mm, c->free_gap_y_mm);
+        if (((c->flags & CELL_FLAG_DIM_ANOMALY) != 0U) || !ROBOT_CAN_DIAG_45(min_gap)) {
             return false;
         }
     }
@@ -589,11 +653,17 @@ esp_err_t trajectory_compile_path(const maze_map_t *map,
 
     /* Caso trivial: já está na célula objetivo */
     if (path->length == 1U) {
-        const traj_pt_t p0 = prv_cell_center(map, path->cells[0][0], path->cells[0][1]);
+        const uint8_t gx = path->cells[0][0];
+        const uint8_t gy = path->cells[0][1];
+        const maze_dir_t d0 = path->dirs[0];
+        const traj_pt_t u0 = prv_dir_vec(d0);
+        const bool center_on_env = (mode == PROFILE_FAST_RUN) &&
+                                   ((map->goal_count == 1U) || prv_cell_has_confirmed_wall(&map->grid[gx][gy], d0));
+        const traj_pt_t p0 = prv_envelope_centered_pt(prv_cell_center(map, gx, gy), u0, center_on_env);
         const motion_seg_type_t end_type = (mode == PROFILE_FAST_RUN) ? SEG_STOP_GOAL : SEG_STRAIGHT;
         return prv_push_seg(out_segs, max_segs, out_count, seq_counter,
                             end_type, p0, p0, 0.0f, 0.0f, 0.0f, 0.0f, &cfg,
-                            prv_dir_to_rad(path->dirs[0]), true, true);
+                            prv_dir_to_rad(d0), true, true);
     }
 
     traj_pt_t cur_pos = prv_cell_center(map, path->cells[0][0], path->cells[0][1]);
@@ -608,13 +678,18 @@ esp_err_t trajectory_compile_path(const maze_map_t *map,
             turn_idx++;
         }
 
-        /* Sem mais curvas até o centro da célula final: fecha segmento reto terminal */
+        /* Sem mais curvas até a célula final: fecha segmento reto terminal */
         if (turn_idx >= (path->length - 1U)) {
             const uint16_t last = (uint16_t)(path->length - 1U);
-            const traj_pt_t p_goal = prv_cell_center(map, path->cells[last][0], path->cells[last][1]);
+            const uint8_t gx = path->cells[last][0];
+            const uint8_t gy = path->cells[last][1];
+            const traj_pt_t u = prv_dir_vec(d_cur);
+            /* Na corrida rápida, centra parada no envelope do chassi em meta 1x1 ou parede frontal (Regra 6.3 X TUR) */
+            const bool center_on_env = (mode == PROFILE_FAST_RUN) &&
+                                       ((map->goal_count == 1U) || prv_cell_has_confirmed_wall(&map->grid[gx][gy], d_cur));
+            const traj_pt_t p_goal = prv_envelope_centered_pt(prv_cell_center(map, gx, gy), u, center_on_env);
             const float v_cap = fminf(cfg.v_straight_max,
                                       prv_min_cell_safe_speed(map, path, idx, last));
-            const traj_pt_t u = prv_dir_vec(d_cur);
             const float len = fmaxf(0.0f, (p_goal.x - cur_pos.x) * u.x + (p_goal.y - cur_pos.y) * u.y);
             const motion_seg_type_t final_type = (mode == PROFILE_FAST_RUN) ? SEG_STOP_GOAL : SEG_STRAIGHT;
 
@@ -754,8 +829,31 @@ esp_err_t trajectory_compile_path(const maze_map_t *map,
         const float dist_to_corner = (p_corner.x - cur_pos.x) * u_in.x +
                                      (p_corner.y - cur_pos.y) * u_in.y;
         const float max_tan = fmaxf(0.0f, dist_to_corner - 1.0f);
-        if ((r90 + 0.5f * cfg.clothoid_mm) > max_tan) {
-            r90 = fmaxf(TRAJ_MIN_RADIUS_MM, max_tan - 0.5f * cfg.clothoid_mm);
+        const float r_tan_avail = max_tan - 0.5f * cfg.clothoid_mm;
+
+        /* Fallback seguro: se o raio seguro degenerar (célula estreita ou sem tangente),
+         * executa reta até o ponto centrado no envelope + pivô estacionário em vez de arco arriscado. */
+        if ((r90 < TRAJ_MIN_RADIUS_MM) || (r_tan_avail < TRAJ_MIN_RADIUS_MM)) {
+            const traj_pt_t p_piv = prv_envelope_centered_pt(
+                p_corner, u_in, prv_cell_has_confirmed_wall(tc, d_cur));
+            const float v_str_cap = fminf(cfg.v_straight_max,
+                                          prv_min_cell_safe_speed(map, path, idx, turn_idx));
+            esp_err_t err = prv_push_straight_if_needed(out_segs, max_segs, out_count, seq_counter,
+                                                        &cur_pos, p_piv, d_cur, v_str_cap, &cfg);
+            if (err != ESP_OK) {
+                return err;
+            }
+            err = prv_push_seg(out_segs, max_segs, out_count, seq_counter,
+                               SEG_PIVOT, cur_pos, cur_pos, 0.0f, 0.0f, 0.0f, 0.0f, &cfg,
+                               prv_dir_to_rad(d_next), false, true);
+            if (err != ESP_OK) {
+                return err;
+            }
+            idx = turn_idx;
+            continue;
+        }
+        if (r90 > r_tan_avail) {
+            r90 = r_tan_avail;
         }
 
         const float d_tan = r90 + 0.5f * cfg.clothoid_mm;
@@ -784,13 +882,19 @@ esp_err_t trajectory_compile_path(const maze_map_t *map,
         idx = turn_idx;
     }
 
-    /* Garante segmento final `SEG_STOP_GOAL` no centro da meta em `PROFILE_FAST_RUN` */
+    /* Garante segmento final `SEG_STOP_GOAL` centrado no envelope em `PROFILE_FAST_RUN` */
     if (*out_count > 0U) {
         const uint16_t last = (uint16_t)(path->length - 1U);
-        const traj_pt_t p_goal = prv_cell_center(map, path->cells[last][0], path->cells[last][1]);
+        const uint8_t gx = path->cells[last][0];
+        const uint8_t gy = path->cells[last][1];
         motion_segment_t *tail = &out_segs[*out_count - 1U];
 
         if ((mode == PROFILE_FAST_RUN) && (tail->type != SEG_STOP_GOAL)) {
+            const maze_dir_t arrive_dir = prv_rad_to_dir(tail->target_heading_rad);
+            const traj_pt_t u_arr = prv_dir_vec(arrive_dir);
+            const bool center_on_env = (map->goal_count == 1U) ||
+                                       prv_cell_has_confirmed_wall(&map->grid[gx][gy], arrive_dir);
+            const traj_pt_t p_goal = prv_envelope_centered_pt(prv_cell_center(map, gx, gy), u_arr, center_on_env);
             if (prv_pt_dist((traj_pt_t){ tail->end_x_mm, tail->end_y_mm }, p_goal) > 1.0f) {
                 const esp_err_t err = prv_push_seg(out_segs, max_segs, out_count, seq_counter,
                                                    SEG_STOP_GOAL,
@@ -870,10 +974,12 @@ esp_err_t trajectory_build_explore_step(const maze_map_t *map,
     /* Caso 1: Deslocamento reto contínuo (mesma direção cardeal) */
     if (next_dir == cur_dir) {
         const traj_pt_t u = prv_dir_vec(next_dir);
-        const float dist = fmaxf(0.0f, (p_next_center.x - p_pose.x) * u.x +
-                                       (p_next_center.y - p_pose.y) * u.y);
+        const bool center_on_env = stop_at_end && prv_cell_has_confirmed_wall(nc, next_dir);
+        const traj_pt_t p_next_target = prv_envelope_centered_pt(p_next_center, u, center_on_env);
+        const float dist = fmaxf(0.0f, (p_next_target.x - p_pose.x) * u.x +
+                                       (p_next_target.y - p_pose.y) * u.y);
         const esp_err_t err = prv_push_seg(out_segs, max_segs, out_count, seq_counter,
-                                           SEG_STRAIGHT, p_pose, p_next_center,
+                                           SEG_STRAIGHT, p_pose, p_next_target,
                                            dist, 0.0f, 0.0f, v_safe, &cfg,
                                            prv_dir_to_rad(next_dir), true, stop_at_end);
         if (err == ESP_OK) {
@@ -907,7 +1013,7 @@ esp_err_t trajectory_build_explore_step(const maze_map_t *map,
         const float dist_to_arc = (p_arc_start.x - p_pose.x) * u_in.x +
                                   (p_arc_start.y - p_pose.y) * u_in.y;
 
-        if (dist_to_arc >= -8.0f) {
+        if ((r90 >= TRAJ_MIN_RADIUS_MM) && (dist_to_arc >= -8.0f)) {
             const float arc_len = TRAJ_PI_2_F * r90 + cfg.clothoid_mm;
             const traj_pt_t arc_s = (dist_to_arc > 2.0f) ? p_pose : p_arc_start;
             esp_err_t err = prv_push_seg(out_segs, max_segs, out_count, seq_counter,
@@ -935,19 +1041,21 @@ esp_err_t trajectory_build_explore_step(const maze_map_t *map,
         }
     }
 
-    /* Caso 3: Padrão seguro em exploração (pivô estacionário no centro + reta até próxima célula) */
+    /* Caso 3: Padrão seguro em exploração (pivô estacionário centrado no envelope + reta até próxima célula) */
     if (max_segs < 2U) {
         return ESP_ERR_NO_MEM;
     }
 
     traj_pt_t pivot_pt = p_pose;
-    /* Se o robô ainda precisa alcançar o centro da célula atual e há espaço para 3 segmentos,
-     * desacelera até o centro antes de pivotar para manter alinhamento geométrico. */
-    const float rem_to_cur = (p_cur_center.x - p_pose.x) * u_in.x +
-                             (p_cur_center.y - p_pose.y) * u_in.y;
+    const traj_pt_t p_cur_stop = prv_envelope_centered_pt(
+        p_cur_center, u_in, prv_cell_has_confirmed_wall(cc, cur_dir));
+    /* Se o robô ainda precisa alcançar o ponto de parada seguro e há espaço para 3 segmentos,
+     * desacelera até p_cur_stop antes de pivotar para maximizar folga frontal de giro. */
+    const float rem_to_cur = (p_cur_stop.x - p_pose.x) * u_in.x +
+                             (p_cur_stop.y - p_pose.y) * u_in.y;
     if ((rem_to_cur > 15.0f) && (max_segs >= 3U)) {
         const esp_err_t err = prv_push_seg(out_segs, max_segs, out_count, seq_counter,
-                                           SEG_STRAIGHT, p_pose, p_cur_center,
+                                           SEG_STRAIGHT, p_pose, p_cur_stop,
                                            rem_to_cur, 0.0f, 0.0f, v_safe, &cfg,
                                            prv_dir_to_rad(cur_dir), true, true);
         if (err != ESP_OK) {
@@ -955,7 +1063,7 @@ esp_err_t trajectory_build_explore_step(const maze_map_t *map,
         }
         out_segs[0U].v_entry_mm_s = v_cur_clamped;
         out_segs[0U].v_exit_mm_s = 0.0f;
-        pivot_pt = p_cur_center;
+        pivot_pt = p_cur_stop;
     }
 
     esp_err_t err = prv_push_seg(out_segs, max_segs, out_count, seq_counter,
@@ -967,10 +1075,12 @@ esp_err_t trajectory_build_explore_step(const maze_map_t *map,
     }
 
     const traj_pt_t u_next = prv_dir_vec(next_dir);
-    const float fwd_len = fmaxf(0.0f, (p_next_center.x - pivot_pt.x) * u_next.x +
-                                      (p_next_center.y - pivot_pt.y) * u_next.y);
+    const bool center_next_env = stop_at_end && prv_cell_has_confirmed_wall(nc, next_dir);
+    const traj_pt_t p_next_target = prv_envelope_centered_pt(p_next_center, u_next, center_next_env);
+    const float fwd_len = fmaxf(0.0f, (p_next_target.x - pivot_pt.x) * u_next.x +
+                                      (p_next_target.y - pivot_pt.y) * u_next.y);
     err = prv_push_seg(out_segs, max_segs, out_count, seq_counter,
-                       SEG_STRAIGHT, pivot_pt, p_next_center,
+                       SEG_STRAIGHT, pivot_pt, p_next_target,
                        fwd_len, 0.0f, 0.0f, v_safe, &cfg,
                        prv_dir_to_rad(next_dir), true, stop_at_end);
     if (err == ESP_OK) {

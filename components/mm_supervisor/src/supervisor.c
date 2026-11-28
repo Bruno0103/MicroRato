@@ -155,8 +155,9 @@ typedef struct {
     bool state_dirty;
     int64_t last_pub_us;
 
-    /* Diagnóstico interativo via UART0 (executado em task_nav_planner apenas em IDLE/FAULT) */
-    char diag_req;        /**< Comando pendente ('e' ou 'm', 0 = nenhum) */
+    /* Diagnóstico interativo e calibração via UART0 (executado em task_nav_planner em IDLE/FAULT) */
+    char diag_req;        /**< Comando pendente ('e', 'm', 'c' ou 'k', 0 = nenhum) */
+    char diag_step_key;   /**< Tecla interativa consumida pelo assistente ('g', 's' ou 'y', 0 = nenhuma) */
     bool diag_running;    /**< true enquanto diagnóstico de bancada está em andamento */
     bool diag_abort;      /**< true para abortar diagnóstico imediatamente via 'x'/botão */
 } supervisor_ctx_t;
@@ -497,7 +498,23 @@ static void prv_try_load_nvs_for_fast_run(bool auto_enter, int64_t now_us)
 }
 
 /**
- * @brief Alterna modo de meta (`CENTER <-> OPPOSITE_CORNER`) e atualiza mapa e IHM.
+ * @brief Retorna rótulo textual legível para os 3 modos de meta X TUR.
+ */
+static const char *prv_goal_mode_name(maze_goal_mode_t mode)
+{
+    switch (mode) {
+    case GOAL_MODE_CENTER:
+        return "CENTRO (2x2)";
+    case GOAL_MODE_OPPOSITE_CORNER:
+        return "QUINA OPOSTA";
+    case GOAL_MODE_AUTO_2X2:
+    default:
+        return "AUTO (2x2)";
+    }
+}
+
+/**
+ * @brief Alterna modo de meta (`CENTER -> OPPOSITE_CORNER -> AUTO_2X2 -> CENTER`) e atualiza mapa e IHM.
  */
 static void prv_toggle_goal_mode(int64_t now_us)
 {
@@ -507,9 +524,18 @@ static void prv_toggle_goal_mode(int64_t now_us)
     if (xSemaphoreTake(s_sup_mutex, portMAX_DELAY) != pdTRUE) {
         return;
     }
-    new_mode = (s_sup.goal_mode == GOAL_MODE_CENTER)
-                   ? GOAL_MODE_OPPOSITE_CORNER
-                   : GOAL_MODE_CENTER;
+    switch (s_sup.goal_mode) {
+    case GOAL_MODE_CENTER:
+        new_mode = GOAL_MODE_OPPOSITE_CORNER;
+        break;
+    case GOAL_MODE_OPPOSITE_CORNER:
+        new_mode = GOAL_MODE_AUTO_2X2;
+        break;
+    case GOAL_MODE_AUTO_2X2:
+    default:
+        new_mode = GOAL_MODE_CENTER;
+        break;
+    }
     s_sup.goal_mode = new_mode;
     cur_state = s_sup.state;
     s_sup.state_dirty = true;
@@ -542,8 +568,7 @@ static void prv_toggle_goal_mode(int64_t now_us)
         }
     }
 
-    ESP_LOGI(TAG, "Meta alternada para: %s",
-             (new_mode == GOAL_MODE_CENTER) ? "CENTRO (2x2)" : "QUINA OPOSTA");
+    ESP_LOGI(TAG, "Meta alternada para: %s", prv_goal_mode_name(new_mode));
 }
 
 /**
@@ -915,7 +940,7 @@ static void prv_poll_uart_diag_commands(void)
 
         if ((cmd == '?') || (cmd == 'h')) {
             ESP_LOGI(TAG,
-                     "Diagnostico UART0: [e]=sensores/encoders/GPIOs (5s) | [m]=teste motores DRV8833 (RODAS FORA DO CHAO!) | [p]=pausa/retoma tela | [x]=abortar diag");
+                     "Diagnostico UART0: [e]=sensores/encoders/GPIOs (5s) | [m]=teste motores DRV8833 (RODAS FORA DO CHAO!) | [c]=calib CPR/mm_per_count (NVS) | [k]=calib crosstalk IR livre (NVS) | [z]=reset calib NVS para defaults CAD | [p]=pausa/retoma tela | [x]=abortar diag");
             continue;
         }
 
@@ -925,6 +950,7 @@ static void prv_poll_uart_diag_commands(void)
                 if (s_sup.diag_running || (s_sup.diag_req != '\0')) {
                     s_sup.diag_abort = true;
                     s_sup.diag_req = '\0';
+                    s_sup.diag_step_key = '\0';
                     was_running = true;
                 }
                 (void)xSemaphoreGive(s_sup_mutex);
@@ -935,7 +961,22 @@ static void prv_poll_uart_diag_commands(void)
             continue;
         }
 
-        if ((cmd == 'e') || (cmd == 'm')) {
+        /* Enquanto um assistente interativo ('c') aguarda confirmação, encaminha g/s/y */
+        if ((cmd == 'g') || (cmd == 's') || (cmd == 'y')) {
+            bool routed = false;
+            if (xSemaphoreTake(s_sup_mutex, portMAX_DELAY) == pdTRUE) {
+                if (s_sup.diag_running) {
+                    s_sup.diag_step_key = cmd;
+                    routed = true;
+                }
+                (void)xSemaphoreGive(s_sup_mutex);
+            }
+            if (routed) {
+                continue;
+            }
+        }
+
+        if ((cmd == 'e') || (cmd == 'm') || (cmd == 'c') || (cmd == 'k') || (cmd == 'z')) {
             bool accepted = false;
             bool busy = false;
             robot_sys_state_t st = STATE_IDLE;
@@ -946,6 +987,7 @@ static void prv_poll_uart_diag_commands(void)
                     busy = true;
                 } else if ((st == STATE_IDLE) || (st == STATE_FAULT)) {
                     s_sup.diag_req = cmd;
+                    s_sup.diag_step_key = '\0';
                     s_sup.diag_abort = false;
                     accepted = true;
                 }
@@ -1073,7 +1115,8 @@ static void prv_planner_run_calibration(int64_t now_us)
     if (err == ESP_OK) {
         (void)imu_auto_calib_set_active(&s_calib_tmp);
         (void)drv_apds9960_set_calib(s_calib_tmp.ir);
-        (void)drv_encoder_pcnt_set_wheel_params(s_calib_tmp.wheel_diam_mm);
+        (void)drv_encoder_pcnt_set_scale(s_calib_tmp.mm_per_count_left,
+                                         s_calib_tmp.mm_per_count_right);
         ml_adaptive_reset(s_calib_tmp.mu_floor);
         drv_apds9960_reset_filters();
         state_estimator_reset_pose(0.5f * MAZE_CELL_SIZE_MM, 0.5f * MAZE_CELL_SIZE_MM, SUP_PI_2_F);
@@ -1218,9 +1261,33 @@ static void prv_planner_step_explore_or_return(robot_sys_state_t state,
 
     if (state == STATE_EXPLORING) {
         if (!map->goal_confirmed) {
+            /* Em GOAL_MODE_AUTO_2X2, verifica continuamente se alguma sala aberta 2x2 surgiu */
+            if (map->goal_mode == GOAL_MODE_AUTO_2X2) {
+                uint8_t bx = 0U, by = 0U;
+                if (maze_map_find_open_2x2(map, &bx, &by)) {
+                    topic_bus_maze_release_read();
+                    if (prv_apply_open_2x2_fallback(bx, by)) {
+                        if (xSemaphoreTake(s_sup_mutex, portMAX_DELAY) == pdTRUE) {
+                            s_sup.fallback_2x2_active = true;
+                            s_sup.fallback_2x2_x = bx;
+                            s_sup.fallback_2x2_y = by;
+                            (void)xSemaphoreGive(s_sup_mutex);
+                        }
+                    }
+                    return;
+                }
+            }
+
             uint8_t nx = cur_x, ny = cur_y;
             maze_dir_t ndir = cur_dir;
             esp_err_t ff_err = solver_flood_fill(map, cur_x, cur_y, cur_dir, true, &nx, &ny, &ndir);
+
+            /* No modo AUTO_2X2, ao atingir a semente provisória sem confirmar sala 2x2,
+             * redireciona o robô para a célula não visitada mais próxima até localizar a meta. */
+            if ((map->goal_mode == GOAL_MODE_AUTO_2X2) &&
+                ((ff_err != ESP_OK) || ((nx == cur_x) && (ny == cur_y)))) {
+                ff_err = solver_flood_fill_nearest_unvisited(map, cur_x, cur_y, cur_dir, &nx, &ny, &ndir);
+            }
 
             /* Fallback para sala aberta 2x2 caso GOAL_MODE_CENTER esteja bloqueada ou tarde */
             bool try_2x2 = (!fallback_used) &&
@@ -1610,6 +1677,32 @@ static bool prv_diag_delay_abortable_ms(uint32_t total_ms)
     return prv_diag_should_abort();
 }
 
+/**
+ * @brief Aguarda e consome uma tecla interativa (`'g'`, `'s'` ou `'y'`) durante assistente UART `'c'`.
+ * @return Caracter consumido em sucesso, ou `'\0'` em timeout ou abort.
+ */
+static char prv_diag_wait_key(uint32_t timeout_ms)
+{
+    uint32_t elapsed_ms = 0U;
+    while (elapsed_ms < timeout_ms) {
+        if (prv_diag_should_abort()) {
+            return '\0';
+        }
+        char key = '\0';
+        if (xSemaphoreTake(s_sup_mutex, portMAX_DELAY) == pdTRUE) {
+            key = s_sup.diag_step_key;
+            s_sup.diag_step_key = '\0';
+            (void)xSemaphoreGive(s_sup_mutex);
+        }
+        if (key != '\0') {
+            return key;
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+        elapsed_ms += 20U;
+    }
+    return '\0';
+}
+
 /** @brief Lê os níveis digitais atuais de todos os pinos do estágio DRV8833. */
 static diag_drv_pins_t prv_diag_read_drv_pins(void)
 {
@@ -1643,7 +1736,17 @@ static void prv_planner_run_diag_sensors(void)
         memset(&odom0, 0, sizeof(odom0));
     }
 
-    ESP_LOGI(TAG, "=== DIAG PASSIVO 'e' (5s @ 5Hz): gire as rodas com a mao para testar os encoders ===");
+    float scale_l = MM_PER_COUNT_DEFAULT;
+    float scale_r = MM_PER_COUNT_DEFAULT;
+    drv_encoder_pcnt_get_scale(&scale_l, &scale_r);
+    (void)imu_auto_calib_get_active(&s_calib_tmp);
+
+    ESP_LOGI(TAG,
+             "=== DIAG PASSIVO 'e' (5s @ 5Hz) | mm/tick L=%.5f R=%.5f | gear=%.2f | IR p_xtalk=(%.1f, %.1f, %.1f) ===",
+             (double)scale_l, (double)scale_r, (double)s_calib_tmp.gear_ratio_eff,
+             (double)s_calib_tmp.ir[IR_CH_FRONT].p_crosstalk,
+             (double)s_calib_tmp.ir[IR_CH_LEFT].p_crosstalk,
+             (double)s_calib_tmp.ir[IR_CH_RIGHT].p_crosstalk);
 
     msg_odom_raw_t odom = odom0;
     for (uint32_t i = 1U; i <= 25U; i++) {
@@ -1670,13 +1773,17 @@ static void prv_planner_run_diag_sensors(void)
         const int enc_rb = gpio_get_level(PIN_ENC_R_B);
 
         ESP_LOGI(TAG,
-                 "[DIAG-E %02u/25] ENC tot=(%lld,%lld) d=(%lld,%lld) vel=(%.0f,%.0f)mm/s | GPIO_ENC L(18=%d,19=%d) R(14=%d,13=%d) | DRV nSLP(4)=%d nFLT(36)=%d A(33=%d,25=%d) B(26=%d,32=%d)",
+                 "[DIAG-E %02u/25] ENC tot=(%lld,%lld) d=(%lld,%lld) vel=(%.0f,%.0f)mm/s | GPIO_ENC L(%d=%d,%d=%d) R(%d=%d,%d=%d) | DRV nSLP(%d)=%d nFLT(%d)=%d A(%d=%d,%d=%d) B(%d=%d,%d=%d)",
                  (unsigned)i,
                  (long long)odom.total_ticks_left, (long long)odom.total_ticks_right,
                  (long long)d_l, (long long)d_r,
                  (double)odom.vel_left_mm_s, (double)odom.vel_right_mm_s,
-                 enc_la, enc_lb, enc_ra, enc_rb,
-                 drv.nsleep, drv.nfault, drv.ain1, drv.ain2, drv.bin1, drv.bin2);
+                 (int)PIN_ENC_L_A, enc_la, (int)PIN_ENC_L_B, enc_lb,
+                 (int)PIN_ENC_R_A, enc_ra, (int)PIN_ENC_R_B, enc_rb,
+                 (int)PIN_DRV_NSLEEP, drv.nsleep,
+                 (int)PIN_DRV_NFAULT_OPT, drv.nfault,
+                 (int)PIN_DRV_AIN1, drv.ain1, (int)PIN_DRV_AIN2, drv.ain2,
+                 (int)PIN_DRV_BIN1, drv.bin1, (int)PIN_DRV_BIN2, drv.bin2);
 
         ESP_LOGI(TAG,
                  "[DIAG-E %02u/25] IR F(v=%d p=%u d=%.0f) L(v=%d p=%u d=%.0f) R(v=%d p=%u d=%.0f) | IMU v=%d acc=[%.2f,%.2f,%.2f] gz=%.3f",
@@ -1704,13 +1811,14 @@ static void prv_planner_run_diag_sensors(void)
 }
 
 /**
- * @brief Comando UART0 `'m'`: teste controlado dos motores DRV8833 em 5 etapas de 350 ms.
+ * @brief Comando UART0 `'m'`: teste controlado dos motores DRV8833 em 6 etapas (350-700 ms).
  *
  * @warning Requer obrigatoriamente que as duas rodas estejam erguidas fora do chão!
  *
  * @details
- * Isola separadamente falha de PWM (25 kHz) vs nível DC estático (100%), canal A vs
- * canal B, nível real de `nFAULT`/`nSLEEP` e eventual desalinhamento físico dos pinos.
+ * Isola separadamente Canal A (Esquerdo), Canal B (Direito) e atuação simultânea
+ * frente/ré, validando PWM (25 kHz), polaridade física das rodas/encoders,
+ * níveis reais de `nFAULT`/`nSLEEP` e eventual desalinhamento dos pinos.
  * Garante frenagem e desativação de `nSLEEP` mesmo em abort ou falha.
  */
 static void prv_planner_run_diag_motors(void)
@@ -1719,21 +1827,24 @@ static void prv_planner_run_diag_motors(void)
         const char *name;
         float u_left;
         float u_right;
+        uint32_t duration_ms;
     } diag_motor_step_t;
 
-    static const diag_motor_step_t steps[5] = {
-        { "1_LEFT_PWM_55",  +0.55f,  0.00f },
-        { "2_LEFT_DC_100",  +1.00f,  0.00f },
-        { "3_RIGHT_PWM_55",  0.00f, +0.55f },
-        { "4_RIGHT_DC_100",  0.00f, +1.00f },
-        { "5_BOTH_REV_55",  -0.55f, -0.55f },
+    /* Etapas sequenciais para validação visual e elétrica Esquerda (A), Direita (B) e ambos. */
+    static const diag_motor_step_t steps[6] = {
+        { "1_LEFT_A_FWD_55",  +0.55f,              0.00f,              700U },
+        { "2_LEFT_A_MAX_85",  +MOTOR_PWM_MAX_DUTY, 0.00f,              350U },
+        { "3_RIGHT_B_FWD_55",  0.00f,             +0.55f,              700U },
+        { "4_RIGHT_B_MAX_85",  0.00f,             +MOTOR_PWM_MAX_DUTY, 350U },
+        { "5_BOTH_FWD_55",    +0.55f,             +0.55f,              700U },
+        { "6_BOTH_REV_55",    -0.55f,             -0.55f,              500U },
     };
 
     const bool prev_viz = console_viz_is_enabled();
     console_viz_set_enabled(false);
     vTaskDelay(pdMS_TO_TICKS(60));
 
-    ESP_LOGW(TAG, "=== DIAG MOTOR DRV8833: 5 etapas curtas (350ms). RODAS DEVEM ESTAR FORA DO CHAO! ===");
+    ESP_LOGW(TAG, "=== DIAG MOTOR DRV8833: 6 etapas (350-700ms). RODAS DEVEM ESTAR FORA DO CHAO! ===");
 
     /* Garante que task_motion_ctrl permanece recuada antes de assumir o drv_drv8833. */
     motion_ctrl_abort();
@@ -1751,7 +1862,7 @@ static void prv_planner_run_diag_motors(void)
              (int)PIN_DRV_BIN1, p_en.bin1, (int)PIN_DRV_BIN2, p_en.bin2);
 
     if (en_err == ESP_OK) {
-        for (size_t i = 0U; i < 5U; i++) {
+        for (size_t i = 0U; i < 6U; i++) {
             if (prv_diag_should_abort()) {
                 ESP_LOGW(TAG, "[DIAG-M] Abortado antes da etapa %s", steps[i].name);
                 break;
@@ -1760,6 +1871,25 @@ static void prv_planner_run_diag_motors(void)
             msg_odom_raw_t odom_start = {0};
             if (topic_bus_peek_odom_raw(&odom_start) != ESP_OK) {
                 memset(&odom_start, 0, sizeof(odom_start));
+            }
+
+            /* Anuncia claramente a etapa atual antes de energizar o driver para leitura visual das rodas. */
+            ESP_LOGW(TAG, "[DIAG-M] Etapa %u/6: %s (uA=%+.2f, uB=%+.2f, %lu ms) -> OBSERVE AS RODAS!",
+                     (unsigned)(i + 1U),
+                     steps[i].name,
+                     (double)steps[i].u_left,
+                     (double)steps[i].u_right,
+                     (unsigned long)steps[i].duration_ms);
+
+            /* Pré-rampa de 50 ms a 0,45 nas etapas >= 0,80 para suavizar pico de inrush no DRV8833 */
+            if (fmaxf(fabsf(steps[i].u_left), fabsf(steps[i].u_right)) >= 0.80f) {
+                const float pre_l = (steps[i].u_left > 0.05f) ? 0.45f : ((steps[i].u_left < -0.05f) ? -0.45f : 0.0f);
+                const float pre_r = (steps[i].u_right > 0.05f) ? 0.45f : ((steps[i].u_right < -0.05f) ? -0.45f : 0.0f);
+                (void)drv_drv8833_set_motors(pre_l, pre_r);
+                if (prv_diag_delay_abortable_ms(50U)) {
+                    ESP_LOGW(TAG, "[DIAG-M] Abortado na pre-rampa de %s", steps[i].name);
+                    break;
+                }
             }
 
             const esp_err_t set_err = drv_drv8833_set_motors(steps[i].u_left, steps[i].u_right);
@@ -1776,8 +1906,11 @@ static void prv_planner_run_diag_motors(void)
             bool aborted = false;
             diag_drv_pins_t mid_pins = prv_diag_read_drv_pins();
 
-            /* Aplica o estímulo por 350 ms divididos em 7 fatias de 50 ms para telemetria e abort seguro. */
-            for (uint32_t slice = 0U; slice < 7U; slice++) {
+            /* Divide `duration_ms` em fatias de 50 ms para telemetria contínua, checagem de nFAULT e abort seguro. */
+            const uint32_t slices = (steps[i].duration_ms >= 50U) ? (steps[i].duration_ms / 50U) : 1U;
+            const uint32_t mid_slice = slices / 2U;
+
+            for (uint32_t slice = 0U; slice < slices; slice++) {
                 vTaskDelay(pdMS_TO_TICKS(50));
 
                 msg_odom_raw_t odom_cur = {0};
@@ -1800,7 +1933,7 @@ static void prv_planner_run_diag_motors(void)
                 if (snap.nfault == 0) {
                     nfault_saw_low = true;
                 }
-                if (slice == 3U) {
+                if (slice == mid_slice) {
                     mid_pins = snap;
                 }
 
@@ -1831,8 +1964,8 @@ static void prv_planner_run_diag_motors(void)
                 break;
             }
 
-            if ((i + 1U) < 5U) {
-                if (prv_diag_delay_abortable_ms(200U)) {
+            if ((i + 1U) < 6U) {
+                if (prv_diag_delay_abortable_ms(600U)) {
                     ESP_LOGW(TAG, "[DIAG-M] Abortado no intervalo apos %s", steps[i].name);
                     break;
                 }
@@ -1850,6 +1983,251 @@ static void prv_planner_run_diag_motors(void)
     ESP_LOGI(TAG,
              "[DIAG-M] Concluido (drivers desabilitados): nSLP(4)=%d nFLT(36)=%d A=(%d,%d) B=(%d,%d)",
              p_off.nsleep, p_off.nfault, p_off.ain1, p_off.ain2, p_off.bin1, p_off.bin2);
+
+    console_viz_set_enabled(prev_viz);
+}
+
+/**
+ * @brief Comando UART0 `'c'`: assistente interativo de calibração de redução (`CPR`) e
+ *        escala linear por roda (`mm/tick`) persistida em `calib_v2` (NVS).
+ *
+ * @details
+ * Permite medir em bancada, passo a passo com confirmação `'g'` (`'s'` pula etapa, `'x'` aborta):
+ * 1. **Etapa 1 (Opcional):** 5 voltas manuais completas em cada roda -> apura `cpr_l`, `cpr_r`
+ *    e razão de redução efetiva `gear_ratio_eff` (comparada a `20,5 ± 0,3 : 1`).
+ * 2. **Etapa 2 (Opcional):** empurrar em linha reta exata de `360,0 mm` (2 células) -> calcula
+ *    `mm_per_count_left = 360 / |ticks_L|`, `mm_per_count_right = 360 / |ticks_R|` e diâmetro
+ *    equivalente, salvando tudo em `"calib_v2"` na NVS.
+ */
+static void prv_planner_run_diag_calib_wheels(void)
+{
+    const bool prev_viz = console_viz_is_enabled();
+    console_viz_set_enabled(false);
+    vTaskDelay(pdMS_TO_TICKS(60));
+
+    motion_ctrl_abort();
+    vTaskDelay(pdMS_TO_TICKS(20));
+
+    (void)imu_auto_calib_get_active(&s_calib_tmp);
+    const float enc_base_cpr = (float)(N20_ENC_PPR_MOTOR * N20_QUADRATURE_FACTOR);
+    float gear_eff = s_calib_tmp.gear_ratio_eff;
+    float mm_l = s_calib_tmp.mm_per_count_left;
+    float mm_r = s_calib_tmp.mm_per_count_right;
+    float wheel_diam_eff = s_calib_tmp.wheel_diam_mm;
+
+    ESP_LOGI(TAG, "=== ASSISTENTE CALIB RODAS/CPR 'c' | Atual: gear=%.2f mm/tick=(%.5f, %.5f) D=%.2f mm ===",
+             (double)gear_eff, (double)mm_l, (double)mm_r, (double)wheel_diam_eff);
+
+    /* --- Etapa 1A: 5 voltas na roda esquerda --- */
+    if (xSemaphoreTake(s_sup_mutex, portMAX_DELAY) == pdTRUE) {
+        s_sup.diag_step_key = '\0';
+        (void)xSemaphoreGive(s_sup_mutex);
+    }
+    (void)drv_encoder_pcnt_reset_counts();
+    vTaskDelay(pdMS_TO_TICKS(30));
+
+    ESP_LOGI(TAG, "[CALIB-C 1A/2] Gire a roda ESQUERDA exatamente 5 voltas completas e envie 'g' ('s'=pular CPR, 'x'=abortar, timeout 60s)");
+    char key = prv_diag_wait_key(60000U);
+    if (key == '\0') {
+        ESP_LOGW(TAG, "[CALIB-C] Abortado ou timeout na etapa 1A");
+        console_viz_set_enabled(prev_viz);
+        return;
+    }
+
+    if ((key == 'g') || (key == 'y')) {
+        msg_odom_raw_t odom_l = {0};
+        (void)topic_bus_peek_odom_raw(&odom_l);
+        const float ticks_l_abs = fabsf((float)odom_l.total_ticks_left);
+        const float cpr_l = ticks_l_abs / 5.0f;
+
+        if (xSemaphoreTake(s_sup_mutex, portMAX_DELAY) == pdTRUE) {
+            s_sup.diag_step_key = '\0';
+            (void)xSemaphoreGive(s_sup_mutex);
+        }
+        (void)drv_encoder_pcnt_reset_counts();
+        vTaskDelay(pdMS_TO_TICKS(30));
+
+        ESP_LOGI(TAG, "[CALIB-C 1B/2] ESQ=%.1f ticks (CPR=%.1f). Agora gire a roda DIREITA 5 voltas completas e envie 'g' ('s'=pular, 'x'=abortar)",
+                 (double)ticks_l_abs, (double)cpr_l);
+        key = prv_diag_wait_key(60000U);
+        if (key == '\0') {
+            ESP_LOGW(TAG, "[CALIB-C] Abortado ou timeout na etapa 1B");
+            console_viz_set_enabled(prev_viz);
+            return;
+        }
+
+        if ((key == 'g') || (key == 'y')) {
+            msg_odom_raw_t odom_r = {0};
+            (void)topic_bus_peek_odom_raw(&odom_r);
+            const float ticks_r_abs = fabsf((float)odom_r.total_ticks_right);
+            const float cpr_r = ticks_r_abs / 5.0f;
+
+            if ((cpr_l >= 100.0f) && (cpr_r >= 100.0f)) {
+                gear_eff = (0.5f * (cpr_l + cpr_r)) / enc_base_cpr;
+                ESP_LOGI(TAG, "[CALIB-C] CPR medido: L=%.1f R=%.1f | gear_eff=%.3f:1 (nominal %.1f +/- %.1f:1)",
+                         (double)cpr_l, (double)cpr_r, (double)gear_eff,
+                         (double)N20_GEAR_RATIO, (double)N20_GEAR_RATIO_TOL);
+            } else {
+                ESP_LOGW(TAG, "[CALIB-C] Pulsos insuficientes (CPR L=%.1f R=%.1f < 100); mantendo gear=%.2f",
+                         (double)cpr_l, (double)cpr_r, (double)gear_eff);
+            }
+        } else {
+            ESP_LOGI(TAG, "[CALIB-C] Etapa 1B pulada; mantendo gear_eff=%.2f", (double)gear_eff);
+        }
+    } else {
+        ESP_LOGI(TAG, "[CALIB-C] Etapa 1 (CPR) pulada; usando gear_eff=%.2f", (double)gear_eff);
+    }
+
+    /* --- Etapa 2: Empurrar reto 360,0 mm (2 células padrão X TUR) --- */
+    if (xSemaphoreTake(s_sup_mutex, portMAX_DELAY) == pdTRUE) {
+        s_sup.diag_step_key = '\0';
+        (void)xSemaphoreGive(s_sup_mutex);
+    }
+    (void)drv_encoder_pcnt_reset_counts();
+    vTaskDelay(pdMS_TO_TICKS(30));
+
+    ESP_LOGI(TAG, "[CALIB-C 2/2] Alinhe o robo, empurre em linha reta exata de 360,0 mm (2 celulas) e envie 'g' ('s'=pular 360mm e salvar, 'x'=abortar)");
+    key = prv_diag_wait_key(60000U);
+    if (key == '\0') {
+        ESP_LOGW(TAG, "[CALIB-C] Abortado ou timeout na etapa 2");
+        console_viz_set_enabled(prev_viz);
+        return;
+    }
+
+    if ((key == 'g') || (key == 'y')) {
+        msg_odom_raw_t odom_d = {0};
+        (void)topic_bus_peek_odom_raw(&odom_d);
+        const float dticks_l = fabsf((float)odom_d.total_ticks_left);
+        const float dticks_r = fabsf((float)odom_d.total_ticks_right);
+
+        if ((dticks_l < 50.0f) || (dticks_r < 50.0f)) {
+            ESP_LOGE(TAG, "[CALIB-C] Deslocamento muito curto (ticks L=%.0f R=%.0f); escala nao alterada",
+                     (double)dticks_l, (double)dticks_r);
+            console_viz_set_enabled(prev_viz);
+            return;
+        }
+
+        const float cand_l = 360.0f / dticks_l;
+        const float cand_r = 360.0f / dticks_r;
+        if ((cand_l < 0.05f) || (cand_l > 1.50f) || (cand_r < 0.05f) || (cand_r > 1.50f)) {
+            ESP_LOGE(TAG, "[CALIB-C] Escala fora da faixa valida [0.05..1.50] mm/tick (L=%.5f R=%.5f)",
+                     (double)cand_l, (double)cand_r);
+            console_viz_set_enabled(prev_viz);
+            return;
+        }
+
+        mm_l = cand_l;
+        mm_r = cand_r;
+        wheel_diam_eff = (0.5f * (mm_l + mm_r) * (gear_eff * enc_base_cpr)) / 3.14159265f;
+    } else {
+        ESP_LOGI(TAG, "[CALIB-C] Etapa 2 pulada; aplicando D=%.2f mm com gear_eff=%.3f",
+                 (double)wheel_diam_eff, (double)gear_eff);
+        mm_l = (3.14159265f * wheel_diam_eff) / (gear_eff * enc_base_cpr);
+        mm_r = mm_l;
+    }
+
+    const esp_err_t apply_err = imu_auto_calib_apply_wheel_scale(mm_l, mm_r, gear_eff, wheel_diam_eff);
+    if (apply_err == ESP_OK) {
+        ESP_LOGI(TAG,
+                 "[CALIB-C] Salvo em calib_v2 NVS! mm/tick L=%.6f R=%.6f | gear=%.3f:1 | D_eq=%.2f mm",
+                 (double)mm_l, (double)mm_r, (double)gear_eff, (double)wheel_diam_eff);
+    } else {
+        ESP_LOGE(TAG, "[CALIB-C] Falha ao aplicar/salvar escala em NVS (%s)", esp_err_to_name(apply_err));
+    }
+
+    console_viz_set_enabled(prev_viz);
+}
+
+/**
+ * @brief Comando UART0 `'k'`: calibração de crosstalk óptico (`p_crosstalk`) dos 3 APDS-9960
+ *        em campo aberto, propagando ao driver e salvando em `calib_v2` (NVS).
+ */
+static void prv_planner_run_diag_calib_ir_xtalk(void)
+{
+    const bool prev_viz = console_viz_is_enabled();
+    console_viz_set_enabled(false);
+    vTaskDelay(pdMS_TO_TICKS(60));
+
+    ESP_LOGI(TAG, "=== CALIB IR CROSSTALK 'k' (1s): mantenha sensores apontados para espaco aberto (>220 mm) ===");
+    memset(&s_calib_tmp, 0, sizeof(s_calib_tmp));
+
+    const esp_err_t err = imu_auto_calib_measure_ir_crosstalk(&s_calib_tmp);
+    if (err == ESP_OK) {
+        (void)drv_apds9960_set_calib(s_calib_tmp.ir);
+        drv_apds9960_reset_filters();
+        ESP_LOGI(TAG,
+                 "[CALIB-K] Salvo em calib_v2 NVS! p_crosstalk: FRONT=%.2f | LEFT=%.2f | RIGHT=%.2f",
+                 (double)s_calib_tmp.ir[IR_CH_FRONT].p_crosstalk,
+                 (double)s_calib_tmp.ir[IR_CH_LEFT].p_crosstalk,
+                 (double)s_calib_tmp.ir[IR_CH_RIGHT].p_crosstalk);
+    } else {
+        ESP_LOGE(TAG, "[CALIB-K] Falha ao medir/salvar crosstalk IR (%s)", esp_err_to_name(err));
+    }
+
+    console_viz_set_enabled(prev_viz);
+}
+
+/**
+ * @brief Comando UART0 `'z'`: apaga `calib_v2` na NVS e restaura os defaults do CAD em RAM.
+ *
+ * @details
+ * Útil em bancada e pista quando a calibração persistida em flash foi poluída por
+ * testes com as rodas no ar ou após ajustes mecânicos no robô. O reset executa:
+ * 1. Pausa `console_viz` temporariamente para preservar os logs desta rotina;
+ * 2. Remove a chave `calib_v2` da NVS (`storage_nvs_erase_calib()`) para evitar carga
+ *    no próximo boot;
+ * 3. Preenche o buffer estático `s_calib_tmp` com os priors do Fusion 360 / datasheet;
+ * 4. Propaga o perfil padrão em RAM para IMU, APDS-9960 (limpando filtros digitais),
+ *    fatores de escala de encoders (`mm/tick`), modelo de atrito (`mu_floor`) e pose
+ *    inicial do estimador EKF no centro da célula `(0,0)` voltado para Norte (`+90°`);
+ * 5. Atualiza `calib_ok = false` e força publicação imediata de `TOPIC_SYS_STATE`.
+ */
+static void prv_planner_run_diag_reset_calib(void)
+{
+    const bool prev_viz = console_viz_is_enabled();
+    console_viz_set_enabled(false);
+    vTaskDelay(pdMS_TO_TICKS(60));
+
+    ESP_LOGW(TAG, "=== RESET CALIBRACAO ('z'): apagando calib_v2 NVS e restaurando defaults CAD ===");
+
+    /* Apaga primeiramente a flash para que reboots subsequentes recomecem do prior CAD limpo. */
+    const esp_err_t erase_err = storage_nvs_erase_calib();
+    if (erase_err != ESP_OK) {
+        ESP_LOGW(TAG, "[DIAG-Z] Aviso ao apagar calib_v2 NVS (%s) — restaurando defaults em RAM.",
+                 esp_err_to_name(erase_err));
+    }
+
+    /* Reutiliza s_calib_tmp em BSS para não consumir stack extra de task_nav_planner. */
+    memset(&s_calib_tmp, 0, sizeof(s_calib_tmp));
+    imu_auto_calib_init_defaults(&s_calib_tmp);
+
+    const esp_err_t imu_err = imu_auto_calib_set_active(&s_calib_tmp);
+    const esp_err_t ir_err = drv_apds9960_set_calib(s_calib_tmp.ir);
+    const esp_err_t enc_err = drv_encoder_pcnt_set_scale(s_calib_tmp.mm_per_count_left,
+                                                         s_calib_tmp.mm_per_count_right);
+    drv_apds9960_reset_filters();
+    ml_adaptive_reset(s_calib_tmp.mu_floor);
+    state_estimator_reset_pose(0.5f * MAZE_CELL_SIZE_MM, 0.5f * MAZE_CELL_SIZE_MM, SUP_PI_2_F);
+
+    if (xSemaphoreTake(s_sup_mutex, portMAX_DELAY) == pdTRUE) {
+        s_sup.calib_ok = false;
+        s_sup.state_dirty = true;
+        prv_publish_system_state_locked(esp_timer_get_time());
+        (void)xSemaphoreGive(s_sup_mutex);
+    }
+
+    ESP_LOGI(TAG,
+             "[DIAG-Z] Defaults CAD ativos (nvs=%s imu=%s ir=%s enc=%s): g=%.4f r=(%.4f,%.4f,%.4f)m track=%.2fmm mu=%.2f",
+             esp_err_to_name(erase_err),
+             esp_err_to_name(imu_err),
+             esp_err_to_name(ir_err),
+             esp_err_to_name(enc_err),
+             (double)s_calib_tmp.g_local,
+             (double)s_calib_tmp.r_imu_m[0],
+             (double)s_calib_tmp.r_imu_m[1],
+             (double)s_calib_tmp.r_imu_m[2],
+             (double)s_calib_tmp.track_width_mm,
+             (double)s_calib_tmp.mu_floor);
 
     console_viz_set_enabled(prev_viz);
 }
@@ -1898,10 +2276,17 @@ static void prv_task_nav_planner(void *arg)
                 prv_planner_run_diag_sensors();
             } else if (diag_cmd == 'm') {
                 prv_planner_run_diag_motors();
+            } else if (diag_cmd == 'c') {
+                prv_planner_run_diag_calib_wheels();
+            } else if (diag_cmd == 'k') {
+                prv_planner_run_diag_calib_ir_xtalk();
+            } else if (diag_cmd == 'z') {
+                prv_planner_run_diag_reset_calib();
             }
             if (xSemaphoreTake(s_sup_mutex, portMAX_DELAY) == pdTRUE) {
                 s_sup.diag_running = false;
                 s_sup.diag_abort = false;
+                s_sup.diag_step_key = '\0';
                 (void)xSemaphoreGive(s_sup_mutex);
             }
             last_wake = xTaskGetTickCount();

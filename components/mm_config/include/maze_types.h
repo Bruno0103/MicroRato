@@ -68,7 +68,8 @@ typedef enum {
  */
 typedef enum {
     GOAL_MODE_CENTER          = 0, /**< Meta no centro do labirinto (2x2 ou 1x1 conforme paridade) */
-    GOAL_MODE_OPPOSITE_CORNER = 1  /**< Meta no canto diagonalmente oposto ao início */
+    GOAL_MODE_OPPOSITE_CORNER = 1, /**< Meta no canto diagonalmente oposto ao início */
+    GOAL_MODE_AUTO_2X2        = 2  /**< Descoberta autônoma de sala aberta 2x2 em qualquer posição (X TUR) */
 } maze_goal_mode_t;
 
 /**

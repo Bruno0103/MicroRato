@@ -89,6 +89,7 @@ typedef enum {
     VIZ_STYLE_CELL_ROBOT,      /**< Robô atual: amarelo brilhante (\033[1;93m) */
     VIZ_STYLE_CELL_GOAL_CTR,   /**< Meta CENTRO: texto preto em fundo ciano */
     VIZ_STYLE_CELL_GOAL_CRN,   /**< Meta QUINA OPOSTA: texto branco em fundo magenta */
+    VIZ_STYLE_CELL_GOAL_AUTO,  /**< Meta AUTO 2x2: texto preto em fundo amarelo/âmbar */
     VIZ_STYLE_CELL_START,      /**< Início 'S': azul brilhante (\033[1;94m) */
     VIZ_STYLE_CELL_PATH,       /**< Rota ótima '*': verde brilhante (\033[1;92m) */
     VIZ_STYLE_CELL_ANOMALY,    /**< Desvio dimensional '!': laranja 256-cores (\033[38;5;208m) */
@@ -250,6 +251,10 @@ static const char *prv_style_seq(viz_style_t style,
         *out_has_bg = true;
         *out_bold = true;
         return "\033[0;1;45;97m";
+    case VIZ_STYLE_CELL_GOAL_AUTO:
+        *out_has_bg = true;
+        *out_bold = true;
+        return "\033[0;1;43;30m";
     case VIZ_STYLE_CELL_START:
         *out_bold = true;
         return need_reset ? "\033[0;1;94m" : "\033[1;94m";
@@ -498,10 +503,17 @@ static void prv_render_header(viz_writer_t *w,
     prv_append_fmt(w, "%ux%u", (unsigned)active_size, (unsigned)active_size);
 
     prv_emit_styled(w, VIZ_STYLE_DIM_TEXT, " | Meta:");
-    if (active_goal == GOAL_MODE_OPPOSITE_CORNER) {
+    switch (active_goal) {
+    case GOAL_MODE_OPPOSITE_CORNER:
         prv_emit_styled(w, VIZ_STYLE_INFO_MAGENTA, "QUINA OPOSTA");
-    } else {
+        break;
+    case GOAL_MODE_AUTO_2X2:
+        prv_emit_styled(w, VIZ_STYLE_INFO_YELLOW, "AUTO (2x2)");
+        break;
+    case GOAL_MODE_CENTER:
+    default:
         prv_emit_styled(w, VIZ_STYLE_INFO_CYAN, "CENTRO (2x2)");
+        break;
     }
 
     prv_emit_styled(w, VIZ_STYLE_DIM_TEXT, " | Quir:");
@@ -680,9 +692,19 @@ static void prv_render_grid(viz_writer_t *w,
             if (is_robot) {
                 prv_emit_styled(w, VIZ_STYLE_CELL_ROBOT, prv_robot_glyph(pose->heading_dir));
             } else if (is_goal) {
-                const viz_style_t g_style = (active_goal == GOAL_MODE_OPPOSITE_CORNER)
-                                                ? VIZ_STYLE_CELL_GOAL_CRN
-                                                : VIZ_STYLE_CELL_GOAL_CTR;
+                viz_style_t g_style = VIZ_STYLE_CELL_GOAL_CTR;
+                switch (active_goal) {
+                case GOAL_MODE_OPPOSITE_CORNER:
+                    g_style = VIZ_STYLE_CELL_GOAL_CRN;
+                    break;
+                case GOAL_MODE_AUTO_2X2:
+                    g_style = VIZ_STYLE_CELL_GOAL_AUTO;
+                    break;
+                case GOAL_MODE_CENTER:
+                default:
+                    g_style = VIZ_STYLE_CELL_GOAL_CTR;
+                    break;
+                }
                 prv_emit_styled(w, g_style, "[G]");
             } else if (is_start) {
                 prv_emit_styled(w, VIZ_STYLE_CELL_START, " S ");
@@ -727,11 +749,20 @@ static void prv_render_legend(viz_writer_t *w, maze_goal_mode_t active_goal)
     prv_emit_styled(w, VIZ_STYLE_CELL_ROBOT, "^>v<");
     prv_emit_styled(w, VIZ_STYLE_DIM_TEXT, "=Robo ");
 
-    prv_emit_styled(w,
-                    (active_goal == GOAL_MODE_OPPOSITE_CORNER)
-                        ? VIZ_STYLE_CELL_GOAL_CRN
-                        : VIZ_STYLE_CELL_GOAL_CTR,
-                    "[G]");
+    viz_style_t goal_leg_style = VIZ_STYLE_CELL_GOAL_CTR;
+    switch (active_goal) {
+    case GOAL_MODE_OPPOSITE_CORNER:
+        goal_leg_style = VIZ_STYLE_CELL_GOAL_CRN;
+        break;
+    case GOAL_MODE_AUTO_2X2:
+        goal_leg_style = VIZ_STYLE_CELL_GOAL_AUTO;
+        break;
+    case GOAL_MODE_CENTER:
+    default:
+        goal_leg_style = VIZ_STYLE_CELL_GOAL_CTR;
+        break;
+    }
+    prv_emit_styled(w, goal_leg_style, "[G]");
     prv_emit_styled(w, VIZ_STYLE_DIM_TEXT, "=Meta ");
 
     prv_emit_styled(w, VIZ_STYLE_CELL_START, "S");

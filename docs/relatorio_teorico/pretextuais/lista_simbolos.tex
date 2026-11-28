@@ -12,20 +12,30 @@
   \item[$e_{\mathrm{par}}$] Espessura nominal das paredes do labirinto (\SI{15,0}{\milli\metre})
   \item[$\freeGap$] Vão livre útil entre faces internas opostas de paredes (nominal \SI{165,0}{\milli\metre})
   \item[$\Delta_{\mathrm{tol}}$] Tolerância construtiva máxima admitida no regulamento X TUR (\SI{\pm 30,0}{\milli\metre})
-  \item[$D_{\mathrm{roda}}$] Diâmetro efetivo calibrado das rodas motrizes (nominal \SI{32,0}{\milli\metre})
-  \item[$b_{\mathrm{bitola}}$] Bitola efetiva entre os centros das rodas motrizes (nominal \SI{88,0}{\milli\metre})
-  \item[$\Lfront$] Distância longitudinal do centro do eixo das rodas ao sensor IR frontal (\SI{52,0}{\milli\metre})
-  \item[$\Lside$] Avanço longitudinal dos sensores IR laterais à frente do eixo das rodas (\SI{34,0}{\milli\metre})
-  \item[$\Wside$] Afastamento lateral absoluto dos sensores IR ao eixo de simetria (\SI{44,0}{\milli\metre})
+  \item[$W_{\mathrm{rob}}, L_{\mathrm{rob}}$] Largura total entre faces dos pneus (\SI{136,2}{\milli\metre}) e comprimento total do chassi (\SI{103,1}{\milli\metre})
+  \item[$x_{\mathrm{env}}, R_{\mathrm{piv}}$] Deslocamento frontal do centro da envoltória (\SI{+16,95}{\milli\metre}) e raio de varredura no pivô (\SI{77,3}{\milli\metre})
+  \item[$c_{\mathrm{lat}}^{\mathrm{nom}}$] Folga lateral nominal por flanco no corredor de \SI{165,0}{\milli\metre} livres (\SI{14,4}{\milli\metre})
+  \item[$D_{\mathrm{roda}}$] Diâmetro efetivo calibrado das rodas motrizes (faixa \SIrange{65}{68}{\milli\metre}, nominal \SI{66,5}{\milli\metre})
+  \item[$b_{\mathrm{bitola}}$] Bitola efetiva entre os centros dos pneus esquerdo e direito (nominal \SI{111,2}{\milli\metre})
+  \item[$\Lfront$] Distância longitudinal do centro do eixo das rodas ao sensor IR frontal (\SI{68,0}{\milli\metre})
+  \item[$\Lside$] Avanço longitudinal dos sensores IR laterais à frente do eixo das rodas (\SI{50,1}{\milli\metre})
+  \item[$\Wside, z_{\mathrm{IR}}$] Afastamento lateral absoluto (\SI{36,0}{\milli\metre}) e elevação óptica ao piso (\SI{25,3}{\milli\metre}) dos sensores IR
+
+  % --- Trem de Força Eletromecânico (N20 + DRV8833 + PCNT) ---
+  \item[$N_g, C_{\mathrm{roda}}$] Razão de redução ($20{,}5 \pm 0{,}3:1$) e contagens totais por volta da roda (nominal \SI{574,0}{\tick}/volta)
+  \item[$\Delta s_{\mathrm{tick}}$] Passo linear nominal por pulso em quadratura $4\times$ (\SI{0,36397}{\milli\metre\per\tick})
+  \item[$R_a, K_e, I_{\max}$] Resistência de armadura (\SI{3,75}{\ohm}), constante FEM (\SI{2,298e-3}{\volt\second\per\milli\metre}) e teto de corrente (\SI{1,45}{\ampere})
+  \item[$V_{\mathrm{bat}}$] Tensão da bateria Li-Ion 2S \num{18650} (\SI{7,4}{\volt} nominal, \SI{8,4}{\volt} plena)
 
   % --- Autocalibração Inercial 3D e Modelagem Óptica IR ---
   \item[$\RimuToBody$] Matriz ortogonal de rotação em $\SOthree$ do referencial da IMU para o chassi
   \item[$\vetBiasGyro$] Vetor de bias estacionário do giroscópio nos três eixos (\si{\radian\per\second})
-  \item[$\vetrIMU$] Vetor braço de alavanca do centro de rotação até o chip IMU (\si{\metre})
+  \item[$\vetrIMU, \vetrIMU^{\mathrm{CAD}}$] Vetor braço de alavanca do eixo à IMU e prior CAD 3D ($[+0{,}0325,\,-0{,}0319,\,-0{,}0157]\transp\,\si{\metre}$)
+  \item[$\lambda_r$] Fator de regularização de Tikhonov em torno do prior CAD na Fase~3 ($\lambda_r = \num{2,0}$)
   \item[$\glocal$] Módulo da aceleração gravitacional local estimada em repouso (\si{\metre\per\second\squared})
   \item[$\omegaBody, \accelBody$] Velocidade angular (\si{\radian\per\second}) e aceleração específica (\si{\metre\per\second\squared}) no chassi
   \item[$\accelCM$] Aceleração translacional reduzida ao centro do eixo das rodas (\si{\metre\per\second\squared})
-  \item[$\alphaz$] Aceleração angular de guinada filtrada por Savitzky--Golay de 5 pontos (\si{\radian\per\second\squared})
+  \item[$\vet{\alpha}, \alphaz$] Vetor aceleração angular 3D ($\vet{\alpha} = [\alpha_x,\alpha_y,\alpha_z]\transp$) filtrado por Savitzky--Golay de 5 pontos (\si{\radian\per\second\squared})
   \item[$\alpha, \beta, c_{\mathrm{offset}}$] Ganho óptico, expoente de atenuação e offset escuro da curva APDS-9960
   \item[$d_0, k_{\mathrm{amb}}, \Pxtalk$] Deslocamento óptico (\si{\milli\metre}), ganho de luz ambiente e \textit{crosstalk} do IR
   \item[$\Praw, \Peff, \Craw$] Leituras bruta e efetiva de proximidade (\texttt{PDATA}) e luz ambiente (\texttt{CDATA})

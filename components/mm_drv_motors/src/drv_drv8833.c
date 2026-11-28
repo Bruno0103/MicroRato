@@ -250,7 +250,7 @@ esp_err_t drv_drv8833_init(void)
     };
     ESP_RETURN_ON_ERROR(mcpwm_new_timer(&timer_cfg, &s_timer), TAG, "mcpwm_new_timer");
 
-    /* 3. Inicializa canais A (Motor Esquerdo: AIN1=33, AIN2=25) e B (Direito: BIN1=26, BIN2=32). */
+    /* 3. Inicializa canais A (Motor Esquerdo: AIN1=25, AIN2=33) e B (Direito: BIN1=26, BIN2=32). */
     ESP_RETURN_ON_ERROR(prv_init_channel(PIN_DRV_AIN1, PIN_DRV_AIN2, &s_ch_left), TAG, "init left");
     ESP_RETURN_ON_ERROR(prv_init_channel(PIN_DRV_BIN1, PIN_DRV_BIN2, &s_ch_right), TAG, "init right");
 
@@ -342,4 +342,10 @@ esp_err_t drv_drv8833_brake_all(void)
 bool drv_drv8833_is_enabled(void)
 {
     return s_enabled;
+}
+
+bool drv_drv8833_is_nfault_low(void)
+{
+    /* nFAULT do DRV8833 é coletor aberto ativo-baixo: nível 0 indica OCP, TSD ou UVLO. */
+    return s_initialized && (gpio_get_level(PIN_DRV_NFAULT_OPT) == 0);
 }

@@ -127,19 +127,18 @@ Dois aspectos construtivos da \figref{arena_xtur} requerem explicitação
 transparente entre o texto regulamentar e as constantes de projeto definidas em
 \texttt{robot\_params.h}:
 \begin{enumerate}
-  \item \textbf{Altura das paredes ($H_{\mathrm{reg}}$ vs \texttt{MAZE\_WALL\_HEIGHT\_MM}):}
+  \item \textbf{Altura das paredes ($H_{\mathrm{reg}}$ e \texttt{MAZE\_WALL\_HEIGHT\_MM}):}
     o regulamento \cite{xtur_ufu_2026} especifica paredes de madeira com altura
     $H_{\mathrm{reg}} = \SI{60,0}{\milli\metre}$, laterais brancas foscas, topo
     vermelho e piso preto fosco, além de barreira óptica infravermelha de
     cronometragem com precisão de $\SI{1}{\milli\second}$ posicionada a
-    $h_{\mathrm{cron}} = \SI{10,0}{\milli\metre}$ acima do piso. Por razões de
-    projeto mecânico conservador, a constante
-    \texttt{MAZE\_WALL\_HEIGHT\_MM = 50.0f} em \texttt{robot\_params.h} adota
-    $\SI{50,0}{\milli\metre}$ como cota de referência segura para a elevação
-    máxima dos feixes dos sensores \texttt{APDS-9960}, o que assegura reflexão
-    frontal e lateral plena sobre a face branca tanto em pistas oficiais de
-    $\SI{60,0}{\milli\metre}$ quanto em módulos de treino de perfil mais baixo
-    ($\SI{50,0}{\milli\metre}$).
+    $h_{\mathrm{cron}} = \SI{10,0}{\milli\metre}$ acima do piso. Em alinhamento
+    direto ao regulamento, o firmware define
+    \texttt{MAZE\_WALL\_HEIGHT\_MM = 60.0f} em \texttt{robot\_params.h}, enquanto
+    o plano óptico dos três sensores \texttt{APDS-9960} situa-se à altura
+    $z_{\mathrm{IR}} = \SI{25,3}{\milli\metre}$ (\texttt{SENSOR\_IR\_Z\_GROUND\_MM}),
+    bem abaixo do topo das paredes e bem acima da barreira óptica de largada,
+    evitando reflexões espúrias no topo vermelho ou cortes na cronometragem.
   \item \textbf{Folga nominal regulamentar vs tolerância robusta de projeto:}
     a nota de rodapé da Seção~6.2 do regulamento oficial declara folgas e
     desníveis construtivos nominais da ordem de $\approx \SI{1,0}{\milli\metre}$
@@ -158,8 +157,9 @@ transparente entre o texto regulamentar e as constantes de projeto definidas em
         \freeGap^{\mathrm{nom}} + 2\Delta_{\mathrm{tol}}
       \right],
     \end{equation}
-    em que $W_{\mathrm{rob}} = \SI{108,0}{\milli\metre}$ designa a largura do
-    robô e $\delta_{\mathrm{seg}} > 0$ representa a folga mínima necessária para
+    em que $W_{\mathrm{rob}} = \SI{136,2}{\milli\metre}$ designa a largura total
+    externa medida entre as faces dos pneus ($\varnothing\,\SIrange{65}{68}{\milli\metre}$)
+    e $\delta_{\mathrm{seg}} > 0$ representa a folga mínima necessária para
     navegação sem atrito lateral.
 \end{enumerate}
 
@@ -170,26 +170,45 @@ A Seção~6.1 de \citeonline{xtur_ufu_2026} impõe que nenhuma dimensão em plan
 do robô ultrapasse $\SI{160,0}{\milli\metre}$ (\texttt{ROBOT\_MAX\_DIM\_MM}),
 não estabelecendo restrição explícita de altura nem de massa, mas vedando o
 desprendimento de partes, o uso de fontes externas de energia ou combustão e
-qualquer dano mecânico ou químico às paredes. O chassi do \textit{MicroRato}
-respeita essas exigências com folga construtiva ampla:
+qualquer dano mecânico ou químico às paredes. A montagem mecânica tridimensional
+modelada no CAD (\textit{Fusion~360}) com bateria Li-Ion 2S \num{18650} e
+micromotores N20 de \SI{6}{\volt} (\num{750}~RPM, redução $20{,}5 \pm 0{,}3:1$)
+apresenta envoltória assimétrica em relação ao ponto médio do eixo das rodas:
 \begin{equation}
   \label{eq:cap1_envoltoria}
-  W_{\mathrm{rob}} = \SI{108,0}{\milli\metre} \le \SI{160,0}{\milli\metre},
+  W_{\mathrm{rob}} = \SI{136,2}{\milli\metre} \le \SI{160,0}{\milli\metre},
   \qquad
-  L_{\mathrm{rob}} = \SI{118,0}{\milli\metre} \le \SI{160,0}{\milli\metre}.
+  L_{\mathrm{rob}} = \SI{68,5}{\milli\metre} + \SI{34,6}{\milli\metre}
+  = \SI{103,1}{\milli\metre} \le \SI{160,0}{\milli\metre},
 \end{equation}
-No corredor nominal de $\freeGap^{\mathrm{nom}} = \SI{165,0}{\milli\metre}$, a
-folga lateral simétrica de operação atinge $\frac{1}{2}(165{,}0 - 108{,}0) =
-\SI{28,5}{\milli\metre}$ por flanco, e o raio de giro circunscrito do chassi
-($\frac{1}{2}\sqrt{108^2 + 118^2} \approx \SI{80,0}{\milli\metre}$) permite
-rotações estacionárias centradas dentro do corredor livre com segurança contra
-colisão angular nos postes. Adicionalmente, a Seção~6.3 proíbe qualquer troca
+com extensão frontal $x_{\mathrm{frente}} = \SI{68,5}{\milli\metre}$
+(\texttt{ROBOT\_FRONT\_EXTENT\_MM}), extensão traseira
+$x_{\mathrm{trás}} = \SI{34,6}{\milli\metre}$ (\texttt{ROBOT\_REAR\_EXTENT\_MM}),
+centro geométrico da envoltória deslocado em $x_{\mathrm{env}} = \frac{1}{2}(68{,}5 - 34{,}6) = +\SI{16,95}{\milli\metre}$
+à frente do eixo das rodas (\texttt{ROBOT\_ENVELOPE\_OFFSET\_X\_MM}),
+semicomprimento projetado de pneu $L_{\mathrm{pneu}} = \SI{34,5}{\milli\metre}$
+(\texttt{ROBOT\_TIRE\_HALF\_LEN\_MM}) e bitola nominal $b_{\mathrm{bitola}} = \SI{111,2}{\milli\metre}$
+(\texttt{TRACK\_WIDTH\_MM\_DEFAULT}). No corredor nominal de
+$\freeGap^{\mathrm{nom}} = \SI{165,0}{\milli\metre}$, a folga lateral simétrica
+de operação vale $c_{\mathrm{lat}}^{\mathrm{nom}} = \frac{1}{2}(165{,}0 - 136{,}2) =
+\SI{14,4}{\milli\metre}$ por flanco (\texttt{ROBOT\_LAT\_CLEARANCE\_NOM\_MM}), e o
+raio máximo de varredura no pivô medido a partir do eixo vale
+$R_{\mathrm{piv}} = \SI{77,3}{\milli\metre}$ (\texttt{ROBOT\_PIVOT\_RADIUS\_MM}),
+preservando $\SI{5,2}{\milli\metre}$ de folga até a parede em rotações
+estacionárias (desde que precedidas por centralização do envelope ou micro-recuo
+frontal). Ademais, a macro universal \texttt{ROBOT\_CAN\_DIAG\_45}$(\freeGap)$
+verifica se a largura livre diagonal $\frac{\sqrt{2}}{2}(\freeGap - e_{\mathrm{par}}) - W_{\mathrm{rob}}$
+atinge ao menos $\SI{12,0}{\milli\metre}$: no corredor nominal de $\SI{165,0}{\milli\metre}$,
+o canal diagonal mede apenas $\SI{106,07}{\milli\metre} < \SI{148,2}{\milli\metre}$,
+bloqueando automaticamente cortes diagonais de $\SI{45}{\deg}$ para o chassi de
+$\SI{136,2}{\milli\metre}$. Adicionalmente, a Seção~6.3 proíbe qualquer troca
 de firmware, inserção externa de dados sobre o mapa ou seleção de algoritmos por
 enlace com fio ou sem fio (USB, Bluetooth ou Wi-Fi) após a revelação da pista;
 em estrita obediência, o projeto desabilita integralmente o rádio Bluetooth
 (\texttt{CONFIG\_BT\_ENABLED=n}) e não instancia pilha Wi-Fi, restringindo a
-interface operacional ao botão físico \texttt{Key1} (\texttt{GPIO0}) e ao gesto
-óptico sem contato sobre o sensor frontal \texttt{APDS-9960}.
+interface de arena ao botão físico \texttt{Key1} (\texttt{GPIO0}) e ao gesto
+óptico sem contato sobre o sensor frontal \texttt{APDS-9960} (reservando o
+console UART0 a \SI{921600}{\bps} estritamente para diagnósticos de bancada).
 
 Sob o aspecto temporal, cada equipe dispõe de um orçamento total de
 $\SI{10}{\minute}$ por rodada, isto é, $T_{\mathrm{rodada}} = \SI{600,0}{\second}$
