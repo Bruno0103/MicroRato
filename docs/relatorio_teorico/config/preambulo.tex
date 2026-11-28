@@ -180,18 +180,18 @@
 % ------------------------------------------------------------------------------
 % 8. Ambientes Formais Matemáticos e Algorítmicos via tcolorbox
 % ------------------------------------------------------------------------------
-% Nota de compatibilidade com o MiKTeX 25.12 local:
-% As bibliotecas opcionais `skins` e `breakable` do tcolorbox v6.9.0 requerem
-% os pacotes externos `tikzfill.image.sty` e `pdfcol.sty`, não instalados no
-% ambiente local. Carregamos exclusivamente `\tcbuselibrary{theorems}`, usando
-% o motor nativo do núcleo tcolorbox para os enunciados formais e definindo
-% `demonstracao` como ambiente LaTeX nativo com quebra automática de página.
+% Carrega as bibliotecas `skins`, `breakable` e `theorems` do tcolorbox (com os
+% pacotes de suporte `pdfcol`, `tikzfill` e `grfext` instalados no MiKTeX),
+% permitindo quebra suave entre páginas quando um enunciado longo coincide com
+% o limite inferior da folha, sem gerar grandes espaços vazios.
 \usepackage{tcolorbox}
-\tcbuselibrary{theorems}
+\tcbuselibrary{skins,breakable,theorems}
 
 % Estilo base compartilhado pelas caixas formais numeradas por capítulo
 \tcbset{
   mrformalbase/.style={
+    enhanced,
+    breakable,
     arc=2pt,
     boxrule=0.6pt,
     leftrule=3pt,

@@ -53,12 +53,12 @@
 
   % Eixos paralelos ao corredor passando por O
   \draw[eixoCorr] (O) -- ++(3.40, 0.0) node[below right=-2pt, font=\scriptsize] {$X_{\mathrm{corr}}$};
-  \draw[eixoCorr] (O) -- ++(0.0, 2.55) node[above=1pt, font=\scriptsize] {$Y_{\mathrm{corr}}$};
+  \draw[eixoCorr] (O) -- ++(0.0, 2.05) node[pos=0.90, left=2pt, fill=white, inner sep=1pt, font=\scriptsize] {$Y_{\mathrm{corr}}$};
 
   % Cota do erro lateral e_lat em relação ao centro do corredor
   \draw[dotted, line width=0.7pt, color=mrSlate] (-2.75, -0.35) -- (O);
-  \draw[<->, line width=0.75pt, color=mrAmber!90!black] (-2.65, 0.0) -- (-2.65, -0.35)
-    node[midway, left=1pt, font=\scriptsize] {$e_{\mathrm{lat}}$};
+  \draw[<->, line width=0.75pt, color=mrAmber!90!black] (-2.55, 0.0) -- (-2.55, -0.35)
+    node[midway, left=2pt, fill=white, inner sep=0.8pt, font=\scriptsize] {$e_{\mathrm{lat}}$};
 
   % ============================================================================
   % 3. Corpo do Robô MicroRato Rotacionado por psi = +20 graus
@@ -93,12 +93,12 @@
     \fill[mrCrimson] ($(SR)+(-0.13,-0.07)$) rectangle ($(SR)+(0.13,0.07)$);
 
     % Cotas internas dos offsets geométricos L_front, L_side, W_side
-    \draw[<->, line width=0.65pt, color=mrNavy] (0.0, -0.42) -- (2.35, -0.42)
-      node[midway, below=-1pt, font=\scriptsize] {$\Lfront$};
-    \draw[<->, line width=0.65pt, color=mrNavy] (0.0, 0.65) -- (1.45, 0.65)
-      node[midway, above=-1pt, font=\scriptsize] {$\Lside$};
-    \draw[<->, line width=0.65pt, color=mrNavy] (1.45, 0.0) -- (1.45, -1.78)
-      node[midway, right=-1pt, font=\scriptsize] {$\Wside$};
+    \draw[<->, line width=0.65pt, color=mrNavy] (0.0, -0.45) -- (2.35, -0.45)
+      node[pos=0.44, fill=mrSteel!10, inner sep=1pt, font=\scriptsize] {$\Lfront$};
+    \draw[<->, line width=0.65pt, color=mrNavy] (0.0, 0.85) -- (1.45, 0.85)
+      node[midway, above=1pt, fill=mrSteel!10, inner sep=0.8pt, font=\scriptsize] {$\Lside$};
+    \draw[<->, line width=0.65pt, color=mrNavy] (1.10, 0.0) -- (1.10, -1.78)
+      node[midway, fill=mrSteel!10, inner sep=1pt, font=\scriptsize] {$\Wside$};
 
     % Ponto auxiliar intermediário em (L_side, 0)
     \coordinate (AX) at (1.45, 0.0);

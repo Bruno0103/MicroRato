@@ -165,22 +165,22 @@
     (Dreno aberto $= 1$, atraso \SI{5}{\micro\second})
   };
 
-  \node[hwbox, draw=mrNavy, fill=mrBgSoft, text width=3.15cm,
-        left=0.85cm of gpiomatrix.west, anchor=east] (i2c1_ctrl) {
+  \node[hwbox, draw=mrNavy, fill=mrBgSoft, text width=3.10cm,
+        left=0.70cm of gpiomatrix.west, anchor=east] (i2c1_ctrl) {
     \textbf{Controlador \texttt{I2C\_NUM\_1}}\\
     Modo mestre @ \SI{400}{\kilo\hertz}\\
     Filtro \textit{glitch}: \num{7} ciclos APB\\
     \texttt{s\_i2c1\_mutex} + \texttt{s\_active\_sda}
   };
 
-  \node[hwbox, text width=3.35cm, anchor=south west] (apds_l)
-    at ([xshift=2.25cm, yshift=0.18cm] gpiomatrix.east) {
+  \node[hwbox, text width=3.20cm, anchor=south west] (apds_l)
+    at ([xshift=2.40cm, yshift=0.35cm] gpiomatrix.east) {
     \textbf{\texttt{APDS9960\_LEFT} (\texttt{0x39})}\\
     \texttt{SDA\_L}: \texttt{GPIO5} + \textit{pull-up} \SI{3,3}{\volt}
   };
 
-  \node[hwbox, text width=3.35cm, anchor=north west] (apds_r)
-    at ([xshift=2.25cm, yshift=-0.18cm] gpiomatrix.east) {
+  \node[hwbox, text width=3.20cm, anchor=north west] (apds_r)
+    at ([xshift=2.40cm, yshift=-0.35cm] gpiomatrix.east) {
     \textbf{\texttt{APDS9960\_RIGHT} (\texttt{0x39})}\\
     \texttt{SDA\_R}: \texttt{GPIO15} + \textit{pull-up} \SI{3,3}{\volt}
   };
@@ -190,18 +190,18 @@
 
   % Linha SCL compartilhada (saída superior do GPIO Matrix para ambos os sensores)
   \draw[mrSteel, line width=0.8pt]
-    ($(gpiomatrix.east)+(0, 0.45)$) -- ++(0.65, 0) |- ($(apds_l.west)+(0, 0.16)$)
-    node[pos=0.72, above, font=\tiny, text=mrSteel] {\texttt{SCL (GPIO23)}};
+    ($(gpiomatrix.east)+(0, 0.50)$) -- ++(0.42, 0) |- ($(apds_l.west)+(0, 0.22)$)
+    node[pos=0.78, above=1.5pt, font=\tiny, text=mrSteel] (lbl_scl) {\texttt{SCL (GPIO23)}};
   \draw[mrSteel, line width=0.8pt]
-    ($(gpiomatrix.east)+(0.65, 0.45)$) |- ($(apds_r.west)+(0, 0.16)$);
+    ($(gpiomatrix.east)+(0.42, 0.50)$) |- ($(apds_r.west)+(0, 0.20)$);
 
-  % Linhas SDA multiplexadas com espaçamento folgado para rótulos
+  % Linhas SDA multiplexadas com espaçamento folgado para rótulos sem cruzamento com SCL
   \draw[<->, mrTeal, line width=0.85pt]
-    ($(gpiomatrix.east)+(0, -0.02)$) -- ++(0.25, 0) |- ($(apds_l.west)+(0, -0.18)$)
-    node[pos=0.78, above, font=\tiny, text=mrTeal] {\texttt{GPIO5} (ativo)};
+    ($(gpiomatrix.east)+(0, -0.02)$) -- ++(0.95, 0) |- ($(apds_l.west)+(0, -0.20)$)
+    node[pos=0.80, below=1.5pt, fill=white, inner sep=0.8pt, font=\tiny, text=mrTeal] {\texttt{GPIO5} (ativo)};
   \draw[mrCrimson, dashed, line width=0.75pt]
-    ($(gpiomatrix.east)+(0, -0.45)$) -- ++(0.25, 0) |- ($(apds_r.west)+(0, -0.18)$)
-    node[pos=0.78, below, font=\tiny, text=mrCrimson] {\texttt{GPIO15} (OD HIGH)};
+    ($(gpiomatrix.east)+(0, -0.45)$) -- ++(0.95, 0) |- ($(apds_r.west)+(0, -0.20)$)
+    node[pos=0.80, below=1.5pt, fill=white, inner sep=0.8pt, font=\tiny, text=mrCrimson] (lbl_g15) {\texttt{GPIO15} (OD HIGH)};
 
   % Ligação da task I2C1 ao controlador I2C_NUM_1 pela margem esquerda livre
   \draw[->, mrSlate, densely dashed, line width=0.75pt]
@@ -210,7 +210,7 @@
 
   \begin{scope}[on background layer]
     \node[draw=mrSlate, line width=0.75pt, rounded corners=3pt, fill=white,
-          inner sep=6pt, fit=(i2c1_ctrl)(gpiomatrix)(apds_l)(apds_r),
+          inner sep=7pt, fit=(i2c1_ctrl)(gpiomatrix)(apds_l)(apds_r)(lbl_scl)(lbl_g15),
           label={[font=\scriptsize\bfseries, text=mrNavy]below:Hardware \texttt{I2C1} SDA-Mux via GPIO Matrix (\texttt{hal\_i2c\_bus.c}): isolação elétrica de \texttt{START} em escravo inativo}] {};
   \end{scope}
 

@@ -111,7 +111,7 @@
     node[pos=0.63, above=1pt, fill=white, inner sep=1pt, font=\scriptsize] {$\stateEKF_{k|k-1},\,\covEKF_{k|k-1}$};
 
   % Ramos do detector de slip
-  \draw[seta] (slipchk.south) -- node[right=1pt, pos=0.32, font=\scriptsize, text=mrCrimson] {Sim} (slipact.north);
+  \draw[seta] (slipchk.south) -- node[right=2pt, pos=0.68, fill=white, inner sep=1pt, font=\scriptsize, text=mrCrimson] {Sim} (slipact.north);
   \draw[seta] (slipchk.east) -| node[pos=0.28, above, font=\scriptsize, text=mrTeal] {Não ($1\times$)} ($(joseph.north west)+(0.0,-0.45)$) -- ($(joseph.west)+(0.0,0.45)$);
   \draw[seta] (slipact.east) -| ($(joseph.south west)+(-0.35,0.35)$) -- ($(joseph.west)+(0.0,-0.45)$);
 
@@ -127,9 +127,9 @@
     Derivada em $2$ passos ($\SI{4,0}{\milli\metre}$): $\mathrm{d}d_\perp/\mathrm{d}s = (d_{\perp}[k] - d_{\perp}[k-2]) / (2\dsStep)$
   };
 
-  \node[espacial, text width=4.35cm] (borda) at (0.0, -10.35) {
+  \node[espacial, text width=4.45cm] (borda) at (0.0, -10.35) {
     \textbf{Borda / Poste ($\absval{\mathrm{d}d_\perp/\mathrm{d}s} > 3{,}5$)}\\
-    Reset longitudinal (gate $\pm\SI{35}{\milli\metre}$)\\
+    {\scriptsize Reset longitudinal (gate $\pm\SI{35}{\milli\metre}$)}\\
     Atualiza $\hat{L}_{\mathrm{cel}}$ (EMA $0{,}7 / 0{,}3$)
   };
 

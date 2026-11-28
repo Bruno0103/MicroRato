@@ -35,7 +35,7 @@
     tick label style={font=\scriptsize},
     label style={font=\scriptsize},
     legend style={
-      at={(0.97,0.96)}, anchor=north east,
+      at={(0.97,0.86)}, anchor=north east,
       font=\tiny, fill=white, fill opacity=0.92, draw=mrBorder,
       inner sep=2pt
     },
@@ -72,23 +72,23 @@
   % ----------------------------------------------------------------------------
   \begin{axis}[
     name=axB,
-    at={($(axA.east) + (1.35cm, 0cm)$)},
+    at={($(axA.east) + (1.45cm, 0cm)$)},
     anchor=west,
-    width=6.35cm,
+    width=6.25cm,
     height=4.85cm,
     title={\textbf{(b) Sensibilidade inversa $\absval{\partial d / \partial \Peff}$}},
     title style={font=\footnotesize, text=mrNavy, yshift=-2pt},
     xlabel={Distância calibrada $d$ (\si{\milli\metre})},
     ylabel={Incerteza por \si{\lsb} (\si{\milli\metre\per\lsb})},
     xmin=8, xmax=220,
-    ymin=0, ymax=28,
+    ymin=0, ymax=30,
     grid=both,
     grid style={mrBorder!45, line width=0.3pt},
     axis line style={mrSlate},
     tick label style={font=\scriptsize},
     label style={font=\scriptsize},
     legend style={
-      at={(0.04,0.96)}, anchor=north west,
+      at={(0.03,0.97)}, anchor=north west,
       font=\tiny, fill=white, fill opacity=0.92, draw=mrBorder,
       inner sep=2pt
     },
@@ -101,16 +101,19 @@
     \addlegendentry{$(d + d_0)^{\beta+1}/(\alpha\beta)$}
 
     % Faixa de alta resolução operacional (d <= 81 mm, |dd/dP| <= 1,68 mm/LSB)
-    \draw[mrSteel, densely dashed, thin] (axis cs:81, 0) -- (axis cs:81, 25);
-    \node[anchor=south east, text=mrSteel, font=\tiny, rotate=90]
-      at (axis cs:79, 17.5) {Limiar ($\SI{81}{\milli\metre}$)};
+    \draw[mrSteel, densely dashed, thin] (axis cs:81, 0) -- (axis cs:81, 24);
+    \node[anchor=south, text=mrSteel, font=\tiny, rotate=90, fill=white, inner sep=1pt]
+      at (axis cs:76, 12.0) {Limiar ($\SI{81}{\milli\metre}$)};
 
     % Pontos notáveis verificados numericamente (posicionados fora de colisão)
     \fill[mrNavy] (axis cs:38.5, 0.286) circle (1.5pt);
     \fill[mrNavy] (axis cs:150, 8.41) circle (1.5pt);
     \fill[mrNavy] (axis cs:220, 23.83) circle (1.5pt);
-    \node[anchor=south east, text=mrNavy, font=\tiny] at (axis cs:148, 9.5) {$\SI{8,41}{\milli\metre\per\lsb}$};
-    \node[anchor=east, text=mrNavy, font=\tiny] at (axis cs:213, 24.0) {$\SI{23,83}{\milli\metre\per\lsb}$};
+    \node[anchor=north, text=mrNavy, font=\tiny, fill=white, inner sep=0.8pt]
+      at (axis cs:152, 6.2) {$\SI{8,41}{\milli\metre\per\lsb}$};
+    \node[anchor=east, text=mrNavy, font=\tiny, fill=white, inner sep=0.8pt]
+      (lblmaxb) at (axis cs:196, 21.8) {$\SI{23,83}{\milli\metre\per\lsb}$};
+    \draw[->, very thin, mrNavy] (lblmaxb.east) -- (axis cs:218, 23.6);
   \end{axis}
 
   % ----------------------------------------------------------------------------

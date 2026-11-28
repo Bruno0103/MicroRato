@@ -36,7 +36,8 @@
 \def\uEs{0.62}
 \coordinate (O1) at (0, 0);
 
-\node[caixaTitulo] at ($(O1) + (0, 6*\uEs + 0.18)$) {(a) Mapa provisório (\texttt{HANDEDNESS\_UNKNOWN})};
+\node[caixaTitulo, align=left] at ($(O1) + (0, 6*\uEs + 0.14)$)
+  {(a) Mapa provisório\\(\texttt{HANDEDNESS\_UNKNOWN})};
 
 % Preenchimento das células visitadas provisoriamente na coluna x = 0 (y = 0, 1, 2)
 \foreach \yy in {0, 1, 2} {
@@ -103,7 +104,7 @@
 % 2. PAINEL DIREITO SUPERIOR — RESOLUÇÃO HANDEDNESS_RIGHT (DIR_EAST)
 % ==============================================================================
 \def\uDir{0.52}
-\coordinate (O2) at (8.5, 2.45);
+\coordinate (O2) at (8.7, 2.45);
 
 \node[caixaTitulo, text=mrTeal!85!black] at ($(O2) + (-0.1, 6*\uDir + 0.15)$)
   {(b) \texttt{HANDEDNESS\_RIGHT} ($\Delta x = \SI{0}{\milli\metre}$)};
@@ -140,7 +141,7 @@
 % ==============================================================================
 % 3. PAINEL DIREITO INFERIOR — RESOLUÇÃO HANDEDNESS_LEFT (DIR_WEST)
 % ==============================================================================
-\coordinate (O3) at (8.5, -1.95);
+\coordinate (O3) at (8.7, -1.95);
 
 \node[caixaTitulo, text=mrCrimson] at ($(O3) + (-0.1, 6*\uDir + 0.15)$)
   {(c) \texttt{HANDEDNESS\_LEFT} ($\Delta x = +(N-1)\cellStep$)};
@@ -168,7 +169,7 @@
   ($(O3) + (5.5*\uDir, 2.5*\uDir)$) -- ($(O3) + (4.45*\uDir, 2.5*\uDir)$);
 \draw[->, draw=mrCrimson!85!black, line width=1.0pt, densely dashed]
   ($(O3) + (0.5*\uDir, 1.0*\uDir)$) to[bend right=22]
-  node[below, font=\tiny\bfseries, text=mrCrimson] {$T:\; x=0 \mapsto N-1$}
+  node[below, fill=white, inner sep=0.8pt, font=\tiny\bfseries, text=mrCrimson] {$T:\; x=0 \mapsto N-1$}
   ($(O3) + (5.4*\uDir, 1.0*\uDir)$);
 
 % Rótulos semânticos do painel inferior direito
@@ -206,15 +207,16 @@
   rounded corners=2pt,
   inner sep=4pt,
   font=\tiny,
+  text width=7.1cm,
   anchor=north west,
   align=left
-] at (0, -0.82) {%
+] at (-0.15, -0.82) {%
   \textbf{Legenda:}
-  $S$: célula de largada (\texttt{CELL\_FLAG\_START}) \quad
-  $Q$: quina oposta (\texttt{GOAL\_MODE\_OPPOSITE\_CORNER}) \\
-  $C_N$: subconjunto central $2\times 2$ invariante \quad
-  Linha contínua: borda travada ($\logodds = +\num{12,0}$) \quad
-  Tracejada: borda provisória
+  $S$: célula de largada (\texttt{CELL\_FLAG\_START});\enspace
+  $Q$: quina oposta (\texttt{GOAL\_MODE\_OPPOSITE\_CORNER});\enspace
+  $C_N$: subconjunto central $2\times 2$ invariante;\enspace
+  Linha contínua: borda travada ($\logodds = +\num{12,0}$);\enspace
+  Tracejada: borda provisória.
 };
 
 \end{tikzpicture}

@@ -23,16 +23,20 @@
 #include <math.h>
 #include <string.h>
 
+#include "driver/gpio.h"
 #include "esp_attr.h"
 #include "esp_log.h"
+#include "esp_rom_serial_output.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
+#include "board_pins.h"
 #include "calib_types.h"
 #include "console_viz.h"
 #include "drv_apds9960.h"
+#include "drv_drv8833.h"
 #include "drv_encoder_pcnt.h"
 #include "hmi_manager.h"
 #include "imu_auto_calib.h"
@@ -119,6 +123,7 @@ typedef struct {
     uint32_t explore_elapsed_ms;
     bool calib_ok;
     uint32_t fault_code;
+    bool boot_hw_fault_latched; /**< Trava falha crítica de boot (`SUP_FAULT_BOOT_HW`) contra limpeza/armamento por botão */
 
     /* Coordenação de tarefas entre supervisor (50 Hz) e nav_planner */
     bool calib_req;
@@ -149,6 +154,11 @@ typedef struct {
     /* Controle de publicação de SYSTEM_STATE sem inundar console_viz em IDLE */
     bool state_dirty;
     int64_t last_pub_us;
+
+    /* Diagnóstico interativo via UART0 (executado em task_nav_planner apenas em IDLE/FAULT) */
+    char diag_req;        /**< Comando pendente ('e' ou 'm', 0 = nenhum) */
+    bool diag_running;    /**< true enquanto diagnóstico de bancada está em andamento */
+    bool diag_abort;      /**< true para abortar diagnóstico imediatamente via 'x'/botão */
 } supervisor_ctx_t;
 
 static supervisor_ctx_t s_sup;
@@ -565,9 +575,23 @@ static void prv_trigger_countdown_from_wave(int64_t now_us)
 static void prv_handle_hmi_event(const msg_hmi_event_t *evt, int64_t now_us)
 {
     robot_sys_state_t cur_state = STATE_IDLE;
+    bool boot_fault = false;
+    bool diag_aborted = false;
     if (xSemaphoreTake(s_sup_mutex, portMAX_DELAY) == pdTRUE) {
         cur_state = s_sup.state;
+        boot_fault = s_sup.boot_hw_fault_latched;
+        if (s_sup.diag_running &&
+            ((evt->type == HMI_EVT_CLICK_1) || (evt->type == HMI_EVT_LONG_PRESS))) {
+            /* Qualquer acionamento no botão Key1 interrompe imediatamente o diagnóstico de bancada. */
+            s_sup.diag_abort = true;
+            diag_aborted = true;
+        }
         (void)xSemaphoreGive(s_sup_mutex);
+    }
+
+    if (diag_aborted) {
+        ESP_LOGW(TAG, "Diagnostico de bancada abortado via botao Key1");
+        return;
     }
 
     switch (evt->type) {
@@ -587,6 +611,11 @@ static void prv_handle_hmi_event(const msg_hmi_event_t *evt, int64_t now_us)
             }
             ESP_LOGW(TAG, "Contagem regressiva cancelada pelo operador");
         } else if ((cur_state == STATE_GOAL_STOPPED) || (cur_state == STATE_FAULT)) {
+            if ((cur_state == STATE_FAULT) && boot_fault) {
+                /* Falha crítica de hardware no boot não pode ser ignorada via botão */
+                ESP_LOGW(TAG, "Falha critica de boot (SUP_FAULT_BOOT_HW) travada; corrija o hardware e reinicie");
+                break;
+            }
             motion_ctrl_abort();
             motion_ctrl_clear_stall();
             if (xSemaphoreTake(s_sup_mutex, portMAX_DELAY) == pdTRUE) {
@@ -598,18 +627,30 @@ static void prv_handle_hmi_event(const msg_hmi_event_t *evt, int64_t now_us)
         break;
 
     case HMI_EVT_CLICK_2:
+        if (boot_fault) {
+            ESP_LOGE(TAG, "Comando bloqueado: falha critica de hardware no boot (SUP_FAULT_BOOT_HW)");
+            break;
+        }
         if (!prv_is_motion_state(cur_state) && (cur_state != STATE_CALIBRATING)) {
             prv_arm_new_exploration(6U, now_us);
         }
         break;
 
     case HMI_EVT_CLICK_3:
+        if (boot_fault) {
+            ESP_LOGE(TAG, "Comando bloqueado: falha critica de hardware no boot (SUP_FAULT_BOOT_HW)");
+            break;
+        }
         if (!prv_is_motion_state(cur_state) && (cur_state != STATE_CALIBRATING)) {
             prv_arm_new_exploration(16U, now_us);
         }
         break;
 
     case HMI_EVT_CLICK_4:
+        if (boot_fault) {
+            ESP_LOGE(TAG, "Comando bloqueado: falha critica de hardware no boot (SUP_FAULT_BOOT_HW)");
+            break;
+        }
         if ((cur_state == STATE_IDLE) ||
             (cur_state == STATE_ARMED_EXPLORE) ||
             (cur_state == STATE_GOAL_STOPPED)) {
@@ -627,6 +668,10 @@ static void prv_handle_hmi_event(const msg_hmi_event_t *evt, int64_t now_us)
             }
             ESP_LOGW(TAG, "Abort de emergencia via clique longo -> STATE_IDLE");
         } else if ((cur_state == STATE_FAULT) || (cur_state == STATE_GOAL_STOPPED)) {
+            if ((cur_state == STATE_FAULT) && boot_fault) {
+                ESP_LOGW(TAG, "Falha critica de boot (SUP_FAULT_BOOT_HW) travada; corrija o hardware e reinicie");
+                break;
+            }
             motion_ctrl_abort();
             motion_ctrl_clear_stall();
             if (xSemaphoreTake(s_sup_mutex, portMAX_DELAY) == pdTRUE) {
@@ -637,6 +682,10 @@ static void prv_handle_hmi_event(const msg_hmi_event_t *evt, int64_t now_us)
         } else if ((cur_state == STATE_IDLE) ||
                    (cur_state == STATE_ARMED_EXPLORE) ||
                    (cur_state == STATE_READY_FAST_RUN)) {
+            if (boot_fault) {
+                ESP_LOGE(TAG, "Comando bloqueado: falha critica de hardware no boot (SUP_FAULT_BOOT_HW)");
+                break;
+            }
             motion_ctrl_abort();
             if (xSemaphoreTake(s_sup_mutex, portMAX_DELAY) == pdTRUE) {
                 prv_transition_state_locked(STATE_CALIBRATING, now_us);
@@ -832,6 +881,92 @@ static void prv_handle_stall_supervision_locked(int64_t now_us)
 }
 
 /* ============================================================================
+ * Polling Não-Bloqueante de Comandos de Diagnóstico via UART0 (50 Hz)
+ * ========================================================================== */
+
+/**
+ * @brief Lê comandos de caractere único da UART0 sem bloquear nem instalar driver UART.
+ *
+ * @details
+ * Usa `esp_rom_output_rx_one_char()` (ESP-IDF v6.1) para conviver sem conflito com
+ * `ESP_LOG*` e com a renderização VT100 do `mm_console_viz`. Comandos leves (`p`, `?`,
+ * `x`) agem imediatamente; comandos longos (`e`, `m`) enfileiram `s_sup.diag_req` para
+ * execução na `task_nav_planner` (Core 0 Prio 5), mantendo `task_supervisor` responsiva.
+ */
+static void prv_poll_uart_diag_commands(void)
+{
+    uint8_t raw = 0U;
+    while (esp_rom_output_rx_one_char(&raw) == 0) {
+        char cmd = (char)raw;
+        if ((cmd == '\r') || (cmd == '\n') || (cmd == ' ') || (cmd == '\t')) {
+            continue;
+        }
+        if ((cmd >= 'A') && (cmd <= 'Z')) {
+            cmd = (char)(cmd + ('a' - 'A'));
+        }
+
+        if (cmd == 'p') {
+            const bool next_en = !console_viz_is_enabled();
+            console_viz_set_enabled(next_en);
+            ESP_LOGI(TAG, "UART0 cmd 'p': visualizador VT100 %s",
+                     next_en ? "ATIVO (retomado)" : "PAUSADO (logs limpos)");
+            continue;
+        }
+
+        if ((cmd == '?') || (cmd == 'h')) {
+            ESP_LOGI(TAG,
+                     "Diagnostico UART0: [e]=sensores/encoders/GPIOs (5s) | [m]=teste motores DRV8833 (RODAS FORA DO CHAO!) | [p]=pausa/retoma tela | [x]=abortar diag");
+            continue;
+        }
+
+        if ((cmd == 'x') || (cmd == 'q')) {
+            bool was_running = false;
+            if (xSemaphoreTake(s_sup_mutex, portMAX_DELAY) == pdTRUE) {
+                if (s_sup.diag_running || (s_sup.diag_req != '\0')) {
+                    s_sup.diag_abort = true;
+                    s_sup.diag_req = '\0';
+                    was_running = true;
+                }
+                (void)xSemaphoreGive(s_sup_mutex);
+            }
+            if (was_running) {
+                ESP_LOGW(TAG, "UART0 cmd '%c': abort de diagnostico solicitado!", cmd);
+            }
+            continue;
+        }
+
+        if ((cmd == 'e') || (cmd == 'm')) {
+            bool accepted = false;
+            bool busy = false;
+            robot_sys_state_t st = STATE_IDLE;
+
+            if (xSemaphoreTake(s_sup_mutex, portMAX_DELAY) == pdTRUE) {
+                st = s_sup.state;
+                if (s_sup.diag_running || (s_sup.diag_req != '\0')) {
+                    busy = true;
+                } else if ((st == STATE_IDLE) || (st == STATE_FAULT)) {
+                    s_sup.diag_req = cmd;
+                    s_sup.diag_abort = false;
+                    accepted = true;
+                }
+                (void)xSemaphoreGive(s_sup_mutex);
+            }
+
+            if (accepted) {
+                ESP_LOGI(TAG, "UART0 cmd '%c' aceito (estado=%d); iniciando diagnostico em bancada...",
+                         cmd, (int)st);
+            } else if (busy) {
+                ESP_LOGW(TAG, "UART0 cmd '%c' ignorado: ja existe diagnostico em andamento (envie 'x' para abortar)",
+                         cmd);
+            } else {
+                ESP_LOGW(TAG, "UART0 cmd '%c' rejeitado: comando permitido apenas em STATE_IDLE ou STATE_FAULT (atual=%d)",
+                         cmd, (int)st);
+            }
+        }
+    }
+}
+
+/* ============================================================================
  * Tarefa `task_supervisor` (Core 0, Prioridade 7, 50 Hz)
  * ========================================================================== */
 
@@ -853,6 +988,9 @@ static void prv_task_supervisor(void *arg)
         while (topic_bus_recv_hmi_event(&evt, 0) == ESP_OK) {
             prv_handle_hmi_event(&evt, now_us);
         }
+
+        /* 1b. Faz polling não-bloqueante de comandos de diagnóstico via UART0 */
+        prv_poll_uart_diag_commands();
 
         /* 2. Avalia aceno frontal e atualiza contagem/orçamento/stall sob mutex */
         if (xSemaphoreTake(s_sup_mutex, portMAX_DELAY) == pdTRUE) {
@@ -1432,6 +1570,291 @@ static void prv_planner_step_fast_run(int64_t now_us)
 }
 
 /* ============================================================================
+ * Rotinas de Diagnóstico em Bancada via UART0 (`'e'` e `'m'`)
+ * ========================================================================== */
+
+/** @brief Snapshot elétrico instantâneo dos pinos físicos do driver DRV8833. */
+typedef struct {
+    int nsleep;
+    int nfault;
+    int ain1;
+    int ain2;
+    int bin1;
+    int bin2;
+} diag_drv_pins_t;
+
+/** @brief Verifica sob mutex se o diagnóstico deve ser abortado por tecla, botão ou FSM. */
+static bool prv_diag_should_abort(void)
+{
+    bool should_abort = true;
+    if (xSemaphoreTake(s_sup_mutex, portMAX_DELAY) == pdTRUE) {
+        should_abort = s_sup.diag_abort ||
+                       ((s_sup.state != STATE_IDLE) && (s_sup.state != STATE_FAULT));
+        (void)xSemaphoreGive(s_sup_mutex);
+    }
+    return should_abort;
+}
+
+/** @brief Aguarda `total_ms` em fatias de até 50 ms respondendo rapidamente a pedidos de abort. */
+static bool prv_diag_delay_abortable_ms(uint32_t total_ms)
+{
+    uint32_t elapsed = 0U;
+    while (elapsed < total_ms) {
+        if (prv_diag_should_abort()) {
+            return true;
+        }
+        const uint32_t step = ((total_ms - elapsed) > 50U) ? 50U : (total_ms - elapsed);
+        vTaskDelay(pdMS_TO_TICKS(step));
+        elapsed += step;
+    }
+    return prv_diag_should_abort();
+}
+
+/** @brief Lê os níveis digitais atuais de todos os pinos do estágio DRV8833. */
+static diag_drv_pins_t prv_diag_read_drv_pins(void)
+{
+    const diag_drv_pins_t pins = {
+        .nsleep = gpio_get_level(PIN_DRV_NSLEEP),
+        .nfault = gpio_get_level(PIN_DRV_NFAULT_OPT),
+        .ain1 = gpio_get_level(PIN_DRV_AIN1),
+        .ain2 = gpio_get_level(PIN_DRV_AIN2),
+        .bin1 = gpio_get_level(PIN_DRV_BIN1),
+        .bin2 = gpio_get_level(PIN_DRV_BIN2),
+    };
+    return pins;
+}
+
+/**
+ * @brief Comando UART0 `'e'`: inspeção passiva de 5 s (5 Hz) de encoders, GPIOs, IR e IMU.
+ *
+ * @details
+ * Pausa o renderizador VT100 para emitir linhas limpas, registra a posição inicial dos
+ * acumuladores PCNT e imprime 25 amostras para validar resposta manual das rodas,
+ * níveis reais de `nSLEEP`/`nFAULT`/`AIN`/`BIN` e estabilidade dos barramentos I2C0/I2C1.
+ */
+static void prv_planner_run_diag_sensors(void)
+{
+    const bool prev_viz = console_viz_is_enabled();
+    console_viz_set_enabled(false);
+    vTaskDelay(pdMS_TO_TICKS(60));
+
+    msg_odom_raw_t odom0 = {0};
+    if (topic_bus_peek_odom_raw(&odom0) != ESP_OK) {
+        memset(&odom0, 0, sizeof(odom0));
+    }
+
+    ESP_LOGI(TAG, "=== DIAG PASSIVO 'e' (5s @ 5Hz): gire as rodas com a mao para testar os encoders ===");
+
+    msg_odom_raw_t odom = odom0;
+    for (uint32_t i = 1U; i <= 25U; i++) {
+        if (prv_diag_should_abort()) {
+            ESP_LOGW(TAG, "[DIAG-E] Interrompido pelo operador na amostra %u/25", (unsigned)i);
+            break;
+        }
+
+        if (topic_bus_peek_odom_raw(&odom) != ESP_OK) {
+            memset(&odom, 0, sizeof(odom));
+        }
+        msg_ir_dist_t ir = {0};
+        (void)topic_bus_peek_ir_dist(&ir);
+        msg_imu_raw_t imu = {0};
+        (void)topic_bus_peek_imu_raw(&imu);
+
+        const int64_t d_l = odom.total_ticks_left - odom0.total_ticks_left;
+        const int64_t d_r = odom.total_ticks_right - odom0.total_ticks_right;
+        const diag_drv_pins_t drv = prv_diag_read_drv_pins();
+
+        const int enc_la = gpio_get_level(PIN_ENC_L_A);
+        const int enc_lb = gpio_get_level(PIN_ENC_L_B);
+        const int enc_ra = gpio_get_level(PIN_ENC_R_A);
+        const int enc_rb = gpio_get_level(PIN_ENC_R_B);
+
+        ESP_LOGI(TAG,
+                 "[DIAG-E %02u/25] ENC tot=(%lld,%lld) d=(%lld,%lld) vel=(%.0f,%.0f)mm/s | GPIO_ENC L(18=%d,19=%d) R(14=%d,13=%d) | DRV nSLP(4)=%d nFLT(36)=%d A(33=%d,25=%d) B(26=%d,32=%d)",
+                 (unsigned)i,
+                 (long long)odom.total_ticks_left, (long long)odom.total_ticks_right,
+                 (long long)d_l, (long long)d_r,
+                 (double)odom.vel_left_mm_s, (double)odom.vel_right_mm_s,
+                 enc_la, enc_lb, enc_ra, enc_rb,
+                 drv.nsleep, drv.nfault, drv.ain1, drv.ain2, drv.bin1, drv.bin2);
+
+        ESP_LOGI(TAG,
+                 "[DIAG-E %02u/25] IR F(v=%d p=%u d=%.0f) L(v=%d p=%u d=%.0f) R(v=%d p=%u d=%.0f) | IMU v=%d acc=[%.2f,%.2f,%.2f] gz=%.3f",
+                 (unsigned)i,
+                 (int)ir.front.valid, (unsigned)ir.front.raw_prox, (double)ir.front.dist_mm,
+                 (int)ir.left.valid, (unsigned)ir.left.raw_prox, (double)ir.left.dist_mm,
+                 (int)ir.right.valid, (unsigned)ir.right.raw_prox, (double)ir.right.dist_mm,
+                 (int)imu.valid,
+                 (double)imu.accel_m_s2[0], (double)imu.accel_m_s2[1], (double)imu.accel_m_s2[2],
+                 (double)imu.gyro_rad_s[2]);
+
+        if ((i < 25U) && prv_diag_delay_abortable_ms(200U)) {
+            ESP_LOGW(TAG, "[DIAG-E] Interrompido pelo operador apos amostra %u/25", (unsigned)i);
+            break;
+        }
+    }
+
+    if (topic_bus_peek_odom_raw(&odom) == ESP_OK) {
+        ESP_LOGI(TAG, "[DIAG-E] Resumo final: variacao total dTicks=(%lld, %lld)",
+                 (long long)(odom.total_ticks_left - odom0.total_ticks_left),
+                 (long long)(odom.total_ticks_right - odom0.total_ticks_right));
+    }
+
+    console_viz_set_enabled(prev_viz);
+}
+
+/**
+ * @brief Comando UART0 `'m'`: teste controlado dos motores DRV8833 em 5 etapas de 350 ms.
+ *
+ * @warning Requer obrigatoriamente que as duas rodas estejam erguidas fora do chão!
+ *
+ * @details
+ * Isola separadamente falha de PWM (25 kHz) vs nível DC estático (100%), canal A vs
+ * canal B, nível real de `nFAULT`/`nSLEEP` e eventual desalinhamento físico dos pinos.
+ * Garante frenagem e desativação de `nSLEEP` mesmo em abort ou falha.
+ */
+static void prv_planner_run_diag_motors(void)
+{
+    typedef struct {
+        const char *name;
+        float u_left;
+        float u_right;
+    } diag_motor_step_t;
+
+    static const diag_motor_step_t steps[5] = {
+        { "1_LEFT_PWM_55",  +0.55f,  0.00f },
+        { "2_LEFT_DC_100",  +1.00f,  0.00f },
+        { "3_RIGHT_PWM_55",  0.00f, +0.55f },
+        { "4_RIGHT_DC_100",  0.00f, +1.00f },
+        { "5_BOTH_REV_55",  -0.55f, -0.55f },
+    };
+
+    const bool prev_viz = console_viz_is_enabled();
+    console_viz_set_enabled(false);
+    vTaskDelay(pdMS_TO_TICKS(60));
+
+    ESP_LOGW(TAG, "=== DIAG MOTOR DRV8833: 5 etapas curtas (350ms). RODAS DEVEM ESTAR FORA DO CHAO! ===");
+
+    /* Garante que task_motion_ctrl permanece recuada antes de assumir o drv_drv8833. */
+    motion_ctrl_abort();
+    vTaskDelay(pdMS_TO_TICKS(20));
+
+    const esp_err_t en_err = drv_drv8833_enable(true);
+    vTaskDelay(pdMS_TO_TICKS(20));
+    const diag_drv_pins_t p_en = prv_diag_read_drv_pins();
+    ESP_LOGI(TAG,
+             "[DIAG-M] enable(true)=%s -> slow_decay nSLP(%d)=%d nFLT(%d)=%d A(%d=%d,%d=%d) B(%d=%d,%d=%d)",
+             esp_err_to_name(en_err),
+             (int)PIN_DRV_NSLEEP, p_en.nsleep,
+             (int)PIN_DRV_NFAULT_OPT, p_en.nfault,
+             (int)PIN_DRV_AIN1, p_en.ain1, (int)PIN_DRV_AIN2, p_en.ain2,
+             (int)PIN_DRV_BIN1, p_en.bin1, (int)PIN_DRV_BIN2, p_en.bin2);
+
+    if (en_err == ESP_OK) {
+        for (size_t i = 0U; i < 5U; i++) {
+            if (prv_diag_should_abort()) {
+                ESP_LOGW(TAG, "[DIAG-M] Abortado antes da etapa %s", steps[i].name);
+                break;
+            }
+
+            msg_odom_raw_t odom_start = {0};
+            if (topic_bus_peek_odom_raw(&odom_start) != ESP_OK) {
+                memset(&odom_start, 0, sizeof(odom_start));
+            }
+
+            const esp_err_t set_err = drv_drv8833_set_motors(steps[i].u_left, steps[i].u_right);
+            if (set_err != ESP_OK) {
+                ESP_LOGE(TAG, "[DIAG-M] Falha ao aplicar etapa %s: %s",
+                         steps[i].name, esp_err_to_name(set_err));
+                break;
+            }
+
+            float peak_v_l = 0.0f;
+            float peak_v_r = 0.0f;
+            float peak_gz = 0.0f;
+            bool nfault_saw_low = false;
+            bool aborted = false;
+            diag_drv_pins_t mid_pins = prv_diag_read_drv_pins();
+
+            /* Aplica o estímulo por 350 ms divididos em 7 fatias de 50 ms para telemetria e abort seguro. */
+            for (uint32_t slice = 0U; slice < 7U; slice++) {
+                vTaskDelay(pdMS_TO_TICKS(50));
+
+                msg_odom_raw_t odom_cur = {0};
+                if (topic_bus_peek_odom_raw(&odom_cur) == ESP_OK) {
+                    if (fabsf(odom_cur.vel_left_mm_s) > fabsf(peak_v_l)) {
+                        peak_v_l = odom_cur.vel_left_mm_s;
+                    }
+                    if (fabsf(odom_cur.vel_right_mm_s) > fabsf(peak_v_r)) {
+                        peak_v_r = odom_cur.vel_right_mm_s;
+                    }
+                }
+                msg_imu_raw_t imu_cur = {0};
+                if ((topic_bus_peek_imu_raw(&imu_cur) == ESP_OK) && imu_cur.valid) {
+                    if (fabsf(imu_cur.gyro_rad_s[2]) > fabsf(peak_gz)) {
+                        peak_gz = imu_cur.gyro_rad_s[2];
+                    }
+                }
+
+                const diag_drv_pins_t snap = prv_diag_read_drv_pins();
+                if (snap.nfault == 0) {
+                    nfault_saw_low = true;
+                }
+                if (slice == 3U) {
+                    mid_pins = snap;
+                }
+
+                if (prv_diag_should_abort()) {
+                    aborted = true;
+                    break;
+                }
+            }
+
+            (void)drv_drv8833_brake_all();
+            msg_odom_raw_t odom_end = odom_start;
+            (void)topic_bus_peek_odom_raw(&odom_end);
+
+            const int64_t d_l = odom_end.total_ticks_left - odom_start.total_ticks_left;
+            const int64_t d_r = odom_end.total_ticks_right - odom_start.total_ticks_right;
+
+            ESP_LOGI(TAG,
+                     "[DIAG-M] %-14s u=(%+.2f,%+.2f) -> dTicks=(%lld,%lld) vPeak=(%.0f,%.0f)mm/s gzPeak=%.2f | nSLP(4)=%d nFLT(36)=%d(low=%d) A=(%d,%d) B=(%d,%d)",
+                     steps[i].name,
+                     (double)steps[i].u_left, (double)steps[i].u_right,
+                     (long long)d_l, (long long)d_r,
+                     (double)peak_v_l, (double)peak_v_r, (double)peak_gz,
+                     mid_pins.nsleep, mid_pins.nfault, (int)nfault_saw_low,
+                     mid_pins.ain1, mid_pins.ain2, mid_pins.bin1, mid_pins.bin2);
+
+            if (aborted) {
+                ESP_LOGW(TAG, "[DIAG-M] Abortado durante a etapa %s", steps[i].name);
+                break;
+            }
+
+            if ((i + 1U) < 5U) {
+                if (prv_diag_delay_abortable_ms(200U)) {
+                    ESP_LOGW(TAG, "[DIAG-M] Abortado no intervalo apos %s", steps[i].name);
+                    break;
+                }
+            }
+        }
+    }
+
+    /* Desligamento garantido do estágio de potência ao fim ou abortamento do diagnóstico. */
+    (void)drv_drv8833_brake_all();
+    vTaskDelay(pdMS_TO_TICKS(50));
+    (void)drv_drv8833_enable(false);
+    vTaskDelay(pdMS_TO_TICKS(10));
+
+    const diag_drv_pins_t p_off = prv_diag_read_drv_pins();
+    ESP_LOGI(TAG,
+             "[DIAG-M] Concluido (drivers desabilitados): nSLP(4)=%d nFLT(36)=%d A=(%d,%d) B=(%d,%d)",
+             p_off.nsleep, p_off.nfault, p_off.ain1, p_off.ain2, p_off.bin1, p_off.bin2);
+
+    console_viz_set_enabled(prev_viz);
+}
+
+/* ============================================================================
  * Tarefa `task_nav_planner` (Core 0, Prioridade 5)
  * ========================================================================== */
 
@@ -1453,6 +1876,7 @@ static void prv_task_nav_planner(void *arg)
         uint32_t elapsed_ms = 0U;
         bool calib_req = false;
         bool stall_rec = false;
+        char diag_cmd = '\0';
 
         if (xSemaphoreTake(s_sup_mutex, portMAX_DELAY) == pdTRUE) {
             st = s_sup.state;
@@ -1460,7 +1884,28 @@ static void prv_task_nav_planner(void *arg)
             elapsed_ms = s_sup.explore_elapsed_ms;
             calib_req = s_sup.calib_req;
             stall_rec = s_sup.stall_recovering;
+            if ((s_sup.diag_req != '\0') && ((st == STATE_IDLE) || (st == STATE_FAULT))) {
+                diag_cmd = s_sup.diag_req;
+                s_sup.diag_req = '\0';
+                s_sup.diag_running = true;
+                s_sup.diag_abort = false;
+            }
             (void)xSemaphoreGive(s_sup_mutex);
+        }
+
+        if (diag_cmd != '\0') {
+            if (diag_cmd == 'e') {
+                prv_planner_run_diag_sensors();
+            } else if (diag_cmd == 'm') {
+                prv_planner_run_diag_motors();
+            }
+            if (xSemaphoreTake(s_sup_mutex, portMAX_DELAY) == pdTRUE) {
+                s_sup.diag_running = false;
+                s_sup.diag_abort = false;
+                (void)xSemaphoreGive(s_sup_mutex);
+            }
+            last_wake = xTaskGetTickCount();
+            continue;
         }
 
         if ((st == STATE_CALIBRATING) && calib_req) {
@@ -1512,6 +1957,7 @@ esp_err_t supervisor_init(void)
     s_sup.profile = PROFILE_EXPLORE;
     s_sup.state_enter_us = now_us;
     s_sup.state_dirty = true;
+    s_sup.boot_hw_fault_latched = false;
     prv_reset_wave_detector(now_us);
 
     /* Conecta correção atômica de quiralidade do mapa diretamente no EKF */
@@ -1612,8 +2058,13 @@ void supervisor_trigger_fault(uint32_t fault_code)
         return;
     }
 
+    const uint32_t effective_code = (fault_code != 0U) ? fault_code : SUP_FAULT_BOOT_HW;
     if (xSemaphoreTake(s_sup_mutex, portMAX_DELAY) == pdTRUE) {
-        s_sup.fault_code |= (fault_code != 0U) ? fault_code : SUP_FAULT_BOOT_HW;
+        s_sup.fault_code |= effective_code;
+        if ((effective_code & SUP_FAULT_BOOT_HW) != 0U) {
+            /* Falha de hardware no boot permanece travada para impedir corrida cega. */
+            s_sup.boot_hw_fault_latched = true;
+        }
         prv_transition_state_locked(STATE_FAULT, esp_timer_get_time());
         (void)xSemaphoreGive(s_sup_mutex);
     }

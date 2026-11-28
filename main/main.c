@@ -196,11 +196,16 @@ void app_main(void)
         ESP_LOGE(TAG, "Falha ao iniciar task_odom_pcnt (Core 1)");
         hw_fault = true;
     }
-    if ((imu_err == ESP_OK) && (drv_lsm6ds3_start_task() != ESP_OK)) {
+    /* Desacopla a leitura dos sensores APDS-9960 que responderam no boot mesmo se
+     * a IMU ou outro canal tiver falhado, permitindo diagnóstico e aceno/telemetria. */
+    const bool ir_front_ok = drv_apds9960_is_channel_online(IR_CH_FRONT);
+    if (((imu_err == ESP_OK) || ir_front_ok) && (drv_lsm6ds3_start_task() != ESP_OK)) {
         ESP_LOGE(TAG, "Falha ao iniciar task_i2c0_imu_front (Core 1)");
         hw_fault = true;
     }
-    if ((ir_err == ESP_OK) && (drv_apds9960_start_sides_task() != ESP_OK)) {
+    const bool ir_sides_ok = drv_apds9960_is_channel_online(IR_CH_LEFT) ||
+                             drv_apds9960_is_channel_online(IR_CH_RIGHT);
+    if (ir_sides_ok && (drv_apds9960_start_sides_task() != ESP_OK)) {
         ESP_LOGE(TAG, "Falha ao iniciar task_i2c1_ir_sides (Core 1)");
         hw_fault = true;
     }
@@ -211,6 +216,41 @@ void app_main(void)
     if (motion_ctrl_start_task() != ESP_OK) {
         ESP_LOGE(TAG, "Falha ao iniciar task_motion_ctrl (Core 1)");
         hw_fault = true;
+    }
+
+    /* Aguarda brevemente as tarefas do Core 1 publicarem as primeiras amostras
+     * de IMU e IR para registrar o diagnóstico objetivo antes de o console VT100
+     * assumir a tela serial. */
+    vTaskDelay(pdMS_TO_TICKS(150));
+    {
+        msg_imu_raw_t imu_diag = {0};
+        msg_ir_dist_t ir_diag = {0};
+        (void)topic_bus_peek_imu_raw(&imu_diag);
+        (void)topic_bus_peek_ir_dist(&ir_diag);
+
+        ESP_LOGI(TAG,
+                 "Diagnostico IMU_RAW: valid=%d addr=0x%02X who=0x%02X acc=[%.2f, %.2f, %.2f]m/s2 gyro=[%.3f, %.3f, %.3f]rad/s",
+                 (int)imu_diag.valid,
+                 (unsigned)drv_lsm6ds3_get_i2c_addr(),
+                 (unsigned)drv_lsm6ds3_get_who_am_i(),
+                 (double)imu_diag.accel_m_s2[0],
+                 (double)imu_diag.accel_m_s2[1],
+                 (double)imu_diag.accel_m_s2[2],
+                 (double)imu_diag.gyro_rad_s[0],
+                 (double)imu_diag.gyro_rad_s[1],
+                 (double)imu_diag.gyro_rad_s[2]);
+
+        ESP_LOGI(TAG,
+                 "Diagnostico IR_DIST: FRONT(v=%d prox=%u d=%.1fmm) | LEFT(v=%d prox=%u d=%.1fmm) | RIGHT(v=%d prox=%u d=%.1fmm)",
+                 (int)ir_diag.front.valid,
+                 (unsigned)ir_diag.front.raw_prox,
+                 (double)ir_diag.front.dist_mm,
+                 (int)ir_diag.left.valid,
+                 (unsigned)ir_diag.left.raw_prox,
+                 (double)ir_diag.left.dist_mm,
+                 (int)ir_diag.right.valid,
+                 (unsigned)ir_diag.right.raw_prox,
+                 (double)ir_diag.right.dist_mm);
     }
 
     /* ------------------------------------------------------------------------
@@ -236,5 +276,6 @@ void app_main(void)
         supervisor_trigger_fault(SUP_FAULT_BOOT_HW);
     } else {
         ESP_LOGI(TAG, "Boot completo! Use Key1 (GPIO0): 1=Meta, 2=6x6, 3=16x16, 4=FastNVS, Longo=Calib");
+        ESP_LOGI(TAG, "UART0 diag (em IDLE/FAULT): 'e'=sensores/encoders/GPIOs | 'm'=teste motores (RODAS FORA DO CHAO!) | 'p'=pausa tela | '?'=ajuda");
     }
 }

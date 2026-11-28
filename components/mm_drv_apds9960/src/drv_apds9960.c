@@ -56,7 +56,15 @@ static const char *TAG = "mm_drv_apds9960";
 #define APDS_REG_CONFIG3            0x9FU
 #define APDS_REG_PICLEAR            0xE5U
 
-#define APDS_CHIP_ID_EXPECTED       0xABU
+/* Identificadores de silício suportados no registrador ID (0x92):
+ * - 0xAB: Broadcom/Avago APDS-9960 original
+ * - 0xA8: módulo compatível comum encontrado em lotes de terceiros
+ * - 0x9C: revisão alternativa documentada em drivers de referência (ex.: SparkFun)
+ * - 0x9E: módulo compatível presente nos canais FRONT/RIGHT desta bancada */
+#define APDS_CHIP_ID_BROADCOM       0xABU
+#define APDS_CHIP_ID_CLONE_A8       0xA8U
+#define APDS_CHIP_ID_REV_9C         0x9CU
+#define APDS_CHIP_ID_CLONE_9E       0x9EU
 
 #define APDS_ENABLE_PROX_ONLY       0x05U /**< PON (0x01) | PEN (0x04) */
 #define APDS_ENABLE_PROX_AND_ALS    0x07U /**< PON (0x01) | AEN (0x02) | PEN (0x04) */
@@ -219,7 +227,22 @@ static esp_err_t prv_burst_read(const apds_channel_ctx_t *ctx, uint8_t start_reg
 }
 
 /**
- * @brief Verifica ID (0x92 == 0xAB) e aplica toda a tabela de registradores do APDS-9960.
+ * @brief Verifica se o byte lido no registrador `ID (0x92)` pertence à lista de
+ *        chips APDS-9960 originais ou compatíveis validados neste projeto.
+ *
+ * @note Rejeita explicitamente `0x00` e `0xFF` (barramento flutuante/preso) e
+ *       qualquer código desconhecido fora da lista explícita.
+ */
+static bool prv_is_supported_chip_id(uint8_t chip_id)
+{
+    return (chip_id == APDS_CHIP_ID_BROADCOM) ||
+           (chip_id == APDS_CHIP_ID_CLONE_A8) ||
+           (chip_id == APDS_CHIP_ID_REV_9C) ||
+           (chip_id == APDS_CHIP_ID_CLONE_9E);
+}
+
+/**
+ * @brief Verifica ID (`0x92`) e aplica toda a tabela de registradores do APDS-9960.
  */
 static esp_err_t prv_config_sensor(ir_channel_t ch)
 {
@@ -232,10 +255,18 @@ static esp_err_t prv_config_sensor(ir_channel_t ch)
                  prv_ch_name(ch), esp_err_to_name(ret));
         return ret;
     }
-    if (chip_id != APDS_CHIP_ID_EXPECTED) {
-        ESP_LOGE(TAG, "APDS9960 [%s]: ID invalido 0x%02X (esperado 0x%02X)",
-                 prv_ch_name(ch), chip_id, APDS_CHIP_ID_EXPECTED);
+    if (!prv_is_supported_chip_id(chip_id)) {
+        ESP_LOGE(TAG, "APDS9960 [%s]: ID invalido 0x%02X (suportados: 0xAB, 0xA8, 0x9C, 0x9E)",
+                 prv_ch_name(ch), chip_id);
         return ESP_ERR_INVALID_RESPONSE;
+    }
+
+    if (chip_id != APDS_CHIP_ID_BROADCOM) {
+        ESP_LOGW(TAG, "APDS9960 [%s]: chip compativel detectado (ID=0x%02X; nominal Broadcom=0xAB)",
+                 prv_ch_name(ch), chip_id);
+    } else {
+        ESP_LOGI(TAG, "APDS9960 [%s]: chip Broadcom original detectado (ID=0x%02X)",
+                 prv_ch_name(ch), chip_id);
     }
 
     /* Coloca em sleep/PON antes de ajustar ganhos e temporização. */
@@ -345,7 +376,7 @@ static esp_err_t prv_read_and_filter_channel(ir_channel_t ch, ir_sample_t *out_s
     apds_channel_ctx_t *ctx = &s_ch[ch];
     const int64_t now_us = esp_timer_get_time();
 
-    if (!ctx->initialized) {
+    if (!ctx->initialized || !ctx->online) {
         out_sample->valid = false;
         out_sample->timestamp_us = now_us;
         return ESP_ERR_INVALID_STATE;
@@ -516,21 +547,38 @@ static esp_err_t prv_read_and_filter_channel(ir_channel_t ch, ir_sample_t *out_s
  * Tarefa RTOS Dedicada aos Sensores Laterais (I2C1 @ 200 Hz, Core 1)
  * ========================================================================== */
 
+/**
+ * @brief Lê um canal lateral apenas se estiver online, mantendo amostra inválida
+ *        silenciosa caso o sensor correspondente tenha falhado no boot.
+ */
+static void prv_read_channel_if_online(ir_channel_t ch, ir_sample_t *out_sample)
+{
+    if (s_ch[ch].online) {
+        (void)prv_read_and_filter_channel(ch, out_sample);
+        return;
+    }
+    memset(out_sample, 0, sizeof(*out_sample));
+    out_sample->timestamp_us = esp_timer_get_time();
+    out_sample->valid = false;
+}
+
 static void prv_task_i2c1_ir_sides(void *arg)
 {
     (void)arg;
     const TickType_t period_ticks = pdMS_TO_TICKS(TASK_I2C1_PERIOD_MS);
     TickType_t last_wake = xTaskGetTickCount();
 
-    ESP_LOGI(TAG, "task_i2c1_ir_sides iniciada (Core=%d, Prio=%d, Periodo=%u ms)",
-             APDS_TASK_CORE, APDS_TASK_PRIO, (unsigned)TASK_I2C1_PERIOD_MS);
+    ESP_LOGI(TAG, "task_i2c1_ir_sides iniciada (Core=%d, Prio=%d, Periodo=%u ms, L=%s, R=%s)",
+             APDS_TASK_CORE, APDS_TASK_PRIO, (unsigned)TASK_I2C1_PERIOD_MS,
+             s_ch[IR_CH_LEFT].online ? "ON" : "OFF",
+             s_ch[IR_CH_RIGHT].online ? "ON" : "OFF");
 
     for (;;) {
         ir_sample_t left_sample = {0};
         ir_sample_t right_sample = {0};
 
-        (void)prv_read_and_filter_channel(IR_CH_LEFT, &left_sample);
-        (void)prv_read_and_filter_channel(IR_CH_RIGHT, &right_sample);
+        prv_read_channel_if_online(IR_CH_LEFT, &left_sample);
+        prv_read_channel_if_online(IR_CH_RIGHT, &right_sample);
         (void)topic_bus_pub_ir_sides(&left_sample, &right_sample);
 
         (void)xTaskDelayUntil(&last_wake, (period_ticks > 0) ? period_ticks : 1);
@@ -643,10 +691,20 @@ esp_err_t drv_apds9960_read_front(void)
     return ret;
 }
 
+bool drv_apds9960_is_channel_online(ir_channel_t ch)
+{
+    if ((uint32_t)ch >= (uint32_t)IR_CH_COUNT) {
+        return false;
+    }
+    return s_ch[ch].initialized && s_ch[ch].online;
+}
+
 esp_err_t drv_apds9960_start_sides_task(void)
 {
-    ESP_RETURN_ON_FALSE(s_ch[IR_CH_LEFT].initialized && s_ch[IR_CH_RIGHT].initialized,
-                        ESP_ERR_INVALID_STATE, TAG, "drv_apds9960_init nao executado");
+    const bool any_side_online = drv_apds9960_is_channel_online(IR_CH_LEFT) ||
+                                 drv_apds9960_is_channel_online(IR_CH_RIGHT);
+    ESP_RETURN_ON_FALSE(s_ch[IR_CH_LEFT].initialized && s_ch[IR_CH_RIGHT].initialized && any_side_online,
+                        ESP_ERR_INVALID_STATE, TAG, "nenhum APDS lateral online");
 
     if (s_sides_task_handle != NULL) {
         return ESP_OK;

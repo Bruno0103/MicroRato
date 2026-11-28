@@ -17,7 +17,7 @@
 \setsansfont{Arial}
 \setmonofont{Consolas}[Scale=0.88]
 
-\usepackage[brazil]{babel}
+\usepackage[brazilian]{babel}
 \usepackage{microtype}
 \usepackage[a4paper,top=2.2cm,bottom=2.2cm,left=2.0cm,right=2.0cm]{geometry}
 \usepackage{setspace}
@@ -165,16 +165,16 @@
   Aceno Frontal, Rotina de Autocalibração, Mapeamento e Corrida Rápida\par}
 
   \vspace{1.5cm}
-  \begin{tcolorbox}[colback=mrBgLight,colframe=mrNavy,boxrule=1pt,arc=4pt,width=0.92\textwidth]
+  \begin{tcolorbox}[colback=mrBgLight,colframe=mrNavy,boxrule=1pt,arc=4pt,width=\textwidth]
     \centering
-    \sffamily\small
-    \begin{tabular}{@{}ll@{}}
+    \sffamily\footnotesize
+    \begin{tabularx}{\linewidth}{@{}l X@{}}
       \textbf{Controlador:} & ESP32-WROVER-E (Waveshare ESP32-DEV-KIT-XX, Dual-Core \SI{240}{\mega\hertz}) \\
       \textbf{Sensores:} & IMU LSM6DS3 (I2C0) + 3$\times$ IR APDS-9960 (Frontal, Esq., Dir.) + Encoders N20 \\
       \textbf{Interface IHM:} & Botão \code{Key1} (\code{GPIO0}) + LED RGB WS2812B (\code{GPIO27}) + Aceno Frontal \\
       \textbf{Telemetria:} & Console ANSI VT100 via UART0 a \SI{921600}{bps} (somente visualização) \\
-      \textbf{Regulamento:} & Arena \SI{6x6}{} ou \SI{16x16}{} (célula \SI{180}{\milli\meter}, vão \SI{165}{\milli\meter}, teto \SI{10}{\minute}) \\
-    \end{tabular}
+      \textbf{Regulamento:} & Arena 6$\times$6 ou 16$\times$16 (célula \SI{180}{\milli\meter}, vão \SI{165}{\milli\meter}, teto \SI{10}{\minute}) \\
+    \end{tabularx}
   \end{tcolorbox}
 
   \vfill
@@ -217,9 +217,9 @@ O LED RGB reflete instantaneamente o estado atual do supervisor (\code{TOPIC\_SY
   \centering
   \caption{Significado de todas as cores e animações do LED RGB WS2812B.}
   \label{tab:cores-led}
-  \small
+  \footnotesize
   \renewcommand{\arraystretch}{1.28}
-  \begin{tabularx}{\textwidth}{@{}c l l l X@{}}
+  \begin{tabularx}{\textwidth}{@{}c >{\raggedright\arraybackslash}p{2.9cm} l l >{\raggedright\arraybackslash}X@{}}
     \toprule
     \textbf{Cor} & \textbf{Padrão / Ritmo} & \textbf{Estado do Firmware} & \textbf{RGB Nominal} & \textbf{Significado Operacional} \\
     \midrule
@@ -296,6 +296,7 @@ A Figura~\ref{fig:fsm} ilustra as transições principais entre os modos de cali
 
 \begin{figure}[htbp]
   \centering
+  \resizebox{\textwidth}{!}{%
   \begin{tikzpicture}[
     node distance=1.4cm and 1.8cm,
     state/.style={
@@ -332,7 +333,8 @@ A Figura~\ref{fig:fsm} ilustra as transições principais entre os modos de cali
     \draw[arrow] (cd2) -- node[lbl, right] {2,0 s} (fast);
     \draw[arrow] (fast) -- node[lbl, right] {Meta ($v < 25$ mm/s)} (stop);
     \draw[arrow] (stop.east) -- ++(0.6,0) |- node[lbl, right, pos=0.25] {1 clique ou $\ge$ 1 s} (idle.east);
-  \end{tikzpicture}
+  \end{tikzpicture}%
+  }
   \caption{Fluxo principal de operação entre calibração, mapeamento e corrida rápida.}
   \label{fig:fsm}
 \end{figure}
@@ -386,7 +388,7 @@ No modo de mapeamento (\code{PROFILE\_EXPLORE}), o robô navega de forma conserv
   \end{itemize}
   \item \textbf{Conferência do modo de objetivo (opcional):}
   \begin{itemize}
-    \item Sempre que armar a exploração, o LED piscará 3 vezes indicando a meta ativa: \textbf{Ciano} = Centro (\SI{2x2}{}) ou \textbf{Magenta} = Quina Oposta.
+    \item Sempre que armar a exploração, o LED piscará 3 vezes indicando a meta ativa: \textbf{Ciano} = Centro (2$\times$2) ou \textbf{Magenta} = Quina Oposta.
     \item Se precisar trocar o objetivo, dê \textbf{1 clique} em \code{Key1} enquanto estiver armado e observe o flash de confirmação (Ciano ou Magenta).
   \end{itemize}
   \item \textbf{Largada por aceno frontal:} passe a mão a menos de \SI{60}{\milli\meter} da frente do robô por \SI{300}{\milli\second} e retire-a.

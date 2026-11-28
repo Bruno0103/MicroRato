@@ -77,6 +77,7 @@ exclusivamente nos parâmetros geométricos das primitivas recebidas pela fila
     Aceleração angular máxima & \texttt{*\_ALPHA\_MAX\_RAD\_S2} & \num{45,0} & \num{90,0} & \si{\radian\per\second\squared} \\
     \bottomrule
   \end{tabularx}
+  \fonte{Elaboração própria (2026), com base em \texttt{robot\_params.h} e \texttt{motion\_ctrl.c}.}
 \end{table}
 
 O diagrama em blocos da \figref{malha_controle_cascata} ilustra o fluxo integral
@@ -89,6 +90,7 @@ feedforward por RLS $3\times 3$ e o estágio de potência \texttt{DRV8833}.
   \input{figuras/fig_malha_controle_cascata}
   \caption{Arquitetura completa da malha de controle cascata unificada a \SI{1000}{\hertz} integrada ao módulo de aprendizado adaptativo online a \SI{100}{\hertz}.}
   \label{fig:malha_controle_cascata}
+  \fonte{Elaboração própria (2026), com base em \texttt{motion\_ctrl.c} e \texttt{ml\_adaptive.c}.}
 \end{figure}
 
 \subsection{Parametrização no Domínio Espacial e Encadeamento Contínuo}
@@ -428,6 +430,7 @@ feedforward aprendido por roda. Os ganhos nominais definidos em
       & $K_{d,\omega}$ (\texttt{KD\_OMEGA\_INIT}) & \num{0,0008} & \si{\second\squared\per\radian} — derivativo na medição \\
     \bottomrule
   \end{tabularx}
+  \fonte{Elaboração própria (2026), com base em \texttt{robot\_params.h}.}
 \end{table}
 
 \subsection{Eliminação do \textit{Derivative Kick} com Filtro IIR a \SI{40}{\hertz}}
@@ -740,6 +743,7 @@ quatro barreiras de proteção complementares com os limites consolidados na
     $P_{22}$ (variância de $K_a$) & $10^{-8}$ & $10^{-12}$ & $10^{-6}$ & $\si{\second\tothe{4}\per\milli\metre\squared}$ \\
     \bottomrule
   \end{tabularx}
+  \fonte{Elaboração própria (2026), com base em \texttt{ml\_adaptive.c} e \texttt{robot\_params.h}.}
 \end{table}
 
 \begin{proposicao}{Estabilidade Entrada--Saída do \textit{Feedforward} RLS Projetado}{rls-bibo}
@@ -791,6 +795,7 @@ consonância com a janela efetiva $\tau_{\mathrm{eff}} = \SI{2,0}{\second}$.
   \input{figuras/fig_rls_convergencia}
   \caption{Análise paramétrica analítica do estimador RLS $3\times 3$ (\texttt{prv\_rls\_step}): (a) curva exata de esquecimento exponencial para $\lambdaForget = \num{0,995}$ a \SI{100}{\hertz}; (b) simulação paramétrica analítica da adaptação de $\hat{K}_{v,m}$ frente à queda de tensão da bateria 2S ($\SI{8,4}{\volt} \to \SI{6,8}{\volt}$) sob excitação persistente.}
   \label{fig:rls_convergencia}
+  \fonte{Elaboração própria (2026), a partir do modelo recursivo implementado em \texttt{ml\_adaptive.c}.}
 \end{figure}
 
 % ==============================================================================
@@ -857,6 +862,7 @@ representados graficamente na \figref{fuzzy_pertinencias} são:
   \input{figuras/fig_fuzzy_pertinencias}
   \caption{Funções de pertinência triangulares (\texttt{prv\_tri}) das quatro variáveis de entrada normalizadas do controlador Fuzzy-PID Takagi--Sugeno em \texttt{ml\_adaptive.c}.}
   \label{fig:fuzzy_pertinencias}
+  \fonte{Elaboração própria (2026), com base em \texttt{ml\_adaptive.c}.}
 \end{figure}
 
 Utilizando a T-norma de mínimo ($\min$) para conjunção lógica e a T-conorma de
@@ -885,6 +891,7 @@ reunidos na \tabref{ml_fuzzy_regras}.
     $R_9$ & $\num{0,5}\,\max(v_F, \kappa_C)$ & \num{0,95} & \num{0,55} & \num{1,45} & Alta velocidade ou curva acentuada \\
     \bottomrule
   \end{tabularx}
+  \fonte{Elaboração própria (2026), extraída diretamente de \texttt{ml\_adaptive.c}.}
 \end{table}
 
 \subsection{Defuzzificação e Limitação Formal dos Ganhos}

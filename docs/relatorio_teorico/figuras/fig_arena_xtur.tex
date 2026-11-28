@@ -124,19 +124,21 @@
       node[midway, rotate=90, fill=white, inner sep=1.5pt, font=\scriptsize] {$\SI{180,0}{\milli\metre}$};
 
     % Cota do vão livre nominal (165 mm) na base e tolerância (+-30 mm) no topo direito da faixa
-    \draw[cota] (0.25, -0.58) -- (5.75, -0.58)
+    \draw[extline] (0.25, -0.25) -- (0.25, -0.98);
+    \draw[extline] (5.75, -0.25) -- (5.75, -0.98);
+    \draw[cota] (0.25, -0.84) -- (5.75, -0.84)
       node[midway, fill=white, inner sep=1.5pt, font=\scriptsize] {$\freeGap^{\mathrm{nom}} = \SI{165,0}{\milli\metre}$};
-    \draw[cota, draw=mrAmber] (4.75, 5.20) -- (5.75, 5.20)
-      node[midway, above=1pt, text=mrAmber, font=\scriptsize] {$\pm\SI{30}{\milli\metre}$};
+    \draw[cota, draw=mrAmber] (4.75, 4.92) -- (5.75, 4.92)
+      node[midway, above=1pt, fill=mrAmber!14, inner sep=0.5pt, text=mrAmber, font=\tiny] {$\pm\SI{30}{\milli\metre}$};
 
     % Cota da largura do chassi (108 mm)
     \draw[cota, draw=mrNavy] (3.00 - 1.80, 1.05) -- (3.00 + 1.80, 1.05)
       node[midway, fill=mrBgSoft!60, inner sep=1pt, text=mrNavy, font=\scriptsize]
       {$\SI{108}{\milli\metre}\times\SI{118}{\milli\metre}$};
 
-    % Rótulo do poste de rede no canto inferior direito (fora da zona da cota superior)
-    \node[anchor=north, font=\scriptsize, text=mrNavy] at (6.00, -0.42) {Poste $15\times 15\,\si{\milli\metre}$};
-    \draw[<-, very thin, mrNavy] (6.00, -0.25) -- (6.00, -0.42);
+    % Rótulo do poste de rede no canto inferior direito (acima da cota inferior)
+    \node[anchor=north, font=\scriptsize, text=mrNavy] at (6.05, -0.36) {Poste $15\times 15\,\si{\milli\metre}$};
+    \draw[<-, very thin, mrNavy] (6.05, -0.25) -- (6.05, -0.36);
   \end{scope}
 
   % ----------------------------------------------------------------------------
@@ -167,7 +169,7 @@
 
     % Feixe óptico dos sensores de cronometragem do torneio (10 mm acima do piso = 0,30 cm)
     \draw[mrAmber, thick, densely dotted] (0.20, 4.50) -- (6.10, 4.50);
-    \node[anchor=south, text=mrAmber, font=\scriptsize] at (3.15, 4.50)
+    \node[anchor=south, text=mrAmber, font=\tiny, fill=white, inner sep=0.8pt] at (3.15, 4.53)
       {Feixe IR cronometragem ($h = \SI{10}{\milli\metre}$)};
 
     % Cotas da Seção A-A

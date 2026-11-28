@@ -56,7 +56,7 @@
     \fill[mrSlate!45, draw=mrSlate, line width=0.7pt, rounded corners=1pt]
       (-0.62,  0.40) rectangle ( 0.10,  0.70);
     \node[font=\scriptsize, text=mrSlate] at (-1.24, -1.96) {Roda D};
-    \node[font=\scriptsize, text=mrSlate] at (-0.68,  0.96) {Roda E};
+    \node[font=\scriptsize, text=mrSlate, anchor=west] at (0.14, 0.56) {Roda E};
 
     % Linha pontilhada do eixo das rodas passando pela origem O
     \coordinate (O3D) at (-0.75, -0.52);
@@ -69,15 +69,15 @@
     \draw[eixoB] (O3D) -- ++(2.15, -0.16)
       node[below=1pt, font=\scriptsize\bfseries] {$\hat{\vet{x}}_b$};
     \draw[eixoB] (O3D) -- ++(0.68,  1.60)
-      node[above left=-2pt and 0pt, font=\scriptsize\bfseries] {$\hat{\vet{y}}_b$};
+      node[above=1pt, font=\scriptsize\bfseries] {$\hat{\vet{y}}_b$};
     \draw[eixoB] (O3D) -- ++(0.00,  2.65)
       node[above, font=\scriptsize\bfseries] {$\hat{\vet{z}}_b$};
 
     % Vetor reação normal / gravidade estática ao longo de +z_b (Fase 1)
     \draw[->, line width=1.1pt, color=mrAmber]
       ($(O3D)+(0.24, 0.08)$) -- ++(0.0, 1.55);
-    \node[rotuloFundo, font=\scriptsize, text=mrAmber, left=2pt]
-      at ($(O3D)+(0.00, 1.80)$) {$\bar{\mat{a}}_0 = \glocal\hat{\vet{z}}_b$};
+    \node[rotuloFundo, font=\scriptsize, text=mrAmber, left=3pt]
+      at ($(O3D)+(-0.02, 1.88)$) {$\bar{\mat{a}}_0 = \glocal\hat{\vet{z}}_b$};
 
     % --- Módulo IMU LSM6DS3 deslocado por r_imu até o ponto P ---
     \coordinate (P3D) at (1.35, -0.15);
@@ -94,7 +94,7 @@
       {$P$ (\texttt{LSM6DS3})};
 
     % --- Eixos rotacionados do Referencial Nativo do Chip I = {P; x_i, y_i, z_i} ---
-    \draw[eixoI] (P3D) -- ++(1.05,  0.48) node[right=-1pt, font=\scriptsize] {$\hat{\vet{x}}_i$};
+    \draw[eixoI] (P3D) -- ++(1.05,  0.48) node[above right=0pt, rotuloFundo, font=\scriptsize] {$\hat{\vet{x}}_i$};
     \draw[eixoI] (P3D) -- ++(-0.56, 0.96) node[left=0pt, font=\scriptsize] {$\hat{\vet{y}}_i$};
     \draw[eixoI] (P3D) -- ++(0.32,  1.45) node[above, font=\scriptsize] {$\hat{\vet{z}}_i$};
 
@@ -158,7 +158,7 @@
     % --- Componentes de aceleração atuantes no ponto P ---
     % 1. Aceleração centrípeta: -omega_z^2 * r_imu (aponta de P em direção a O)
     \draw[vetAcc, color=mrCrimson] (B_P) -- ++(-1.00, -0.58);
-    \node[rotuloFundo, font=\scriptsize, text=mrCrimson] at (1.35, -0.15)
+    \node[rotuloFundo, font=\scriptsize, text=mrCrimson] at (0.62, -0.26)
       {$-\omega_z^2\vetrIMU$};
 
     % 2. Aceleração angular (Euler): alpha x r_imu (perpendicular a r_imu)

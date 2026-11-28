@@ -116,8 +116,7 @@ geometria exata de projeção dos três feixes no interior de uma célula.
   \caption{Geometria dos três sensores infravermelhos \texttt{APDS-9960} ($\Lfront = \SI{52}{\milli\metre}$, $\Lside = \SI{34}{\milli\metre}$, $\Wside = \SI{44}{\milli\metre}$) sob desalinhamento angular $\psi$ em corredor de vão livre $\freeGap = \SI{165}{\milli\metre}$.}
   \label{fig:geometria_sensores_ir}
   \resizebox{0.96\linewidth}{!}{\input{figuras/fig_geometria_sensores_ir}}
-  \vspace{2pt}
-  \par\small\textbf{Fonte:} Elaborada pelo autor com base em \texttt{robot\_params.h} e \texttt{state\_estimator.c}.
+  \fonte{Elaboração própria (2026), com base em \texttt{robot\_params.h} e \texttt{state\_estimator.c}.}
 \end{figure}
 
 \begin{proposicao}{Compensação Trigonométrica Exata dos Sensores IR sob Desalinhamento $\psi$}{compensacao-geometria-ir}
@@ -330,8 +329,7 @@ sistematizada no \algref{ekf-joseph-escalar} do \apendref{deducoes}. A
     Borda / Poste & $\dsStep=\SI{2}{\milli\metre}$ & $\vet{e}_1\transp$ ou $\vet{e}_2\transp$ & $(4{,}0)^2 = \SI{16,0}{\milli\metre\squared}$ & $p_{\mathrm{eixo,esp}} - \hat{x}_{i}$; $\absval{\innov}\le\SI{35}{\milli\metre}$ \\
     \bottomrule
   \end{tabularx}
-  \vspace{2pt}
-  \par\small\textbf{Fonte:} Elaborada pelo autor com base em \texttt{state\_estimator.c} e \texttt{robot\_params.h}.
+  \fonte{Elaboração própria (2026), com base em \texttt{state\_estimator.c} e \texttt{robot\_params.h}.}
 \end{table}
 
 \paragraph{Detecção e mitigação de escorregamento (\textit{slip}).}
@@ -493,8 +491,7 @@ EKF a \SI{1000}{\hertz} e os três ramos de análise do domínio espacial.
   \caption{Arquitetura integrada de fusão sensorial EKF 6-DOF a \SI{1000}{\hertz} e análise no domínio espacial ($\dsStep = \SI{2,0}{\milli\metre}$, 128 \textit{bins}) em \texttt{state\_estimator.c}.}
   \label{fig:ekf_espacial_fluxo}
   \resizebox{\linewidth}{!}{\input{figuras/fig_ekf_espacial_fluxo}}
-  \vspace{2pt}
-  \par\small\textbf{Fonte:} Elaborada pelo autor com base em \texttt{state\_estimator.c}.
+  \fonte{Elaboração própria (2026), com base em \texttt{state\_estimator.c}.}
 \end{figure}
 
 \subsection{Derivada Espacial Invariante à Velocidade, Reset Longitudinal e Ângulo \texorpdfstring{$\psi$}{psi}}

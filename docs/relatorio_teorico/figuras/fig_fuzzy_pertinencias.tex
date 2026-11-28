@@ -17,10 +17,10 @@
 % Estilo compartilhado pelos quatro eixos PGFPlots
 \pgfplotsset{
   mrFuzzyAxis/.style={
-    width=6.6cm,
-    height=4.3cm,
+    width=7.10cm,
+    height=4.35cm,
     xmin=0, xmax=1,
-    ymin=0, ymax=1.28,
+    ymin=0, ymax=1.32,
     xtick={0, 0.25, 0.5, 0.75, 1.0},
     ytick={0, 0.5, 1.0},
     xticklabel style={/pgf/number format/fixed, /pgf/number format/use comma, font=\scriptsize},
@@ -40,7 +40,8 @@
       fill=white,
       fill opacity=0.95,
       cells={anchor=west},
-      inner sep=2pt
+      inner sep=1.5pt,
+      /tikz/every even column/.append style={column sep=2pt}
     }
   }
 }
@@ -76,7 +77,7 @@
 \begin{axis}[
   mrFuzzyAxis,
   name=axDE,
-  at={(7.4cm, 5.2cm)},
+  at={(7.65cm, 5.2cm)},
   title={(b) Taxa de variação normalizada $\dot{e}_n$},
   xlabel={$\dot{e}_n = \operatorname{clip}(\absval{\dot{e}_{\mathrm{lat},\mathrm{lpf}}}/120{,}0,\, 0,\, 1)$},
   ylabel={Pertinência $\mu(\dot{e}_n)$}
@@ -115,7 +116,7 @@
 \begin{axis}[
   mrFuzzyAxis,
   name=axK,
-  at={(7.4cm, 0cm)},
+  at={(7.65cm, 0cm)},
   title={(d) Curvatura normalizada $\kappa_n$},
   xlabel={$\kappa_n = \operatorname{clip}(\absval{\curvatura}/0{,}025,\, 0,\, 1)$},
   ylabel={Pertinência $\mu(\kappa_n)$}

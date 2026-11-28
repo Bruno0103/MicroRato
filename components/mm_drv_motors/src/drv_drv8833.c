@@ -84,6 +84,10 @@ static esp_err_t prv_setup_generator_active_low(mcpwm_oper_handle_t oper,
     };
     ESP_RETURN_ON_ERROR(mcpwm_new_generator(oper, &gen_cfg, out_gen), TAG, "new_generator");
 
+    /* Habilita buffer de entrada (FUN_IE) no pad para permitir leitura diagnóstica real
+     * via gpio_get_level() sem interferir na saída MCPWM roteada pela GPIO Matrix. */
+    (void)gpio_input_enable(gpio_num);
+
     /* Início do período (TEZ): saída vai a LOW (ativa o ramo da ponte-H). */
     ESP_RETURN_ON_ERROR(mcpwm_generator_set_action_on_timer_event(
                             *out_gen,
@@ -201,16 +205,29 @@ esp_err_t drv_drv8833_init(void)
         return ESP_OK;
     }
 
-    /* 1. Segurança prioritária: força PIN_DRV_NSLEEP (GPIO32) em LOW antes de tudo. */
+    /* 1. Segurança prioritária: força PIN_DRV_NSLEEP (GPIO4) em LOW antes de tudo.
+     *    Utiliza GPIO_MODE_INPUT_OUTPUT para que gpio_get_level(PIN_DRV_NSLEEP)
+     *    leia o estado elétrico real do pino durante diagnósticos de bancada. */
     const gpio_config_t nsleep_cfg = {
         .pin_bit_mask = (1ULL << PIN_DRV_NSLEEP),
-        .mode = GPIO_MODE_OUTPUT,
+        .mode = GPIO_MODE_INPUT_OUTPUT,
         .pull_up_en = GPIO_PULLUP_DISABLE,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
         .intr_type = GPIO_INTR_DISABLE,
     };
     ESP_RETURN_ON_ERROR(gpio_config(&nsleep_cfg), TAG, "gpio_config nSLEEP");
     ESP_RETURN_ON_ERROR(gpio_set_level(PIN_DRV_NSLEEP, 0), TAG, "nSLEEP=0");
+
+    /* Configura também o pino opcional nFAULT (GPIO36, input-only sem pull interno)
+     * para leitura diagnóstica direta em tempo real durante testes dos motores. */
+    const gpio_config_t nfault_cfg = {
+        .pin_bit_mask = (1ULL << PIN_DRV_NFAULT_OPT),
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    (void)gpio_config(&nfault_cfg);
 
     s_drv_mutex = xSemaphoreCreateMutexStatic(&s_drv_mutex_buf);
     if (s_drv_mutex == NULL) {
@@ -233,7 +250,7 @@ esp_err_t drv_drv8833_init(void)
     };
     ESP_RETURN_ON_ERROR(mcpwm_new_timer(&timer_cfg, &s_timer), TAG, "mcpwm_new_timer");
 
-    /* 3. Inicializa canais A (Motor Esquerdo: AIN1=33, AIN2=25) e B (Direito: BIN1=26, BIN2=4). */
+    /* 3. Inicializa canais A (Motor Esquerdo: AIN1=33, AIN2=25) e B (Direito: BIN1=26, BIN2=32). */
     ESP_RETURN_ON_ERROR(prv_init_channel(PIN_DRV_AIN1, PIN_DRV_AIN2, &s_ch_left), TAG, "init left");
     ESP_RETURN_ON_ERROR(prv_init_channel(PIN_DRV_BIN1, PIN_DRV_BIN2, &s_ch_right), TAG, "init right");
 
@@ -243,9 +260,14 @@ esp_err_t drv_drv8833_init(void)
     s_enabled = false;
     s_initialized = true;
 
-    ESP_LOGI(TAG, "DRV8833 inicializado (MCPWM G0 @ %lu Hz, period=%lu ticks, nSLEEP=0)",
+    ESP_LOGI(TAG,
+             "DRV8833 inicializado (MCPWM G0 @ %lu Hz, period=%lu ticks, AIN=%d/%d, BIN=%d/%d, nSLEEP=GPIO%d[%d], nFAULT=GPIO%d[%d])",
              (unsigned long)(DRV8833_MCPWM_RES_HZ / DRV8833_PWM_PERIOD_TICKS),
-             (unsigned long)DRV8833_PWM_PERIOD_TICKS);
+             (unsigned long)DRV8833_PWM_PERIOD_TICKS,
+             (int)PIN_DRV_AIN1, (int)PIN_DRV_AIN2,
+             (int)PIN_DRV_BIN1, (int)PIN_DRV_BIN2,
+             (int)PIN_DRV_NSLEEP, gpio_get_level(PIN_DRV_NSLEEP),
+             (int)PIN_DRV_NFAULT_OPT, gpio_get_level(PIN_DRV_NFAULT_OPT));
     return ESP_OK;
 }
 
