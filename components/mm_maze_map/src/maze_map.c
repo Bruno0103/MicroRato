@@ -24,8 +24,8 @@ static const char *TAG = "mm_maze_map";
 #define MAZE_PI_F               3.14159265f
 #define MAZE_PI_2_F             1.57079633f
 
-/** @brief Ângulo máximo de desalinhamento do robô (rad) para aceitar projeção ortogonal de IR (~20°). */
-#define MAPPER_MAX_HEADING_ERR_RAD  0.35f
+/** @brief Ângulo máximo de desalinhamento do robô (rad) para aceitar projeção ortogonal de IR (~9°). */
+#define MAPPER_MAX_HEADING_ERR_RAD  0.16f
 /** @brief Faixa longitudinal ao redor do centro da célula (mm) para evitar postes intercelulares nas leituras laterais.
  *  @note  Com L_SIDE_MM=50,1 mm (CAD), +/-68 mm no centro deixa >=14,5 mm de folga antes dos postes (82,5..90 mm). */
 #define MAPPER_SIDE_TANG_MAX_MM     68.0f
@@ -183,6 +183,76 @@ static bool prv_is_immutable_border(const maze_map_t *map, uint8_t x, uint8_t y,
 }
 
 /**
+ * @brief Atualiza de forma atômica a verdade estrutural local `TOPIC_CELL_TRUTH` para o EKF.
+ */
+static void prv_publish_cell_truth_snapshot(const maze_map_t *map, uint8_t cx, uint8_t cy, bool has_walls)
+{
+    if ((map == NULL) || (map->size < 2U) || (cx >= map->size) || (cy >= map->size)) {
+        return;
+    }
+
+    const maze_cell_t *c = &map->grid[cx][cy];
+    msg_cell_truth_t truth;
+    memset(&truth, 0, sizeof(truth));
+    truth.timestamp_us = esp_timer_get_time();
+    truth.grid_size = map->size;
+    truth.cell_x = cx;
+    truth.cell_y = cy;
+    truth.walls_mask = c->walls_mask;
+    truth.known_mask = c->known_mask;
+    truth.center_x_mm = c->center_x_mm;
+    truth.center_y_mm = c->center_y_mm;
+    truth.width_x_mm = c->width_x_mm;
+    truth.length_y_mm = c->length_y_mm;
+    truth.free_gap_x_mm = c->free_gap_x_mm;
+    truth.free_gap_y_mm = c->free_gap_y_mm;
+    truth.has_any_walls = has_walls;
+
+    for (uint8_t d = 0U; d < 4U; d++) {
+        const int16_t nx = (int16_t)cx + prv_dir_dx((maze_dir_t)d);
+        const int16_t ny = (int16_t)cy + prv_dir_dy((maze_dir_t)d);
+        if ((nx >= 0) && (nx < (int16_t)map->size) && (ny >= 0) && (ny < (int16_t)map->size)) {
+            truth.nbr_walls_mask[d] = map->grid[nx][ny].walls_mask;
+            truth.nbr_known_mask[d] = map->grid[nx][ny].known_mask;
+        } else {
+            truth.nbr_walls_mask[d] = WALL_ALL;
+            truth.nbr_known_mask[d] = WALL_ALL;
+        }
+    }
+    (void)topic_bus_pub_cell_truth(&truth);
+}
+
+/**
+ * @brief Retorna `true` se já houve confirmação física de alguma parede interna no labirinto.
+ * @note  Ignora as paredes artificiais de borda externa para distinguir labirinto real
+ *        de ambiente aberto sem paredes (onde o robô deve navegar direto até a meta).
+ */
+static bool prv_map_has_observed_walls(const maze_map_t *map)
+{
+    if ((map == NULL) || (map->size < 2U)) {
+        return false;
+    }
+    const uint8_t sz = map->size;
+    for (uint8_t x = 0U; x < sz; x++) {
+        for (uint8_t y = 0U; y < sz; y++) {
+            const maze_cell_t *c = &map->grid[x][y];
+            for (uint8_t d = 0U; d < 4U; d++) {
+                if (prv_is_immutable_border(map, x, y, (maze_dir_t)d)) {
+                    continue;
+                }
+                if ((x == 0U) && (d == DIR_WEST) && (map->handedness == HANDEDNESS_UNKNOWN)) {
+                    continue;
+                }
+                if (c->wall_logodds[d] >= MAZE_LOGODDS_CONF_THRESH) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+/**
  * @brief Aplica as paredes de borda externa na matriz ativa `[0..size-1][0..size-1]`.
  */
 static void prv_apply_outer_borders(maze_map_t *map)
@@ -333,14 +403,12 @@ static void prv_update_cell_dynamic_limits(maze_cell_t *cell, uint8_t x, uint8_t
     const float nom_clearance = fmaxf(1.0f, MAZE_FREE_GAP_NOMINAL_MM - ROBOT_WIDTH_MM);
     const float cur_clearance = fmaxf(2.0f, min_gap - ROBOT_WIDTH_MM);
     float gap_scale = prv_clampf(cur_clearance / nom_clearance, 0.35f, 1.0f);
-
-    /* Se houver anomalia dimensional > 15 mm (mesmo com vão largo, ex.: passo deslocado),
-     * atenua linearmente o limite seguro até 0,55x na tolerância máxima de 30 mm. */
     float dev_scale = 1.0f;
+
     if (max_dev > MAZE_DIM_ANOMALY_THRESH_MM) {
         const float excess = prv_clampf((max_dev - MAZE_DIM_ANOMALY_THRESH_MM) /
                                         MAZE_DIM_ANOMALY_THRESH_MM, 0.0f, 1.0f);
-        dev_scale = 1.0f - 0.45f * excess;
+        dev_scale = 1.0f - 0.35f * excess;
     }
 
     const float v_limit = FAST_V_MAX_MM_S * fminf(gap_scale, dev_scale);
@@ -389,6 +457,7 @@ esp_err_t maze_map_reset(uint8_t size, maze_goal_mode_t goal_mode)
     s_last_visit_y = 0xFFU;
 
     topic_bus_maze_release_write(true);
+    prv_publish_cell_truth_snapshot(map, map->start_x, map->start_y, false);
     const char *mode_str = (goal_mode == GOAL_MODE_CENTER) ? "CENTRO"
                          : ((goal_mode == GOAL_MODE_OPPOSITE_CORNER) ? "QUINA_OPOSTA" : "AUTO_2X2");
     ESP_LOGI(TAG, "Mapa reiniciado: %ux%u, modo=%s, quiralidade=UNKNOWN",
@@ -720,8 +789,21 @@ bool maze_map_find_open_2x2(const maze_map_t *map, uint8_t *out_base_x, uint8_t 
         return false;
     }
 
+    /* Em área totalmente aberta sem paredes físicas observadas, não há sala 2x2 construída:
+     * retorna false para manter o alvo geométrico até a chegada sem falso positivo em (0,0). */
+    if (!prv_map_has_observed_walls(map)) {
+        return false;
+    }
+
     for (uint8_t x = 0U; x < (uint8_t)(map->size - 1U); x++) {
         for (uint8_t y = 0U; y < (uint8_t)(map->size - 1U); y++) {
+            /* A zona 2x2 da meta nunca pode coincidir com o canto da largada */
+            const bool touches_start =
+                ((map->start_x == x) || (map->start_x == (uint8_t)(x + 1U))) &&
+                ((map->start_y == y) || (map->start_y == (uint8_t)(y + 1U)));
+            if (touches_start) {
+                continue;
+            }
             if (maze_map_is_open_2x2(map, x, y)) {
                 if (out_base_x != NULL) {
                     *out_base_x = x;
@@ -783,6 +865,7 @@ static bool prv_process_sensor_snapshot(maze_map_t *map,
                                         bool right_valid, float dist_right_mm,
                                         float llr_weight,
                                         bool count_visit,
+                                        bool turn_gating,
                                         float *out_shift_x_mm)
 {
     if ((cx >= map->size) || (cy >= map->size)) {
@@ -791,8 +874,22 @@ static bool prv_process_sensor_snapshot(maze_map_t *map,
 
     bool modified = false;
 
-    /* 1. Contabiliza visita sem inflacionar na permanência contínua na mesma célula */
+    /* 1. Contabiliza visita e confirmação de chegada (independente de paredes/IR).
+     *    Também confirma topologicamente a passagem física entre a célula anterior
+     *    e a atual caso sejam vizinhas diretas — essencial quando sem APDS-9960. */
     if (count_visit && ((cx != s_last_visit_x) || (cy != s_last_visit_y))) {
+        if ((s_last_visit_x < map->size) && (s_last_visit_y < map->size)) {
+            const int dx_v = (int)cx - (int)s_last_visit_x;
+            const int dy_v = (int)cy - (int)s_last_visit_y;
+            if ((abs(dx_v) + abs(dy_v)) == 1) {
+                maze_dir_t step_d = DIR_NORTH;
+                if (dx_v == 1) { step_d = DIR_EAST; }
+                else if (dx_v == -1) { step_d = DIR_WEST; }
+                else if (dy_v == -1) { step_d = DIR_SOUTH; }
+                (void)maze_map_update_wall_bayes(map, s_last_visit_x, s_last_visit_y,
+                                                 step_d, false, 2.0f * MAZE_LOGODDS_OBS_EVENT);
+            }
+        }
         map->grid[cx][cy].visited_count++;
         s_last_visit_x = cx;
         s_last_visit_y = cy;
@@ -803,9 +900,21 @@ static bool prv_process_sensor_snapshot(maze_map_t *map,
         }
     }
 
-    /* Verifica se a orientação do chassi está próxima da cardeal para projetar arestas */
+    /* Em área aberta ou sem APDS-9960: ao sair de (0,0), fixa quiralidade direita para
+     * manter sistema de coordenadas bem-definido e permitir roteamento direto até a chegada. */
+    if ((map->handedness == HANDEDNESS_UNKNOWN) && ((cx > 0U) || (cy >= 1U)) &&
+        !front_valid && !left_valid && !right_valid) {
+        float sx = 0.0f;
+        if (maze_map_resolve_handedness(map, DIR_EAST, &sx) == ESP_OK) {
+            *out_shift_x_mm += sx;
+            modified = true;
+        }
+    }
+
+    /* PROTEÇÃO ESTRITA EM CURVAS: durante pivô 90° ou desalinhamento angular, NÃO ingere
+     * leituras de sensores IR para não registrar paredes falsas nem corromper geometria. */
     const float heading_err = fabsf(prv_wrap_pi(pose_theta_rad - prv_dir_to_rad(heading_dir)));
-    if (heading_err > MAPPER_MAX_HEADING_ERR_RAD) {
+    if (turn_gating || (heading_err > MAPPER_MAX_HEADING_ERR_RAD)) {
         return modified;
     }
 
@@ -1001,7 +1110,12 @@ static void prv_task_mapper(void *arg)
         bool any_change = false;
         float total_shift_x_mm = 0.0f;
 
-        /* 1. Drena todos os eventos discretos `CELL_EVENT` com prioridade (maior peso Bayesiano) */
+        /* Verifica se o robô está atualmente em curva (gating ativo no estimador) */
+        msg_robot_pose_t pose_now = {0};
+        const bool have_pose = (topic_bus_peek_robot_pose(&pose_now) == ESP_OK);
+        const bool pose_turning = have_pose && (pose_now.turn_gating_active || (fabsf(pose_now.omega_rad_s) > 0.25f));
+
+        /* 1. Drena todos os eventos discretos `CELL_EVENT` */
         msg_cell_event_t cevt;
         while (topic_bus_recv_cell_event(&cevt, 0) == ESP_OK) {
             uint8_t cx = cevt.cell_x;
@@ -1027,54 +1141,58 @@ static void prv_task_mapper(void *arg)
                                             cevt.right_valid, cevt.dist_right_mm,
                                             MAZE_LOGODDS_OBS_EVENT,
                                             cevt.at_cell_center,
+                                            pose_turning,
                                             &total_shift_x_mm)) {
                 any_change = true;
             }
         }
 
-        /* 2. Refinamento contínuo com mailbox `ROBOT_POSE` + `IR_DIST` sincronizados */
-        msg_robot_pose_t pose;
-        msg_ir_dist_t ir;
-        if ((topic_bus_peek_robot_pose(&pose) == ESP_OK) &&
-            (topic_bus_peek_ir_dist(&ir) == ESP_OK)) {
-            const int64_t skew_f = llabs(pose.timestamp_us - ir.front.timestamp_us);
-            const int64_t skew_l = llabs(pose.timestamp_us - ir.left.timestamp_us);
-            const int64_t skew_r = llabs(pose.timestamp_us - ir.right.timestamp_us);
+        /* 2. Refinamento contínuo com mailbox `ROBOT_POSE` (+ `IR_DIST` opcional; funciona sem IR!) */
+        msg_ir_dist_t ir = {0};
+        const bool have_ir_pkt = (topic_bus_peek_ir_dist(&ir) == ESP_OK);
+        if (have_pose) {
+            const int64_t skew_f = have_ir_pkt ? llabs(pose_now.timestamp_us - ir.front.timestamp_us) : INT64_MAX;
+            const int64_t skew_l = have_ir_pkt ? llabs(pose_now.timestamp_us - ir.left.timestamp_us) : INT64_MAX;
+            const int64_t skew_r = have_ir_pkt ? llabs(pose_now.timestamp_us - ir.right.timestamp_us) : INT64_MAX;
 
-            const bool f_ok = ir.front.valid && (skew_f <= MAPPER_POSE_IR_MAX_SKEW_US);
-            const bool l_ok = ir.left.valid  && (skew_l <= MAPPER_POSE_IR_MAX_SKEW_US);
-            const bool r_ok = ir.right.valid && (skew_r <= MAPPER_POSE_IR_MAX_SKEW_US);
+            const bool f_ok = have_ir_pkt && ir.front.valid && (skew_f <= MAPPER_POSE_IR_MAX_SKEW_US);
+            const bool l_ok = have_ir_pkt && ir.left.valid  && (skew_l <= MAPPER_POSE_IR_MAX_SKEW_US);
+            const bool r_ok = have_ir_pkt && ir.right.valid && (skew_r <= MAPPER_POSE_IR_MAX_SKEW_US);
 
-            uint8_t cx = pose.cell_x;
-            float px = pose.x_mm;
+            uint8_t cx = pose_now.cell_x;
+            float px = pose_now.x_mm;
             int64_t resolve_ts = 0LL;
             portENTER_CRITICAL(&s_shift_mux);
             resolve_ts = s_handedness_resolve_ts_us;
             portEXIT_CRITICAL(&s_shift_mux);
 
             if ((map->handedness == HANDEDNESS_LEFT) &&
-                (pose.timestamp_us <= resolve_ts) &&
+                (pose_now.timestamp_us <= resolve_ts) &&
                 (cx == 0U)) {
                 cx = (uint8_t)(map->size - 1U);
                 px += (float)(map->size - 1U) * MAZE_CELL_SIZE_MM;
             }
 
-            if ((cx < map->size) && (pose.cell_y < map->size)) {
+            if ((cx < map->size) && (pose_now.cell_y < map->size)) {
                 const float nom_cx = ((float)cx + 0.5f) * MAZE_CELL_SIZE_MM;
-                const float nom_cy = ((float)pose.cell_y + 0.5f) * MAZE_CELL_SIZE_MM;
+                const float nom_cy = ((float)pose_now.cell_y + 0.5f) * MAZE_CELL_SIZE_MM;
                 const bool near_center = (fabsf(px - nom_cx) <= 45.0f) &&
-                                         (fabsf(pose.y_mm - nom_cy) <= 45.0f);
+                                         (fabsf(pose_now.y_mm - nom_cy) <= 45.0f);
 
-                if (prv_process_sensor_snapshot(map, cx, pose.cell_y, pose.heading_dir,
-                                                px, pose.y_mm, pose.theta_rad,
+                if (prv_process_sensor_snapshot(map, cx, pose_now.cell_y, pose_now.heading_dir,
+                                                px, pose_now.y_mm, pose_now.theta_rad,
                                                 f_ok, ir.front.dist_mm,
                                                 l_ok, ir.left.dist_mm,
                                                 r_ok, ir.right.dist_mm,
                                                 MAZE_LOGODDS_OBS_CONT,
                                                 near_center,
+                                                pose_turning,
                                                 &total_shift_x_mm)) {
                     any_change = true;
                 }
+
+                /* Publica verdade estrutural local da célula atual para o EKF (Core 1) */
+                prv_publish_cell_truth_snapshot(map, cx, pose_now.cell_y, prv_map_has_observed_walls(map));
             }
         }
 

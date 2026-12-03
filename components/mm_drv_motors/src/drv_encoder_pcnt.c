@@ -47,9 +47,8 @@ static const char *TAG = "mm_drv_enc_pcnt";
 
 /**
  * @brief Tamanho da janela deslizante para cálculo de velocidade nos encoders (8 amostras = ~8 ms).
- * @note  Para redução 20,5:1 e roda Ø66,5 mm (~0,364 mm/tick), uma janela de 1 ms quantiza
- *        velocidade em degraus de ~364 mm/s; a janela de 8 amostras reduz o degrau para ~45,5 mm/s
- *        sem introduzir atraso excessivo na malha interna de 1 kHz.
+ * @note  Para redução 100:1 e roda Ø66,5 mm (~0,07461 mm/tick, 2800 CPR), a resolução
+ *        é quase 5x mais fina (~9,3 mm/s na janela de 8 ms), garantindo feedback suave na malha 1 kHz.
  */
 #define ENC_VEL_WIN_LEN         8U
 
@@ -64,8 +63,9 @@ static pcnt_unit_handle_t s_unit_right = NULL;
 static float s_wheel_diam_mm = WHEEL_DIAMETER_MM_DEFAULT;
 static float s_mm_per_count_left = MM_PER_COUNT_DEFAULT;
 static float s_mm_per_count_right = MM_PER_COUNT_DEFAULT;
-static int8_t s_sign_left = 1;
-static int8_t s_sign_right = 1;
+/* Sinais lógicos padrão provenientes da redução N20 100:1 (garantem +ticks ao avançar em +X). */
+static int8_t s_sign_left = ENC_LEFT_DIR_SIGN;
+static int8_t s_sign_right = ENC_RIGHT_DIR_SIGN;
 
 static int s_prev_hw_left = 0;
 static int s_prev_hw_right = 0;
@@ -200,6 +200,8 @@ esp_err_t drv_encoder_pcnt_init(void)
     s_wheel_diam_mm = WHEEL_DIAMETER_MM_DEFAULT;
     s_mm_per_count_left = MM_PER_COUNT_DEFAULT;
     s_mm_per_count_right = MM_PER_COUNT_DEFAULT;
+    s_sign_left = ENC_LEFT_DIR_SIGN;
+    s_sign_right = ENC_RIGHT_DIR_SIGN;
     s_prev_hw_left = 0;
     s_prev_hw_right = 0;
     s_total_ticks_left = 0;
@@ -213,18 +215,19 @@ esp_err_t drv_encoder_pcnt_init(void)
     portEXIT_CRITICAL(&s_enc_mux);
 
     s_initialized = true;
-    ESP_LOGI(TAG, "Encoders PCNT 4x prontos (L=%d/%d, R=%d/%d, CPR=%.0f, mm/tick=%.5f/%.5f)",
+    ESP_LOGI(TAG, "Encoders PCNT 4x prontos (L=%d/%d, R=%d/%d, signs=%d/%d, CPR=%.0f, mm/tick=%.5f/%.5f)",
              PIN_ENC_L_A, PIN_ENC_L_B, PIN_ENC_R_A, PIN_ENC_R_B,
+             (int)s_sign_left, (int)s_sign_right,
              ENCODER_CPR_WHEEL, s_mm_per_count_left, s_mm_per_count_right);
     return ESP_OK;
 }
 
 esp_err_t drv_encoder_pcnt_set_scale(float mm_per_count_left, float mm_per_count_right)
 {
-    /* Valida faixa física ampla (0,02..2,0 mm/tick) cobrindo reduções ~10:1 a ~100:1 e pneus 25..90 mm */
+    /* Valida faixa física ampla (0,01..2,0 mm/tick) cobrindo reduções ~10:1 a 200:1 (ex.: N20 100:1). */
     ESP_RETURN_ON_FALSE(isfinite(mm_per_count_left) && isfinite(mm_per_count_right) &&
-                        (mm_per_count_left >= 0.02f) && (mm_per_count_left <= 2.0f) &&
-                        (mm_per_count_right >= 0.02f) && (mm_per_count_right <= 2.0f),
+                        (mm_per_count_left >= 0.01f) && (mm_per_count_left <= 2.0f) &&
+                        (mm_per_count_right >= 0.01f) && (mm_per_count_right <= 2.0f),
                         ESP_ERR_INVALID_ARG, TAG, "escala mm/tick invalida");
 
     /* Diâmetro equivalente apenas para telemetria/compatibilidade assumindo ENCODER_CPR_WHEEL nominal */

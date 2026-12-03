@@ -65,6 +65,11 @@ static portMUX_TYPE s_ir_mux = portMUX_INITIALIZER_UNLOCKED;
 static SemaphoreHandle_t s_ir_pub_mutex = NULL;
 static StaticSemaphore_t s_ir_pub_mutex_buf;
 
+/** @brief Snapshot ultraleve da verdade estrutural da célula protegido apenas por spinlock. */
+static msg_cell_truth_t s_cell_truth;
+static bool s_cell_truth_valid = false;
+static portMUX_TYPE s_cell_truth_mux = portMUX_INITIALIZER_UNLOCKED;
+
 /** @brief Estado de notificação leve e flags acumuladas para `console_viz`. */
 static portMUX_TYPE s_viz_mux = portMUX_INITIALIZER_UNLOCKED;
 static uint32_t s_viz_dirty_flags = 0U;
@@ -283,6 +288,10 @@ esp_err_t topic_bus_init(void)
     /* Zera estruturas estáticas em BSS */
     memset(&s_central_maze, 0, sizeof(s_central_maze));
     memset(&s_ir_agg, 0, sizeof(s_ir_agg));
+    portENTER_CRITICAL(&s_cell_truth_mux);
+    memset(&s_cell_truth, 0, sizeof(s_cell_truth));
+    s_cell_truth_valid = false;
+    portEXIT_CRITICAL(&s_cell_truth_mux);
     s_maze_update_seq = 0U;
 
     portENTER_CRITICAL(&s_init_mux);
@@ -393,6 +402,41 @@ esp_err_t topic_bus_pub_maze_summary(const msg_maze_summary_t *msg)
 esp_err_t topic_bus_peek_maze_summary(msg_maze_summary_t *out_msg)
 {
     return prv_mailbox_peek(s_q_maze_summary, out_msg);
+}
+
+esp_err_t topic_bus_pub_cell_truth(const msg_cell_truth_t *msg)
+{
+    if (msg == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!s_initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    portENTER_CRITICAL(&s_cell_truth_mux);
+    s_cell_truth = *msg;
+    s_cell_truth_valid = true;
+    portEXIT_CRITICAL(&s_cell_truth_mux);
+    return ESP_OK;
+}
+
+esp_err_t topic_bus_peek_cell_truth(msg_cell_truth_t *out_msg)
+{
+    if (out_msg == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!s_initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    bool valid = false;
+    portENTER_CRITICAL(&s_cell_truth_mux);
+    valid = s_cell_truth_valid;
+    if (valid) {
+        *out_msg = s_cell_truth;
+    }
+    portEXIT_CRITICAL(&s_cell_truth_mux);
+    return valid ? ESP_OK : ESP_ERR_NOT_FOUND;
 }
 
 /* ============================================================================

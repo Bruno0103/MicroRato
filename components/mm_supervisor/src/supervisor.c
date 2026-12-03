@@ -77,8 +77,11 @@ static const char *TAG = "mm_supervisor";
 #define SUP_PI_2_F 1.57079633f
 
 /** @brief Capacidade máxima do buffer estático de segmentos para Fast Run em
- * BSS. */
-#define SUP_MAX_FAST_SEGS 256U
+ * PSRAM (retas + pivôs estritos de 90°). */
+#define SUP_MAX_FAST_SEGS 384U
+
+/** @brief Tempo (us) em modo armado sem IR frontal antes de disparar largada automática segura. */
+#define SUP_NO_IR_AUTO_START_US 4000000LL
 
 /** @brief Parâmetros de detecção robusta do aceno frontal sem toque no
  * APDS-9960. */
@@ -203,7 +206,7 @@ static StaticSemaphore_t s_sup_mutex_buf;
  * interna. Stacks, TCBs e mutexes permanecem em DRAM interna. */
 EXT_RAM_BSS_ATTR static maze_path_t s_planner_path;
 EXT_RAM_BSS_ATTR static maze_path_t s_fast_best_path;
-static motion_segment_t s_step_segs[4U];
+static motion_segment_t s_step_segs[6U];
 EXT_RAM_BSS_ATTR static motion_segment_t s_fast_segs[SUP_MAX_FAST_SEGS];
 static calib_blob_t s_calib_tmp;
 
@@ -260,6 +263,10 @@ static void prv_reset_wave_detector(int64_t now_us) {
  * protegido.
  */
 static void prv_publish_system_state_locked(int64_t now_us) {
+  msg_robot_pose_t pose_now = {0};
+  const uint8_t shm = (topic_bus_peek_robot_pose(&pose_now) == ESP_OK)
+                          ? pose_now.sensor_health_mask
+                          : 0U;
   const msg_system_state_t msg = {
       .timestamp_us = now_us,
       .state = s_sup.state,
@@ -270,6 +277,7 @@ static void prv_publish_system_state_locked(int64_t now_us) {
       .explore_elapsed_ms = s_sup.explore_elapsed_ms,
       .calib_ok = s_sup.calib_ok,
       .fault_code = s_sup.fault_code,
+      .sensor_health_mask = shm,
   };
   (void)topic_bus_pub_system_state(&msg);
   s_sup.state_dirty = false;
@@ -999,10 +1007,25 @@ static void prv_poll_uart_diag_commands(void) {
     if ((cmd == '?') || (cmd == 'h')) {
       ESP_LOGI(
           TAG,
-          "Diagnostico UART0: [e]=sensores/encoders/GPIOs (5s) | [m]=teste "
-          "motores DRV8833 (RODAS FORA DO CHAO!) | [c]=calib CPR/mm_per_count "
-          "(NVS) | [k]=calib crosstalk IR livre (NVS) | [z]=reset calib NVS "
-          "para defaults CAD | [p]=pausa/retoma tela | [x]=abortar diag");
+          "Diagnostico UART0: [e]=sensores/encoders (5s) | [m]=teste motores | "
+          "[c]=calib metrológica rodas 2880mm/N20 (NVS) | [k]=calib IR APDS-9960 (NVS) | "
+          "[z]=reset calib NVS | [r]=iniciar corrida armada | [p]=pausa tela | [x]=abortar");
+      continue;
+    }
+
+    if (cmd == 'r') {
+      if (xSemaphoreTake(s_sup_mutex, portMAX_DELAY) == pdTRUE) {
+        if ((s_sup.state == STATE_ARMED_EXPLORE) || (s_sup.state == STATE_READY_FAST_RUN)) {
+          s_sup.countdown_target = (s_sup.state == STATE_READY_FAST_RUN)
+                                       ? STATE_FAST_RUNNING
+                                       : STATE_EXPLORING;
+          prv_transition_state_locked(STATE_COUNTDOWN, esp_timer_get_time());
+          ESP_LOGI(TAG, "UART0 cmd 'r': contagem regressiva de largada iniciada!");
+        } else {
+          ESP_LOGW(TAG, "UART0 cmd 'r' ignorado: arme o robo antes (2/3/4 cliques ou Key1)");
+        }
+        (void)xSemaphoreGive(s_sup_mutex);
+      }
       continue;
     }
 
@@ -1023,9 +1046,8 @@ static void prv_poll_uart_diag_commands(void) {
       continue;
     }
 
-    /* Enquanto um assistente interativo ('c') aguarda confirmação, encaminha
-     * g/s/y */
-    if ((cmd == 'g') || (cmd == 's') || (cmd == 'y')) {
+    /* Enquanto um assistente interativo ('c'/'k') aguarda tecla, encaminha opcoes */
+    if ((cmd == 'g') || (cmd == 's') || (cmd == 'y') || (cmd == 'm') || (cmd == 'a')) {
       bool routed = false;
       if (xSemaphoreTake(s_sup_mutex, portMAX_DELAY) == pdTRUE) {
         if (s_sup.diag_running) {
@@ -1108,8 +1130,21 @@ static void prv_task_supervisor(void *arg) {
     if (xSemaphoreTake(s_sup_mutex, portMAX_DELAY) == pdTRUE) {
       const robot_sys_state_t st = s_sup.state;
 
-      /* Detector de aceno sem toque */
+      /* Detector de aceno sem toque + fallback automático sem APDS-9960 frontal */
       prv_process_wave_detector(st, now_us);
+      if ((st == STATE_ARMED_EXPLORE) || (st == STATE_READY_FAST_RUN)) {
+        msg_ir_dist_t ir_chk = {0};
+        const bool ir_f_online = (topic_bus_peek_ir_dist(&ir_chk) == ESP_OK) &&
+                                 ir_chk.front.valid &&
+                                 ((now_us - ir_chk.front.timestamp_us) < 500000LL);
+        if (!ir_f_online && ((now_us - s_sup.state_enter_us) >= SUP_NO_IR_AUTO_START_US)) {
+          s_sup.countdown_target = (st == STATE_READY_FAST_RUN)
+                                       ? STATE_FAST_RUNNING
+                                       : STATE_EXPLORING;
+          prv_transition_state_locked(STATE_COUNTDOWN, now_us);
+          ESP_LOGW(TAG, "IR frontal offline no armamento: iniciando contagem regressiva automatica!");
+        }
+      }
 
       /* Contagem regressiva visual (2000 ms) */
       if (st == STATE_COUNTDOWN) {
@@ -1413,7 +1448,7 @@ static void prv_planner_step_explore_or_return(robot_sys_state_t state,
       uint16_t seg_cnt = 0U;
       esp_err_t tr_err = trajectory_build_explore_step(
           map, cur_x, cur_y, cur_dir, nx, ny, ndir, pose.x_mm, pose.y_mm,
-          fabsf(pose.v_mm_s), false, true, &seq_counter, s_step_segs, 4U,
+          fabsf(pose.v_mm_s), false, true, &seq_counter, s_step_segs, 6U,
           &seg_cnt);
       topic_bus_maze_release_read();
 
@@ -1448,7 +1483,9 @@ static void prv_planner_step_explore_or_return(robot_sys_state_t state,
                              has_known ? s_planner_path.length : 0U);
     }
 
-    if (fast_ready || (has_known && (elapsed_ms >= budget_ms))) {
+    const bool any_ir_online =
+        (pose.sensor_health_mask & (SENSOR_HEALTH_IR_FRONT | SENSOR_HEALTH_IR_LEFT | SENSOR_HEALTH_IR_RIGHT)) != 0U;
+    if (fast_ready || (has_known && !any_ir_online) || (has_known && (elapsed_ms >= budget_ms))) {
       topic_bus_maze_release_read();
       if (fast_ready) {
         maze_map_t *wmap = NULL;
@@ -1488,7 +1525,7 @@ static void prv_planner_step_explore_or_return(robot_sys_state_t state,
     uint16_t seg_cnt = 0U;
     esp_err_t tr_err = trajectory_build_explore_step(
         map, cur_x, cur_y, cur_dir, nx, ny, ndir, pose.x_mm, pose.y_mm,
-        fabsf(pose.v_mm_s), false, true, &seq_counter, s_step_segs, 4U,
+        fabsf(pose.v_mm_s), false, true, &seq_counter, s_step_segs, 6U,
         &seg_cnt);
     topic_bus_maze_release_read();
 
@@ -1511,7 +1548,7 @@ static void prv_planner_step_explore_or_return(robot_sys_state_t state,
       uint16_t seg_cnt = 0U;
       esp_err_t tr_err = trajectory_build_explore_step(
           map, cur_x, cur_y, cur_dir, cur_x, cur_y, DIR_NORTH, pose.x_mm,
-          pose.y_mm, 0.0f, false, true, &seq_counter, s_step_segs, 4U,
+          pose.y_mm, 0.0f, false, true, &seq_counter, s_step_segs, 6U,
           &seg_cnt);
       topic_bus_maze_release_read();
 
@@ -1614,7 +1651,7 @@ static void prv_planner_step_explore_or_return(robot_sys_state_t state,
   uint16_t seg_cnt = 0U;
   esp_err_t tr_err = trajectory_build_explore_step(
       map, cur_x, cur_y, cur_dir, nx, ny, ndir, pose.x_mm, pose.y_mm,
-      fabsf(pose.v_mm_s), false, true, &seq_counter, s_step_segs, 4U, &seg_cnt);
+      fabsf(pose.v_mm_s), false, true, &seq_counter, s_step_segs, 6U, &seg_cnt);
   topic_bus_maze_release_read();
 
   if ((tr_err == ESP_OK) && (seg_cnt > 0U)) {
@@ -1955,9 +1992,9 @@ static void prv_planner_run_diag_motors(void) {
    * (B) e ambos. */
   static const diag_motor_step_t steps[6] = {
       {"1_LEFT_A_FWD_55", +0.55f, 0.00f, 700U},
-      {"2_LEFT_A_MAX_85", +MOTOR_PWM_MAX_DUTY, 0.00f, 350U},
+      {"2_LEFT_A_MAX_95", +MOTOR_PWM_MAX_DUTY, 0.00f, 350U},
       {"3_RIGHT_B_FWD_55", 0.00f, +0.55f, 700U},
-      {"4_RIGHT_B_MAX_85", 0.00f, +MOTOR_PWM_MAX_DUTY, 350U},
+      {"4_RIGHT_B_MAX_95", 0.00f, +MOTOR_PWM_MAX_DUTY, 350U},
       {"5_BOTH_FWD_55", +0.55f, +0.55f, 700U},
       {"6_BOTH_REV_55", -0.55f, -0.55f, 500U},
   };
@@ -2127,19 +2164,17 @@ static void prv_planner_run_diag_motors(void) {
 }
 
 /**
- * @brief Comando UART0 `'c'`: assistente interativo de calibração de redução
- * (`CPR`) e escala linear por roda (`mm/tick`) persistida em `calib_v2` (NVS).
+ * @brief Comando UART0 `'c'`: assistente metrológico das rodas N20 100:1 (`calib_v3`).
  *
  * @details
- * Permite medir em bancada, passo a passo com confirmação `'g'` (`'s'` pula
- * etapa, `'x'` aborta):
- * 1. **Etapa 1 (Opcional):** 5 voltas manuais completas em cada roda -> apura
- * `cpr_l`, `cpr_r` e razão de redução efetiva `gear_ratio_eff` (comparada a
- * `20,5 ± 0,3 : 1`).
- * 2. **Etapa 2 (Opcional):** empurrar em linha reta exata de `360,0 mm` (2
- * células) -> calcula `mm_per_count_left = 360 / |ticks_L|`,
- * `mm_per_count_right = 360 / |ticks_R|` e diâmetro equivalente, salvando tudo
- * em `"calib_v2"` na NVS.
+ * Oferece dois modos ao operador:
+ * - **Modo Autônomo Longo (`'a'` ou `'g'`, RECOMENDADO)**: percorre uma grande distância
+ *   configurada de **`18 * 16 cm = 288 cm (2880 mm)`** em malha fechada de rumo (IMU 3D),
+ *   coletando telemetria em alta frequência dos encoders e IMU para detectar/descontar
+ *   derrapagens (slip), filtrar tremores mecânicos e compensar desalinhamentos (`cos(psi)`
+ *   + arco diferencial), calculando a quantidade exata de `ticks/bloco (180 mm)`,
+ *   `voltas_motor/bloco` e `mm/tick` L/R, salvando tudo em `calib_v3`.
+ * - **Modo Manual em Bancada (`'m'`)**: assistente de 5 voltas manuais + 360 mm sem pista longa.
  */
 static void prv_planner_run_diag_calib_wheels(void) {
   const bool prev_viz = console_viz_is_enabled();
@@ -2157,12 +2192,85 @@ static void prv_planner_run_diag_calib_wheels(void) {
   float wheel_diam_eff = s_calib_tmp.wheel_diam_mm;
 
   ESP_LOGI(TAG,
-           "=== ASSISTENTE CALIB RODAS/CPR 'c' | Atual: gear=%.2f "
-           "mm/tick=(%.5f, %.5f) D=%.2f mm ===",
-           (double)gear_eff, (double)mm_l, (double)mm_r,
-           (double)wheel_diam_eff);
+           "=== CALIB METROLOGICA RODAS 'c' (N20 100:1 / 150 RPM) | "
+           "mm/tick=(%.6f, %.6f) | ticks/bloco=(%.1f, %.1f) | voltas/bloco=%.2f ===",
+           (double)mm_l, (double)mm_r,
+           (double)s_calib_tmp.ticks_per_cell_left,
+           (double)s_calib_tmp.ticks_per_cell_right,
+           (double)s_calib_tmp.motor_revs_per_cell);
 
-  /* --- Etapa 1A: 5 voltas na roda esquerda --- */
+  if (xSemaphoreTake(s_sup_mutex, portMAX_DELAY) == pdTRUE) {
+    s_sup.diag_step_key = '\0';
+    (void)xSemaphoreGive(s_sup_mutex);
+  }
+  ESP_LOGI(TAG,
+           "[CALIB-C] Escolha: 'g'/'a'=Corrida Autonoma Longa 2880 mm (18*16 cm) | "
+           "'m'=Assistente Manual de Bancada | 'x'=Abortar");
+  char mode_key = prv_diag_wait_key(60000U);
+  if (mode_key == '\0') {
+    ESP_LOGW(TAG, "[CALIB-C] Abortado ou timeout na escolha do modo");
+    console_viz_set_enabled(prev_viz);
+    return;
+  }
+
+  if ((mode_key == 'g') || (mode_key == 'a') || (mode_key == 'y')) {
+    (void)drv_encoder_pcnt_reset_counts();
+    vTaskDelay(pdMS_TO_TICKS(40));
+
+    wheel_metrology_result_t met_res;
+    memset(&met_res, 0, sizeof(met_res));
+    ESP_LOGW(TAG,
+             "[CALIB-C LONGA] Iniciando percurso de %.1f mm (%u blocos de 18 cm)...",
+             (double)CALIB_WHEEL_LONG_DIST_MM, (unsigned)CALIB_WHEEL_LONG_CELLS);
+
+    const esp_err_t drv_err =
+        imu_auto_calib_drive_wheel_metrology(CALIB_WHEEL_LONG_DIST_MM, &met_res);
+    if (drv_err != ESP_OK) {
+      ESP_LOGE(TAG, "[CALIB-C LONGA] Falha na coleta (%s)", esp_err_to_name(drv_err));
+      console_viz_set_enabled(prev_viz);
+      return;
+    }
+
+    ESP_LOGI(TAG,
+             "[CALIB-C LONGA] Coleta concluida! brutos=(%.0f, %.0f) | limpos=(%.1f, %.1f) | "
+             "slips=%lu tremores=%lu desalinh_max=%.2f deg | estimativa ticks/bloco=(%.2f, %.2f) voltas/bloco=%.3f",
+             (double)met_res.raw_ticks_left, (double)met_res.raw_ticks_right,
+             (double)met_res.slip_corrected_ticks_l, (double)met_res.slip_corrected_ticks_r,
+             (unsigned long)met_res.slip_events, (unsigned long)met_res.tremor_outliers,
+             (double)met_res.max_heading_err_deg,
+             (double)met_res.ticks_per_cell_left, (double)met_res.ticks_per_cell_right,
+             (double)met_res.motor_revs_per_cell);
+
+    if (xSemaphoreTake(s_sup_mutex, portMAX_DELAY) == pdTRUE) {
+      s_sup.diag_step_key = '\0';
+      (void)xSemaphoreGive(s_sup_mutex);
+    }
+    ESP_LOGI(TAG, "[CALIB-C LONGA] Envie 'g'/'y' para gravar %.1f mm em NVS ('x'=descartar)",
+             (double)CALIB_WHEEL_LONG_DIST_MM);
+    const char conf_key = prv_diag_wait_key(30000U);
+    if ((conf_key == 'g') || (conf_key == 'y')) {
+      const esp_err_t commit_err = imu_auto_calib_commit_wheel_metrology(
+          CALIB_WHEEL_LONG_DIST_MM, &met_res, &s_calib_tmp);
+      if (commit_err == ESP_OK) {
+        ESP_LOGI(TAG,
+                 "[CALIB-C LONGA] Salvo em calib_v3 NVS! mm/tick L=%.6f R=%.6f | "
+                 "ticks/bloco L=%.2f R=%.2f | voltas/bloco=%.3f | incerteza=%.2f%%",
+                 (double)met_res.mm_per_count_left, (double)met_res.mm_per_count_right,
+                 (double)met_res.ticks_per_cell_left, (double)met_res.ticks_per_cell_right,
+                 (double)met_res.motor_revs_per_cell, (double)met_res.estimated_uncertainty_pct);
+      } else {
+        ESP_LOGE(TAG, "[CALIB-C LONGA] Falha ao salvar em NVS (%s)",
+                 esp_err_to_name(commit_err));
+      }
+    } else {
+      ESP_LOGW(TAG, "[CALIB-C LONGA] Gravacao descartada pelo operador");
+    }
+
+    console_viz_set_enabled(prev_viz);
+    return;
+  }
+
+  /* --- Modo Manual em Bancada ('m'): 5 voltas manuais + 360 mm --- */
   if (xSemaphoreTake(s_sup_mutex, portMAX_DELAY) == pdTRUE) {
     s_sup.diag_step_key = '\0';
     (void)xSemaphoreGive(s_sup_mutex);
@@ -2268,10 +2376,10 @@ static void prv_planner_run_diag_calib_wheels(void) {
 
     const float cand_l = 360.0f / dticks_l;
     const float cand_r = 360.0f / dticks_r;
-    if ((cand_l < 0.05f) || (cand_l > 1.50f) || (cand_r < 0.05f) ||
-        (cand_r > 1.50f)) {
+    if ((cand_l < 0.01f) || (cand_l > 2.00f) || (cand_r < 0.01f) ||
+        (cand_r > 2.00f)) {
       ESP_LOGE(TAG,
-               "[CALIB-C] Escala fora da faixa valida [0.05..1.50] mm/tick "
+               "[CALIB-C] Escala fora da faixa valida [0.01..2.00] mm/tick "
                "(L=%.5f R=%.5f)",
                (double)cand_l, (double)cand_r);
       console_viz_set_enabled(prev_viz);
@@ -2294,10 +2402,11 @@ static void prv_planner_run_diag_calib_wheels(void) {
       imu_auto_calib_apply_wheel_scale(mm_l, mm_r, gear_eff, wheel_diam_eff);
   if (apply_err == ESP_OK) {
     ESP_LOGI(TAG,
-             "[CALIB-C] Salvo em calib_v2 NVS! mm/tick L=%.6f R=%.6f | "
-             "gear=%.3f:1 | D_eq=%.2f mm",
+             "[CALIB-C] Salvo em calib_v3 NVS! mm/tick L=%.6f R=%.6f | "
+             "gear=%.3f:1 | ticks/bloco=(%.1f, %.1f)",
              (double)mm_l, (double)mm_r, (double)gear_eff,
-             (double)wheel_diam_eff);
+             (double)(MAZE_CELL_SIZE_MM / mm_l),
+             (double)(MAZE_CELL_SIZE_MM / mm_r));
   } else {
     ESP_LOGE(TAG, "[CALIB-C] Falha ao aplicar/salvar escala em NVS (%s)",
              esp_err_to_name(apply_err));
@@ -2307,71 +2416,83 @@ static void prv_planner_run_diag_calib_wheels(void) {
 }
 
 /**
- * @brief Comando UART0 `'k'`: calibração de crosstalk óptico (`p_crosstalk`)
- * dos 3 APDS-9960 em campo aberto, propagando ao driver e salvando em
- * `calib_v2` (NVS).
+ * @brief Comando UART0 `'k'`: calibração completa dos 3 sensores APDS-9960
+ *        (crosstalk em campo aberto + referência em célula padrão 165 mm ± 5 mm) em `calib_v3`.
  */
 static void prv_planner_run_diag_calib_ir_xtalk(void) {
   const bool prev_viz = console_viz_is_enabled();
   console_viz_set_enabled(false);
   vTaskDelay(pdMS_TO_TICKS(60));
 
-  ESP_LOGI(TAG, "=== CALIB IR CROSSTALK 'k' (1s): mantenha sensores apontados "
-                "para espaco aberto (>220 mm) ===");
-  memset(&s_calib_tmp, 0, sizeof(s_calib_tmp));
+  ESP_LOGI(TAG, "=== CALIB IR APDS-9960 'k' ===");
+  ESP_LOGI(TAG, "Etapa 1: Crosstalk em campo aberto (>220 mm). Env 'g'=medir xtalk | 's'=pular p/ celula 165mm");
+  if (xSemaphoreTake(s_sup_mutex, portMAX_DELAY) == pdTRUE) {
+    s_sup.diag_step_key = '\0';
+    (void)xSemaphoreGive(s_sup_mutex);
+  }
+  char key = prv_diag_wait_key(30000U);
+  if (key == '\0') {
+    console_viz_set_enabled(prev_viz);
+    return;
+  }
 
-  const esp_err_t err = imu_auto_calib_measure_ir_crosstalk(&s_calib_tmp);
-  if (err == ESP_OK) {
-    (void)drv_apds9960_set_calib(s_calib_tmp.ir);
-    drv_apds9960_reset_filters();
-    ESP_LOGI(TAG,
-             "[CALIB-K] Salvo em calib_v2 NVS! p_crosstalk: FRONT=%.2f | "
-             "LEFT=%.2f | RIGHT=%.2f",
-             (double)s_calib_tmp.ir[IR_CH_FRONT].p_crosstalk,
-             (double)s_calib_tmp.ir[IR_CH_LEFT].p_crosstalk,
-             (double)s_calib_tmp.ir[IR_CH_RIGHT].p_crosstalk);
-  } else {
-    ESP_LOGE(TAG, "[CALIB-K] Falha ao medir/salvar crosstalk IR (%s)",
-             esp_err_to_name(err));
+  memset(&s_calib_tmp, 0, sizeof(s_calib_tmp));
+  if ((key == 'g') || (key == 'y')) {
+    const esp_err_t err = imu_auto_calib_measure_ir_crosstalk(&s_calib_tmp);
+    if (err == ESP_OK) {
+      (void)drv_apds9960_set_calib(s_calib_tmp.ir);
+      drv_apds9960_reset_filters();
+      ESP_LOGI(TAG,
+               "[CALIB-K] Crosstalk salvo em calib_v3 NVS! FRONT=%.2f LEFT=%.2f RIGHT=%.2f",
+               (double)s_calib_tmp.ir[IR_CH_FRONT].p_crosstalk,
+               (double)s_calib_tmp.ir[IR_CH_LEFT].p_crosstalk,
+               (double)s_calib_tmp.ir[IR_CH_RIGHT].p_crosstalk);
+    } else {
+      ESP_LOGE(TAG, "[CALIB-K] Falha ao medir crosstalk (%s)", esp_err_to_name(err));
+    }
+  }
+
+  if (xSemaphoreTake(s_sup_mutex, portMAX_DELAY) == pdTRUE) {
+    s_sup.diag_step_key = '\0';
+    (void)xSemaphoreGive(s_sup_mutex);
+  }
+  ESP_LOGI(TAG, "Etapa 2: Coloque o robo centralizado em celula X TUR (165 mm +/- 5 mm) e envie 'g' ('s'=encerrar)");
+  key = prv_diag_wait_key(45000U);
+  if ((key == 'g') || (key == 'y')) {
+    const esp_err_t ref_err = imu_auto_calib_calibrate_ir_cell_ref(&s_calib_tmp);
+    if (ref_err == ESP_OK) {
+      (void)drv_apds9960_set_calib(s_calib_tmp.ir);
+      drv_apds9960_reset_filters();
+      ESP_LOGI(TAG,
+               "[CALIB-K] Ganho em celula (165mm) salvo em calib_v3! alpha F=%.0f L=%.0f R=%.0f",
+               (double)s_calib_tmp.ir[IR_CH_FRONT].alpha,
+               (double)s_calib_tmp.ir[IR_CH_LEFT].alpha,
+               (double)s_calib_tmp.ir[IR_CH_RIGHT].alpha);
+    } else {
+      ESP_LOGE(TAG, "[CALIB-K] Falha ao calibrar referencia celular (%s)", esp_err_to_name(ref_err));
+    }
   }
 
   console_viz_set_enabled(prev_viz);
 }
 
 /**
- * @brief Comando UART0 `'z'`: apaga `calib_v2` na NVS e restaura os defaults do
- * CAD em RAM.
- *
- * @details
- * Útil em bancada e pista quando a calibração persistida em flash foi poluída
- * por testes com as rodas no ar ou após ajustes mecânicos no robô. O reset
- * executa:
- * 1. Pausa `console_viz` temporariamente para preservar os logs desta rotina;
- * 2. Remove a chave `calib_v2` da NVS (`storage_nvs_erase_calib()`) para evitar
- * carga no próximo boot;
- * 3. Preenche o buffer estático `s_calib_tmp` com os priors do Fusion 360 /
- * datasheet;
- * 4. Propaga o perfil padrão em RAM para IMU, APDS-9960 (limpando filtros
- * digitais), fatores de escala de encoders (`mm/tick`), modelo de atrito
- * (`mu_floor`) e pose inicial do estimador EKF no centro da célula `(0,0)`
- * voltado para Norte (`+90°`);
- * 5. Atualiza `calib_ok = false` e força publicação imediata de
- * `TOPIC_SYS_STATE`.
+ * @brief Comando UART0 `'z'`: apaga `calib_v3` (e legado `calib_v2`) na NVS e restaura os defaults em RAM.
  */
 static void prv_planner_run_diag_reset_calib(void) {
   const bool prev_viz = console_viz_is_enabled();
   console_viz_set_enabled(false);
   vTaskDelay(pdMS_TO_TICKS(60));
 
-  ESP_LOGW(TAG, "=== RESET CALIBRACAO ('z'): apagando calib_v2 NVS e "
-                "restaurando defaults CAD ===");
+  ESP_LOGW(TAG, "=== RESET CALIBRACAO ('z'): apagando calib_v3 NVS e "
+                "restaurando defaults N20 100:1 ===");
 
   /* Apaga primeiramente a flash para que reboots subsequentes recomecem do
-   * prior CAD limpo. */
+   * padrão limpo. */
   const esp_err_t erase_err = storage_nvs_erase_calib();
   if (erase_err != ESP_OK) {
     ESP_LOGW(TAG,
-             "[DIAG-Z] Aviso ao apagar calib_v2 NVS (%s) — restaurando "
+             "[DIAG-Z] Aviso ao apagar calib_v3 NVS (%s) — restaurando "
              "defaults em RAM.",
              esp_err_to_name(erase_err));
   }

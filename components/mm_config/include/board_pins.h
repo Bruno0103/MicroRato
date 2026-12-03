@@ -114,9 +114,9 @@ extern "C" {
 
 /**
  * @brief Canal A do encoder do motor esquerdo (entrada PCNT Unidade 0).
- * @note Fases A/B invertidas em software (A=GPIO13, B=GPIO14) para compensar a
- *       montagem mecânica espelhada do motor esquerdo N20 e garantir contagem
- *       positiva no sentido frontal (+X).
+ * @note Fases A/B invertidas na montagem espelhada (`GPIO13`/`GPIO14`), somadas à
+ *       inversão lógica configurável em `ENC_LEFT_DIR_SIGN` (`robot_params.h`) para
+ *       compensar a redução N20 100:1 e garantir contagem positiva no sentido frontal (+X).
  */
 #define PIN_ENC_L_A GPIO_NUM_13
 
@@ -130,8 +130,9 @@ extern "C" {
 
 /**
  * @brief Canal A do encoder do motor direito (entrada PCNT Unidade 1).
- * @note Validado em bancada: roda direita ligada a GPIO18/GPIO19, com contagem
- *       positiva no sentido frontal (+X).
+ * @note Validado em bancada em `GPIO18`/`GPIO19`, com compensação de sentido da
+ *       nova caixa de redução 100:1 aplicada logicamente via `ENC_RIGHT_DIR_SIGN`
+ *       (`robot_params.h`), mantendo contagem positiva no sentido frontal (+X).
  */
 #define PIN_ENC_R_A GPIO_NUM_18
 
@@ -145,9 +146,9 @@ extern "C" {
 /**
  * @brief Entrada AIN1 do driver (controle PWM motor esquerdo, sentido
  *        direto/freio).
- * @note Polaridade AIN1/AIN2 invertida em software (AIN1=GPIO25, AIN2=GPIO33)
- *       para compensar a montagem espelhada do motor esquerdo no chassi,
- *       garantindo movimento frontal (+X) para esforço `u_left > 0`.
+ * @note Polaridade base AIN1/AIN2 (`GPIO25`/`GPIO33`) combinada com o multiplicador
+ *       lógico `MOTOR_LEFT_DIR_SIGN` (`robot_params.h`) para a caixa N20 100:1,
+ *       garantindo avanço frontal (+X) quando o firmware comanda `u_left > 0`.
  */
 #define PIN_DRV_AIN1 GPIO_NUM_25
 
@@ -158,8 +159,9 @@ extern "C" {
 /**
  * @brief Entrada BIN1 do driver (controle PWM motor direito, sentido
  *        direto/freio).
- * @note Polaridade direta em software (BIN1=GPIO26, BIN2=GPIO32), garantindo
- *       movimento frontal (+X) do lado direito para esforço `u_right > 0`.
+ * @note Polaridade base BIN1/BIN2 (`GPIO26`/`GPIO32`) combinada com o multiplicador
+ *       lógico `MOTOR_RIGHT_DIR_SIGN` (`robot_params.h`) para a caixa N20 100:1,
+ *       garantindo avanço frontal (+X) quando o firmware comanda `u_right > 0`.
  */
 #define PIN_DRV_BIN1 GPIO_NUM_26
 

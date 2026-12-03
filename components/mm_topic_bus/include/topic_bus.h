@@ -127,6 +127,17 @@ esp_err_t topic_bus_pub_maze_summary(const msg_maze_summary_t *msg);
 /** @brief Lê o resumo mais recente do labirinto (`ESP_ERR_NOT_FOUND` se vazio). */
 esp_err_t topic_bus_peek_maze_summary(msg_maze_summary_t *out_msg);
 
+/**
+ * @brief Publica a verdade estrutural local da célula (`CELL_TRUTH`) via spinlock não-bloqueante.
+ * @note Segura para leitura em alta frequência (1 kHz) no Core 1 sem mutex nem alocação.
+ */
+esp_err_t topic_bus_pub_cell_truth(const msg_cell_truth_t *msg);
+
+/**
+ * @brief Lê a verdade estrutural local mais recente (`ESP_ERR_NOT_FOUND` se nunca publicada).
+ */
+esp_err_t topic_bus_peek_cell_truth(msg_cell_truth_t *out_msg);
+
 /* ============================================================================
  * Filas FIFO de Eventos e Comandos (xQueueSend / xQueueReceive)
  * ========================================================================== */

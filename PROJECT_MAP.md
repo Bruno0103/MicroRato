@@ -8,7 +8,7 @@
 
 - **Alvo de Hardware:** `esp32` — módulo `ESP32-WROVER-E` (16 MB Flash QIO @ 80 MHz, 8 MB PSRAM Quad @ 80 MHz, CPU Dual-Core Xtensa LX6 @ 240 MHz) sobre placa `Waveshare ESP32-DEV-KIT-XX`.
 - **Framework e Padrão:** `ESP-IDF v6.1.0` com C17 (`-std=gnu17`) e avisos rigorosos (`-Wall -Wextra`).
-- **Regulamento e Plataforma Eletromecânica:** Torneio **X TUR (UFU 2026)** — célula nominal `180,0 mm`, parede `15,0 × 60,0 mm`, vão livre nominal `165,0 mm`, tolerância construtiva `±30,0 mm`, robô `<= 160,0 mm` (`136,2 × 103,1 mm` em CAD Fusion 360), budgets `90 s` (6×6) / `240 s` (16×16) / teto total `600 s` (`10 min`), trem de força **2× N20 6 V 750 RPM** (`20,5 ± 0,3 : 1`, encoder `7 PPR` 4× `~574 CPR`, rodas `Ø65–68 mm` nominal `66,5 mm`, bitola `111,2 mm`), bateria **2S 18650** (`7,4–8,4 V`), driver **DRV8833** (`1,5 A RMS / 2,0 A` pico com limitador EMF `1,45 A`), zero comunicação sem fio (`CONFIG_BT_ENABLED=n`, sem Wi-Fi).
+- **Regulamento e Plataforma Eletromecânica:** Torneio **X TUR (UFU 2026)** — célula nominal `180,0 mm`, parede `15,0 × 60,0 mm`, vão livre nominal `165,0 mm`, tolerância construtiva `±5,0 mm` (`MAZE_CONSTRUCT_TOL_MM`), robô `<= 160,0 mm` (`136,2 × 103,1 mm` em CAD Fusion 360), budgets `90 s` (6×6) / `240 s` (16×16) / teto total `600 s` (`10 min`), trem de força **2× N20 7,2–8,4 VDC 150 RPM** (`100:1`, encoder `7 PPR` 4× `2800 CPR`, `0,07461283 mm/tick`, rodas `Ø65–68 mm` nominal `66,5 mm`, bitola `111,2 mm`), bateria **2S 18650** (`7,2–8,4 V`), driver **DRV8833** (`1,5 A RMS / 2,0 A` pico com limitador EMF `1,45 A`), zero comunicação sem fio (`CONFIG_BT_ENABLED=n`, sem Wi-Fi).
 
 ### Comandos Oficiais de Build e Análise (PowerShell)
 
@@ -23,7 +23,7 @@
 
 | Nome | Tipo | SubTipo | Offset | Tamanho | Uso |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `nvs` | `data` | `nvs` | `0x9000` | `0x20000` (128 KB) | Bloco `calib_blob_t` (`calib_v2`) e mapa `maze_map_t` (`maze_v1`) em namespace `"micromouse"` |
+| `nvs` | `data` | `nvs` | `0x9000` | `0x20000` (128 KB) | Bloco `calib_blob_t` (`calib_v3`) e mapa `maze_map_t` (`maze_v1`) em namespace `"micromouse"` |
 | `phy_init` | `data` | `phy` | auto | `0x1000` (4 KB) | Dados padrão de inicialização PHY |
 | `factory` | `app` | `factory` | `0x30000` | `4M` (4 MB) | Binário principal do firmware `MicroRato` |
 | `coredump` | `data` | `coredump` | auto | `64K` (64 KB) | Dump automático pós-falha em Flash |
@@ -37,33 +37,33 @@
 
 ### Métricas Reais de Memória (`idf.py size` / `esp_idf_size` — Build Aprovado)
 
-- **Total image size:** `384.000 bytes` (**0 erros**, **0 warnings** sob `-std=gnu17 -Wall -Wextra`).
-- **DRAM Estática:** `81.934 / 180.736 bytes` (**`45,33%`**, `98.802 bytes` livres) — `.bss`: `69.144 B` (`38,26%`), `.data`: `12.790 B` (`7,08%`). Meta `< 55%` atendida.
+- **Total image size:** `429.232 bytes` (`MicroRato.bin = 0x68d20`, 90% livre em `factory` — **0 erros**, **0 warnings** sob `-std=gnu17 -Wall -Wextra`).
+- **DRAM Estática:** `85.950 / 180.736 bytes` (**`47,56%`**, `94.786 bytes` livres) — `.bss`: `73.128 B` (`40,46%`), `.data`: `12.822 B` (`7,09%`). Meta `< 55%` atendida.
 - **IRAM:** `57.815 / 131.072 bytes` (**`44,11%`**, `73.257 bytes` livres) — `.text`: `56.787 B` (`43,33%`), `.vectors`: `1.028 B` (`0,78%`). Meta `< 50%` atendida.
-- **Flash Code (`.text`):** `229.623 bytes` | **Flash Data:** `83.732 bytes` (`.rodata`: `83.460 B`, `.appdesc`: `256 B`, `.tdata`: `16 B`).
-- **SPI DRAM (PSRAM `.ext_ram.bss`):** `50.736 bytes` (`libmm_maze_solver.a`: `23.064 B`, `libmm_supervisor.a`: `19.480 B`, `libmm_console_viz.a`: `8.192 B`).
+- **Flash Code (`.text`):** `270.879 bytes` | **Flash Data:** `87.676 bytes` (`.rodata`: `87.404 B`, `.appdesc`: `256 B`, `.tdata`: `16 B`).
+- **SPI DRAM (PSRAM `.ext_ram.bss`):** `58.928 bytes` (`libmm_supervisor.a`: `27.672 B`, `libmm_maze_solver.a`: `23.064 B`, `libmm_console_viz.a`: `8.192 B`).
 - **RTC SLOW:** `64 / 8.192 bytes` (`0,78%`).
 
 #### Consumo por Componente `mm_*` (`esp_idf_size --archives --format csv`)
 
 | Arquivo | Total (B) | DRAM (B) | IRAM (B) | Flash Code (B) | Flash Data (B) | SPI DRAM (B) |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `libmm_supervisor.a` | 44.693 | 11.125 | 0 | 14.028 | 60 | 19.480 |
-| `libmm_maze_solver.a` | 28.435 | 98 | 0 | 5.265 | 8 | 23.064 |
-| `libmm_kinematics.a` | 26.505 | 7.608 | 0 | 18.837 | 60 | 0 |
-| `libmm_topic_bus.a` | 23.301 | 20.209 | 0 | 3.092 | 0 | 0 |
-| `libmm_console_viz.a` | 21.596 | 4.809 | 0 | 8.595 | 0 | 8.192 |
-| `libmm_maze_map.a` | 11.390 | 4.234 | 0 | 7.132 | 24 | 0 |
-| `libmm_trajectory.a` | 9.944 | 0 | 0 | 9.896 | 48 | 0 |
-| `libmm_drv_motors.a` | 9.532 | 4.067 | 0 | 5.090 | 375 | 0 |
+| `libmm_kinematics.a` | 59.046 | 11.286 | 0 | 47.604 | 156 | 0 |
+| `libmm_supervisor.a` | 55.057 | 11.297 | 0 | 15.992 | 96 | 27.672 |
+| `libmm_maze_solver.a` | 28.174 | 98 | 0 | 5.004 | 8 | 23.064 |
+| `libmm_topic_bus.a` | 23.580 | 20.290 | 0 | 3.290 | 0 | 0 |
+| `libmm_console_viz.a` | 21.968 | 4.809 | 0 | 8.967 | 0 | 8.192 |
+| `libmm_maze_map.a` | 12.393 | 4.234 | 0 | 8.135 | 24 | 0 |
+| `libmm_drv_motors.a` | 9.627 | 4.067 | 0 | 5.185 | 375 | 0 |
+| `libmm_motion_ctrl.a` | 9.423 | 221 | 0 | 9.178 | 24 | 0 |
 | `libmm_drv_apds9960.a` | 9.256 | 4.521 | 0 | 4.622 | 113 | 0 |
-| `libmm_motion_ctrl.a` | 7.480 | 197 | 0 | 7.259 | 24 | 0 |
-| `libmm_hmi.a` | 7.272 | 3.817 | 138 | 3.195 | 122 | 0 |
+| `libmm_hmi.a` | 7.308 | 3.817 | 138 | 3.231 | 122 | 0 |
 | `libmm_drv_lsm6ds3.a` | 6.742 | 4.225 | 29 | 2.409 | 79 | 0 |
+| `libmm_ml_adaptive.a` | 5.460 | 152 | 0 | 5.176 | 132 | 0 |
+| `libmm_trajectory.a` | 4.454 | 0 | 0 | 4.406 | 48 | 0 |
 | `libmm_hal_i2c.a` | 3.738 | 200 | 0 | 3.342 | 196 | 0 |
-| `libmm_ml_adaptive.a` | 3.624 | 152 | 0 | 3.340 | 132 | 0 |
-| `libmm_storage.a` | 1.820 | 261 | 0 | 1.559 | 0 | 0 |
-| `libmain.a` | 1.465 | 0 | 0 | 1.465 | 0 | 0 |
+| `libmm_storage.a` | 2.188 | 305 | 0 | 1.883 | 0 | 0 |
+| `libmain.a` | 1.441 | 0 | 0 | 1.441 | 0 | 0 |
 
 ---
 
@@ -81,7 +81,7 @@ Fluxo estritamente acíclico em 4 camadas (`mm_config` na base, `mm_supervisor`/
 | `mm_drv_lsm6ds3` | Static lib | `mm_hal_i2c`, `mm_drv_apds9960`, `mm_topic_bus`, `mm_config`, `esp_timer`, `freertos`, `log` | — |
 | `mm_drv_motors` | Static lib | `esp_driver_mcpwm`, `esp_driver_pcnt`, `esp_driver_gpio`, `esp_timer`, `freertos`, `log`, `mm_config`, `mm_topic_bus` | — |
 | `mm_hmi` | Static lib | `esp_driver_rmt`, `esp_driver_gpio`, `esp_timer`, `freertos`, `log`, `mm_config`, `mm_topic_bus` | — |
-| `mm_kinematics` | Static lib | `freertos`, `esp_timer`, `log`, `mm_config`, `mm_topic_bus`, `mm_storage`, `mm_drv_motors` | — |
+| `mm_kinematics` | Static lib | `freertos`, `esp_timer`, `log`, `mm_config`, `mm_topic_bus`, `mm_storage`, `mm_drv_motors`, `mm_ml_adaptive` | — |
 | `mm_ml_adaptive` | Static lib | `log`, `mm_config`, `mm_topic_bus` | `freertos` |
 | `mm_motion_ctrl` | Static lib | `freertos`, `esp_timer`, `log`, `mm_config`, `mm_topic_bus`, `mm_drv_motors`, `mm_ml_adaptive`, `mm_kinematics` | — |
 | `mm_maze_map` | Static lib | `freertos`, `esp_timer`, `log`, `mm_config`, `mm_topic_bus` | — |
@@ -128,6 +128,7 @@ Todas as filas são criadas estaticamente em DRAM BSS via `xQueueCreateStatic()`
 | `IR_DIST` | `msg_ir_dist_t` (`union front/left/right`) | Mailbox 1 + spinlock/mutex split | `TOPIC_BIT_IR_DIST` (`1<<2`) | `drv_apds9960_read_front` (I2C0) + `task_i2c1_ir_sides` (I2C1) | `task_state_est`, `task_motion_ctrl`, `task_mapper`, `task_supervisor` (aceno), `imu_auto_calib_run` |
 | `ROBOT_POSE` | `msg_robot_pose_t` | Mailbox 1 (`Overwrite`/`Peek`) | `TOPIC_BIT_ROBOT_POSE` (`1<<3`) | `task_state_est` (`state_estimator`) | `task_motion_ctrl`, `task_mapper`, `task_nav_planner`, `task_supervisor`, `task_console_viz`, `drv_apds9960` (gate) |
 | `MOTOR_TELEM` | `msg_motor_telem_t` | Mailbox 1 (`Overwrite`/`Peek`) | `TOPIC_BIT_MOTOR_TELEM` (`1<<4`) | `task_motion_ctrl` | `task_console_viz` |
+| `CELL_TRUTH` | `msg_cell_truth_t` | Mailbox 1 + spinlock | Direct Peek/Pub | `task_mapper` (`maze_map`) | `task_state_est` |
 | `SYSTEM_STATE` | `msg_system_state_t` | Mailbox 1 (`Overwrite`/`Peek`) | `TOPIC_BIT_SYSTEM_STATE` (`1<<5`) | `task_supervisor`, `supervisor_*` | `task_hmi_led_btn`, `task_motion_ctrl`, `task_state_est`, `task_mapper`, `task_console_viz` |
 | `NAV_STATUS` | `msg_nav_status_t` | Mailbox 1 (`Overwrite`/`Peek`) | `TOPIC_BIT_NAV_STATUS` (`1<<6`) | `task_nav_planner` / `supervisor` | `task_console_viz` |
 | `MAZE_SUMMARY` | `msg_maze_summary_t` | Mailbox 1 (auto em `release_write(true)`) | `TOPIC_BIT_MAZE_SUMMARY` (`1<<7`) | `topic_bus_maze_release_write(true)` | `task_console_viz` |
@@ -171,7 +172,7 @@ Todas as filas são criadas estaticamente em DRAM BSS via `xQueueCreateStatic()`
   - **Responsabilidade:** Sequência ordenada de boot e partida determinística das tasks no Core 1 (tempo real) e Core 0 (supervisão/IHM/viz).
   - **Símbolos:** `void app_main(void)` (e `prv_restore_maze_or_reset_default()` operando direto sobre o ponteiro BSS do `topic_bus`).
   - **Memória:** Sem buffers grandes na stack; verifica `esp_psram_is_initialized()` / `esp_psram_get_size()`.
-  - **Invariante:** Inicializa `drv_drv8833_init()` (`nSLEEP=LOW`) antes dos demais periféricos; se hardware crítico falhar, aciona `supervisor_trigger_fault(SUP_FAULT_BOOT_HW)` sem reboot loop.
+  - **Invariante:** Inicializa `drv_drv8833_init()` (`nSLEEP=LOW`) antes dos demais periféricos; falhas não críticas de sensores (IMU/APDS-9960) permitem boot degradado em `STATE_IDLE`, mantendo `SUP_FAULT_BOOT_HW` apenas para falhas fatais de barramento/armazenamento/motor.
 
 ---
 
@@ -179,10 +180,10 @@ Todas as filas são criadas estaticamente em DRAM BSS via `xQueueCreateStatic()`
 
 - **`components/mm_config/CMakeLists.txt`**: Interface library (`INCLUDE_DIRS "include"`, `REQUIRES esp_driver_gpio`).
 - **`components/mm_config/include/board_pins.h`**: Definições físicas de todos os GPIOs (`PIN_BTN_BOOT=0`, `PIN_RGB_WS2812=27`, `PIN_I2C0_SDA=21`, `PIN_I2C0_SCL=22`, `PIN_I2C1_SCL=23`, `PIN_I2C1_SDA_LEFT=5`, `PIN_I2C1_SDA_RIGHT=15`, `PIN_ENC_L_A/B=13/14`, `PIN_ENC_R_A/B=18/19`, `PIN_DRV_AIN1/2=25/33`, `PIN_DRV_BIN1/2=26/32`, `PIN_DRV_NSLEEP=4`, `PIN_BAT_ADC_OPT=35`, `PIN_DRV_NFAULT_OPT=36`), frequências `I2C0/1_FREQ_HZ=400000U`, endereços `I2C_ADDR_APDS9960=0x39U`, `I2C_ADDR_LSM6DS3_LOW/HIGH=0x6AU/0x6BU` e documentação de pinos proibidos (`GPIO6..11`, `16..17`, `12`).
-- **`components/mm_config/include/robot_params.h`**: Parâmetros X TUR (`MAZE_MAX_SIZE=16U`, `MAZE_CELL_SIZE_MM=180.0f`, `MAZE_WALL_THICKNESS_MM=15.0f`, `MAZE_WALL_HEIGHT_MM=60.0f`, `MAZE_FREE_GAP_NOMINAL_MM=165.0f`, `MAZE_CONSTRUCT_TOL_MM=30.0f`), geometria Fusion 360 (`ROBOT_WIDTH_MM=136.2f`, `ROBOT_LENGTH_MM=103.1f`, `ROBOT_FRONT_EXTENT_MM=68.5f`, `ROBOT_REAR_EXTENT_MM=34.6f`, `ROBOT_ENVELOPE_OFFSET_X_MM=16.95f`, `ROBOT_PIVOT_RADIUS_MM=77.3f`, `ROBOT_TIRE_HALF_LEN_MM=34.5f`, `ROBOT_LAT_CLEARANCE_NOM_MM=14.4f`, gate `ROBOT_CAN_DIAG_45(gap)`), offsets IR (`L_FRONT_MM=68.0f`, `L_SIDE_MM=50.1f`, `W_SIDE_MM=36.0f`, `SENSOR_IR_Z_GROUND_MM=25.3f`, `SENSOR_IR_MIN_VALID_MM=6.0f`), prior CAD 3D IMU (`IMU_LEVER_X/Y/Z_CAD_M = +0.0325 / -0.0319 / -0.0157 m`), trem de força (`N20_GEAR_RATIO=20.5f ± 0.3f`, `ENCODER_CPR_WHEEL=574.0f`, `WHEEL_DIAMETER_MM_DEFAULT=66.5f`, `TRACK_WIDTH_MM_DEFAULT=111.2f`, `MOTOR_NOMINAL_V=6.0f`, `BATTERY_MAX_V=8.4f`, `MOTOR_RA_OHM=3.75f`, `MOTOR_NO_LOAD_RPM_6V=750.0f`, `MOTOR_KE_V_PER_MM_S`, `DRV8833_MAX_SAFE_CURRENT_A=1.45f`, `MOTOR_PWM_MAX_DUTY=0.85f`), limites `EXPLORE_*` (`400 mm/s`, `220 mm/s` curva) e `FAST_*` (`1350 mm/s`, `450 mm/s` 90°), PID (`KP_VEL_LIN_INIT=0.00045f`, `KP_OMEGA_INIT=0.030f`, `FRONT_STOP_DIST_MM=24.0f`), RLS/stall (`RLS_KV_INIT=0.00032f`, `STALL_PWM_MIN=0.35f`, `STALL_VEL_MAX_MM_S=20.0f`, `STALL_TIMEOUT_MS=220U`) e tempos IHM/budgets (`TUR_ROUND_LIMIT_MS=600000U`).
+- **`components/mm_config/include/robot_params.h`**: Parâmetros X TUR (`MAZE_MAX_SIZE=16U`, `MAZE_CELL_SIZE_MM=180.0f`, `MAZE_WALL_THICKNESS_MM=15.0f`, `MAZE_WALL_HEIGHT_MM=60.0f`, `MAZE_FREE_GAP_NOMINAL_MM=165.0f`, `MAZE_CONSTRUCT_TOL_MM=5.0f`, `MAZE_GAP_MIN/MAX_VALID_MM`), geometria Fusion 360 (`ROBOT_WIDTH_MM=136.2f`, `ROBOT_LENGTH_MM=103.1f`, `ROBOT_FRONT_EXTENT_MM=68.5f`, `ROBOT_REAR_EXTENT_MM=34.6f`, `ROBOT_ENVELOPE_OFFSET_X_MM=16.95f`, `ROBOT_PIVOT_RADIUS_MM=77.3f`, `ROBOT_TIRE_HALF_LEN_MM=34.5f`, `ROBOT_LAT_CLEARANCE_NOM_MM=14.4f`), calibração sem viés CAD fixo (`IMU_LEVER_X/Y/Z_CAD_M = 0.0f`, `CALIB_WHEEL_LONG_CELLS=16U`, `CALIB_WHEEL_LONG_DIST_MM=2880.0f`), trem de força N20 (`N20_GEAR_RATIO=100.0f`, `ENCODER_CPR_WHEEL=2800.0f`, `TICKS_PER_CELL_DEFAULT`, `MOTOR_REVS_PER_CELL_DEFAULT`, `WHEEL_DIAMETER_MM_DEFAULT=66.5f`, `TRACK_WIDTH_MM_DEFAULT=111.2f`, `MOTOR_NOMINAL_V=7.4f`, `BATTERY_MAX_V=8.4f`, `MOTOR_NO_LOAD_RPM=150.0f`, `MOTOR_PWM_MAX_DUTY=0.95f`, polaridade `MOTOR_*_DIR_SIGN=-1.0f` e `ENC_*_DIR_SIGN=-1`), variação/suavidade de curvas 90° (`EXPLORE_V_TURN_MM_S=140.0f`, `FAST_V_TURN_90_MM_S=200.0f`, `TURN_APPROACH_SLOW_DIST_MM=90.0f`, `EXPLORE/FAST_PIVOT_OMEGA_MAX_RAD_S=2.20/2.80`, `PIVOT_JERK_MAX_RAD_S3=85.0f`, `PIVOT_PID_KP/KI/KD_SCALE=0.72/0.45/1.15`), RLS/anti-tremor (`RLS_KV_INIT=0.00190f`, `SLIP_RESIDUAL_THRESH_MM_S=95.0f`, `MOTION_POST_TURN_SETTLE_MS=60U`, `IMU_BIAS_WZ_MAX_ABS_RAD_S=0.035f`) e budgets IHM (`TUR_ROUND_LIMIT_MS=600000U`).
 - **`components/mm_config/include/calib_types.h`**:
-  - Macros `CALIB_BLOB_MAGIC` (`0x4D4D4342UL`), `CALIB_BLOB_VERSION` (`2U`), `CALIB_IR_IDX_FRONT/LEFT/RIGHT` (`0/1/2`).
-  - Structs `calib_ir_curve_t` (`alpha`, `beta`, `c_offset`, `d0_mm`, `k_amb`, `p_crosstalk`) e `calib_blob_t` (`magic`, `version`, `R_imu_to_body[3][3]`, `gyro_bias[3]`, `r_imu_m[3]`, `g_local`, `ir[3]`, `wheel_diam_mm`, `gear_ratio_eff`, `mm_per_count_left`, `mm_per_count_right`, `track_width_mm`, `mu_floor`, `crc32`).
+  - Macros `CALIB_BLOB_MAGIC` (`0x4D4D4342UL`), `CALIB_BLOB_VERSION` (`3U`), `CALIB_FLAG_*`, `CALIB_IR_IDX_FRONT/LEFT/RIGHT` (`0/1/2`).
+  - Structs `calib_ir_curve_t` (`alpha`, `beta`, `c_offset`, `d0_mm`, `k_amb`, `p_crosstalk`) e `calib_blob_t` (`magic`, `version`, `R_imu_to_body[3][3]`, `yaw_axis_chip[3]`, `g_body[3]`, `gyro_bias[3]`, `gyro_yaw_scale`, `r_imu_m[3]`, `g_local`, `ir[3]`, `wheel_diam_mm`, `gear_ratio_eff`, `mm_per_count_left`, `mm_per_count_right`, `ticks_per_cell_left`, `ticks_per_cell_right`, `motor_revs_per_cell`, `track_width_mm`, `mu_floor`, `calib_flags`, `crc32`).
   - **Invariante:** `crc32` DEVE permanecer como último campo (`offsetof(calib_blob_t, crc32)`); zerar padding com `memset` antes de salvar.
 - **`components/mm_config/include/maze_types.h`**:
   - Enum `maze_dir_t` (`DIR_NORTH=0`, `DIR_EAST=1`, `DIR_SOUTH=2`, `DIR_WEST=3`), `maze_handedness_t` (`HANDEDNESS_UNKNOWN/RIGHT/LEFT`), `maze_goal_mode_t` (`GOAL_MODE_CENTER`, `GOAL_MODE_OPPOSITE_CORNER`, `GOAL_MODE_AUTO_2X2`).
@@ -198,7 +199,7 @@ Todas as filas são criadas estaticamente em DRAM BSS via `xQueueCreateStatic()`
 ### 6.3 `components/mm_topic_bus/` (Barramento Pub/Sub e Mapa Central)
 
 - **`components/mm_topic_bus/CMakeLists.txt`**: `SRCS "src/topic_bus.c"`, `REQUIRES freertos esp_timer mm_config`, `-std=gnu17`.
-- **`components/mm_topic_bus/include/topic_types.h`**: Define as structs POD de todos os tópicos: `msg_odom_raw_t`, `msg_imu_raw_t`, `ir_channel_t` (`IR_CH_FRONT/LEFT/RIGHT/COUNT`), `ir_sample_t`, `msg_ir_dist_t`, `msg_robot_pose_t`, `msg_motor_telem_t`, `msg_system_state_t`, `msg_hmi_event_t`, `msg_cell_event_t`, `msg_nav_status_t`, `msg_maze_summary_t`.
+- **`components/mm_topic_bus/include/topic_types.h`**: Define as structs POD de todos os tópicos (`msg_odom_raw_t`, `msg_imu_raw_t`, `ir_sample_t`, `msg_ir_dist_t`, `msg_robot_pose_t` com `sensor_health_mask`, `turn_gating_active` e `vib_level`, `msg_motor_telem_t` com `turn_gating_active`, `msg_system_state_t` com `sensor_health_mask`, `msg_hmi_event_t`, `msg_cell_event_t`, `msg_nav_status_t`, `msg_maze_summary_t`, `msg_cell_truth_t`) e flags `SENSOR_HEALTH_*`.
 - **`components/mm_topic_bus/include/topic_bus.h`**:
   - Capacidades `TOPIC_BUS_HMI_EVENT_LEN=16U`, `TOPIC_BUS_CELL_EVENT_LEN=16U`, `TOPIC_BUS_TRAJECTORY_CMD_LEN=32U`; bits `TOPIC_BIT_*` (`0..11`, `TOPIC_BIT_ALL=0x0FFFUL`); callback `topic_bus_viz_cb_t`.
   - Funções públicas (34 assinaturas exatas em `topic_bus.h`):
@@ -219,7 +220,7 @@ Todas as filas são criadas estaticamente em DRAM BSS via `xQueueCreateStatic()`
 - **`components/mm_storage/CMakeLists.txt`**: `SRCS "src/storage_nvs.c"`, `REQUIRES nvs_flash esp_rom mm_config log`, `PRIV_REQUIRES freertos heap`, `-std=gnu17`.
 - **`components/mm_storage/include/storage_nvs.h`**: Declara `esp_err_t storage_nvs_init(void)`, `esp_err_t storage_nvs_save_calib(const calib_blob_t *calib)`, `esp_err_t storage_nvs_load_calib(calib_blob_t *out_calib)`, `esp_err_t storage_nvs_save_maze(const maze_map_t *maze)`, `esp_err_t storage_nvs_load_maze(maze_map_t *out_maze)`, `esp_err_t storage_nvs_erase_calib(void)`, `esp_err_t storage_nvs_erase_maze(void)`.
 - **`components/mm_storage/src/storage_nvs.c`**:
-  - **Responsabilidade:** Persistência em Flash NVS (namespace `"micromouse"`, chaves `"calib_v2"` e `"maze_v1"`) validada por `esp_rom_crc32_le(0U, ...)`.
+  - **Responsabilidade:** Persistência em Flash NVS (namespace `"micromouse"`, chaves `"calib_v3"` e `"maze_v1"`) validada por `esp_rom_crc32_le(0U, ...)`; `storage_nvs_erase_calib()` limpa `"calib_v3"` e legado `"calib_v2"`.
   - **Memória:** `s_calib_io_buf` estático em DRAM (`sizeof(calib_blob_t)`); para `maze_map_t` (~15 KB), usa alocação transitória em DRAM interna via `heap_caps_malloc(..., MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)` sob `s_nvs_mutex` com `heap_caps_free()` imediato (seguro durante escrita SPI Flash). `libmm_storage.a` usa `261 B` DRAM estática.
   - **Invariante:** Se partição NVS estiver sem páginas livres/versão antiga no boot, apaga e reinicializa automaticamente.
 
@@ -270,11 +271,11 @@ Todas as filas são criadas estaticamente em DRAM BSS via `xQueueCreateStatic()`
 - **`components/mm_drv_motors/CMakeLists.txt`**: `SRCS "src/drv_drv8833.c" "src/drv_encoder_pcnt.c"`, `REQUIRES esp_driver_mcpwm esp_driver_pcnt esp_driver_gpio esp_timer freertos log mm_config mm_topic_bus`, `-std=gnu17 -Wall -Wextra`.
 - **`components/mm_drv_motors/include/drv_drv8833.h`**: Declara `esp_err_t drv_drv8833_init(void)`, `esp_err_t drv_drv8833_enable(bool enable)`, `esp_err_t drv_drv8833_set_motors(float u_left, float u_right)`, `esp_err_t drv_drv8833_brake_all(void)`, `bool drv_drv8833_is_enabled(void)`, `bool drv_drv8833_is_nfault_low(void)`.
 - **`components/mm_drv_motors/src/drv_drv8833.c`**:
-  - **Responsabilidade:** MCPWM Grupo 0 (`20 MHz`, `800 ticks` = `25 kHz` exatos, `update_cmp_on_tez=1`), 4 geradores (`AIN1=25, AIN2=33` [espelhado], `BIN1=26, BIN2=32`) em **Slow Decay (Brake)** e saturação em `±MOTOR_PWM_MAX_DUTY` (`0,85`).
+  - **Responsabilidade:** MCPWM Grupo 0 (`20 MHz`, `800 ticks` = `25 kHz` exatos, `update_cmp_on_tez=1`), 4 geradores (`AIN1=25, AIN2=33`, `BIN1=26, BIN2=32`) em **Slow Decay (Brake)**, compensação de sentido `MOTOR_LEFT_DIR_SIGN` / `MOTOR_RIGHT_DIR_SIGN` (`-1.0f` p/ caixa 100:1) e saturação em `±MOTOR_PWM_MAX_DUTY` (`0,95`).
   - **Invariante:** Força `PIN_DRV_NSLEEP (GPIO4)` em **LOW** antes de configurar MCPWM; `NaN`/`Inf` saturam em freio seguro `0.0f`.
 - **`components/mm_drv_motors/include/drv_encoder_pcnt.h`**: Declara `esp_err_t drv_encoder_pcnt_init(void)`, `esp_err_t drv_encoder_pcnt_set_wheel_params(float wheel_diam_mm)`, `esp_err_t drv_encoder_pcnt_set_scale(float mm_per_count_left, float mm_per_count_right)`, `void drv_encoder_pcnt_get_scale(float *out_left, float *out_right)`, `esp_err_t drv_encoder_pcnt_set_signs(int8_t left_sign, int8_t right_sign)`, `esp_err_t drv_encoder_pcnt_reset_counts(void)`, `esp_err_t drv_encoder_pcnt_sample(msg_odom_raw_t *out)`, `esp_err_t drv_encoder_pcnt_start_task(void)`.
 - **`components/mm_drv_motors/src/drv_encoder_pcnt.c`**:
-  - **Responsabilidade:** Decodificação em quadratura 4× por hardware via PCNT Units 0/1 (Esquerdo `GPIO13/14` invertido A/B p/ contagem `+` à frente, Direito `GPIO18/19`, `±30000`, `accum_count=1`, watch points registrados antes de `pcnt_unit_enable()`, filtro glitch `1000 ns`, pull-ups internos), escalas lineares independentes L/R e **ring buffer de janela deslizante de 8 amostras (`~8 ms`)** para velocidade anti-quantização (reduzindo degrau de velocidade de `~364 mm/s` para `~45,5 mm/s`), mantendo deltas de distância instantâneos (1 ms); cria `task_odom_pcnt` (Core 1, Prio 10, `1 kHz`).
+  - **Responsabilidade:** Decodificação em quadratura 4× por hardware via PCNT Units 0/1 (Esquerdo `GPIO13/14`, Direito `GPIO18/19`, sinais lógicos iniciais `ENC_LEFT/RIGHT_DIR_SIGN = -1` p/ caixa 100:1, `±30000`, `accum_count=1`, watch points registrados antes de `pcnt_unit_enable()`, filtro glitch `1000 ns`, pull-ups internos), escalas lineares independentes L/R e **ring buffer de janela deslizante de 8 amostras (`~8 ms`)** para velocidade anti-quantização, mantendo deltas de distância instantâneos (1 ms); cria `task_odom_pcnt` (Core 1, Prio 10, `1 kHz`).
   - **Tópicos:** Publica `ODOM_RAW` a `1000 Hz`.
   - **Memória:** Componente total usa 4.067 B DRAM (inclui stack de 3.584 B da `task_odom_pcnt`).
 
@@ -295,109 +296,75 @@ Todas as filas são criadas estaticamente em DRAM BSS via `xQueueCreateStatic()`
 
 ---
 
-### 6.10 `components/mm_kinematics/` (Autocalibração 3D e Estimador EKF/Espacial)
+### 6.10 `components/mm_kinematics/` (Álgebra 3D `imu_math`, Autocalibração e Estimador EKF/Espacial)
 
-- **`components/mm_kinematics/CMakeLists.txt`**: `SRCS "src/imu_auto_calib.c" "src/state_estimator.c"`, `REQUIRES freertos esp_timer log mm_config mm_topic_bus mm_storage mm_drv_motors`, `-std=gnu17 -Wall -Wextra`.
-- **`components/mm_kinematics/include/imu_auto_calib.h`**: Declara `void imu_auto_calib_init_defaults(calib_blob_t *out_calib)`, `esp_err_t imu_auto_calib_set_active(const calib_blob_t *calib)`, `esp_err_t imu_auto_calib_get_active(calib_blob_t *out_calib)`, `esp_err_t imu_auto_calib_load_or_defaults(calib_blob_t *out_calib)`, `esp_err_t imu_auto_calib_run(calib_blob_t *out_calib)`, `void imu_auto_calib_transform_imu(const msg_imu_raw_t *raw, float out_gyro_body[3], float out_accel_body[3])`, `float imu_auto_calib_eval_ir_mm(ir_channel_t ch, uint16_t raw_prox, uint16_t raw_amb)`, `esp_err_t imu_auto_calib_measure_ir_crosstalk(calib_blob_t *out_calib)`, `esp_err_t imu_auto_calib_apply_wheel_scale(float mm_per_count_l, float mm_per_count_r, float gear_ratio_eff, float wheel_diam_mm)`.
-- **`components/mm_kinematics/src/imu_auto_calib.c`**:
-  - **Responsabilidade:** Autocalibração em 4 fases (1: repouso `1,0 s` Welford `var < 1e-4` -> `gyro_bias`, `g_local`, `+z_b`; 2: pulso linear `±40 mm` com proteção frontal IR `45 mm`, saturação `±0,58` e gate de correlação normalizada `sum_a_enc2 >= 5,0` / `corr_gain >= 0,25` contra vibração no ar -> `+x_b` e `R_imu_to_body` em `SO(3)`; 3: giro in-place `±90°` (`w_lim=4,2 rad/s`, `±0,60`) -> OLS com regularização Tikhonov `lambda=2,0` em torno do prior CAD `r_imu_m` preservando `rz=-15,7 mm` + ajuste `track_width_mm`; 4: Gauss-Newton 5 iterações nas curvas IR preservando `p_crosstalk`/`wheel_diam_mm`/`gear_ratio_eff`/`mm_per_count_*` prévios + `storage_nvs_save_calib()`), além das rotinas `'k'` (`measure_ir_crosstalk`) e `'c'` (`apply_wheel_scale`).
+- **`components/mm_kinematics/CMakeLists.txt`**: `SRCS "src/imu_math.c" "src/imu_auto_calib.c" "src/state_estimator.c"`, `REQUIRES freertos esp_timer log mm_config mm_topic_bus mm_storage mm_drv_motors mm_ml_adaptive`, `-std=gnu17 -Wall -Wextra`.
+- **`components/mm_kinematics/include/imu_math.h` & `src/imu_math.c`**: Núcleo matemático C17 puro para descoberta 3D do eixo de guinada (`imu_math_solve_yaw_axis_3d` via Jacobi + correlação cruzada), construção `SO(3)` por Gram-Schmidt dupla (`imu_math_build_so3_from_axes`), OLS livre de viés CAD do braço de alavanca 3D (`imu_math_solve_lever_arm_3d`), metrologia longa de rodas com rejeição a derrapagem/tremor/desalinhamento (`imu_math_wheel_metrology_*`) e ajuste Huber Levenberg–Marquardt das curvas IR APDS-9960 (`imu_math_fit_ir_curve_lm`, `imu_math_calibrate_ir_gain_at_distance`).
+- **`components/mm_kinematics/include/imu_auto_calib.h` & `src/imu_auto_calib.c`**:
+  - **Responsabilidade:** Autocalibração 3D em orientação e posição arbitrárias sem prior CAD (1: captura estática; 2: giros in-place descobrindo `yaw_axis_chip[3]`; 3: pulso linear `±70 mm`, matriz `SO(3)` e OLS 3D do `r_imu_m`; 4: ajuste LM das curvas IR + persistência `calib_v3`), além de calibração óptica de célula (`imu_auto_calib_calibrate_ir_cell_ref`) e metrologia longa autônoma `2880 mm` (`imu_auto_calib_drive_wheel_metrology`, `imu_auto_calib_commit_wheel_metrology`).
   - **Tópicos:** Lê `IMU_RAW`, `ODOM_RAW`, `IR_DIST`; aciona `drv_drv8833_*` exclusivamente durante `STATE_CALIBRATING`.
-  - **Memória:** Componente soma `7.608 B` DRAM estática em `libmm_kinematics.a`.
-- **`components/mm_kinematics/include/state_estimator.h`**:
-  - Struct `state_est_spatial_metrics_t` (`s_total_mm`, `kinetic_integral_m2_s2`, `kinetic_residual_m2_s2`, `braking_dist_mm`, `measured_cell_len_mm`, `d_perp_front/left/right_mm`, `front/left/right_wall_present`, `slip_detected`, `a_cm_x/y_m_s2`, `alpha_z_rad_s2`).
-  - Funções (6 assinaturas exatas em `state_estimator.h`): `esp_err_t state_estimator_init(void)`, `esp_err_t state_estimator_start_task(void)`, `void state_estimator_reset_pose(float x_mm, float y_mm, float theta_rad)`, `void state_estimator_apply_pose_offset(float dx_mm, float dy_mm)`, `esp_err_t state_estimator_get_spatial_metrics(state_est_spatial_metrics_t *out_metrics)`, `bool state_estimator_is_slip_detected(void)`.
-- **`components/mm_kinematics/src/state_estimator.c`**:
-  - **Responsabilidade:** Tarefa `task_state_est` (Core 1, Prio 9, `1000 Hz`). Rotaciona `IMU_RAW`, calcula derivada vetorial 3D Savitzky-Golay 5 pontos `s_alpha_body[3]`, executa translação completa de corpo rígido 3D `a_CM = a_IMU - (alpha x r) - w x (w x r)` preservando `rz = -15,7 mm`, compensa geometria IR (`L_FRONT=68,0`, `L_SIDE=50,1`, `W_SIDE=36,0 mm`), executa **EKF 6-estados** com **acumulação anti-quantização em `ds/dθ`** (`ticks >= 4 || dt >= 8 ms`, `R_v=32^2`, `R_w=0,16^2`, forma de Joseph + inflação `25x` em slip) e **ZUPT estacionário** (`R_v=4,0`, `R_w=1e-4` quando `static_state && wheels_still`, zerando deriva em `STATE_IDLE`), mantém ring buffer espacial (`ds = 2,0 mm`, 128 bins) e zona central de `28,0 mm` para `CELL_EVENT`.
-  - **Tópicos:** Consome `IMU_RAW`, `ODOM_RAW`, `IR_DIST`, `SYSTEM_STATE`; publica `ROBOT_POSE` (`1 kHz`) e `CELL_EVENT`.
-  - **Memória:** Inclui buffers estáticos EKF/SG3D/spatial ring no total de `7.608 B` DRAM de `libmm_kinematics.a`; stack `6.144 B`.
+- **`components/mm_kinematics/include/state_estimator.h` & `src/state_estimator.c`**:
+  - **Responsabilidade:** Tarefa `task_state_est` (Core 1, Prio 9, `1000 Hz`). Monitora `SENSOR_HEALTH_*` contínuo, executa filtro anti-tremor `ml_heading_vib_step` com congelamento/ancoragem estrita de `b_wz` (`±0,035 rad/s`), aplica `turn_gating_active` (`+60 ms` pós-giro), funde verdade da pista `CELL_TRUTH` (`±5 mm`) e opera em modo degradado sem perda de referência quando faltam IMU, encoders (via `ml_rls_predict_vel_mm_s`), IR ou paredes.
+  - **Tópicos:** Consome `IMU_RAW`, `ODOM_RAW`, `IR_DIST`, `SYSTEM_STATE`, `CELL_TRUTH`; publica `ROBOT_POSE` (`1 kHz`) e `CELL_EVENT`.
 
 ---
 
-### 6.11 `components/mm_ml_adaptive/` (RLS 3×3, Fuzzy-PID e Atrito Online)
+### 6.11 `components/mm_ml_adaptive/` (RLS 3×3, Fuzzy-PID, Anti-Tremor e Atrito Online)
 
 - **`components/mm_ml_adaptive/CMakeLists.txt`**: `SRCS "src/ml_adaptive.c"`, `REQUIRES log mm_config mm_topic_bus`, `PRIV_REQUIRES freertos`, `-std=gnu17 -Wall -Wextra`.
-- **`components/mm_ml_adaptive/include/ml_adaptive.h`**:
-  - Tipos `ml_motor_side_t` (`ML_MOTOR_LEFT/RIGHT/COUNT`), `ml_rls_weights_t` (`ks`, `kv`, `ka`), `ml_fuzzy_gains_t` (`gamma_p`, `gamma_i`, `gamma_d`), `ml_adaptive_state_t`.
-  - Funções (9 assinaturas exatas em `ml_adaptive.h`): `esp_err_t ml_adaptive_init(float init_mu_floor)`, `void ml_adaptive_reset(float init_mu_floor)`, `float ml_rls_predict_ff(ml_motor_side_t side, float v_ref_mm_s, float a_ref_mm_s2)`, `void ml_fuzzy_pid_compute(float abs_e_lat_mm, float abs_de_lat_mm_s, float abs_v_mm_s, float v_max_mm_s, float abs_kappa_1_mm, ml_fuzzy_gains_t *out_gains)`, `void ml_adaptive_update_100hz(float v_left_mm_s, float v_right_mm_s, float u_left, float u_right, float a_lat_m_s2, float omega_rad_s, float g_local, bool slip_detected, float d_left_perp_mm, bool left_valid, float d_right_perp_mm, bool right_valid, float psi_rad, float dt_s)`, `void ml_adaptive_get_rls_kv(float *out_kv_left, float *out_kv_right)`, `float ml_adaptive_get_mu_floor(void)`, `void ml_adaptive_get_ir_scales(float out_scales[3])`, `esp_err_t ml_adaptive_get_snapshot(ml_adaptive_state_t *out_state)`.
-- **`components/mm_ml_adaptive/src/ml_adaptive.c`**:
-  - **Responsabilidade:** RLS 3×3 por motor calibrado para N20 6 V 750 RPM / `20,5:1` / `Ø66,5 mm` (`lambda=0.995`, `Kv` em `[0.00010, 0.00180]`, `Ka_init=0.000090`, saturação `MOTOR_PWM_MAX_DUTY - 0.03`), Fuzzy-PID Sugeno normalizado pela folga lateral real (`ROBOT_LAT_CLEARANCE_NOM_MM = 14,4 mm`, taxa `80 mm/s`), estimador `mu_floor` (`[0.35, 1.15]`) e escala lenta IR (`eta=0.002`).
-  - **Memória:** 152 B DRAM estática protegida por spinlock `s_ml_mux`.
+- **`components/mm_ml_adaptive/include/ml_adaptive.h` & `src/ml_adaptive.c`**:
+  - **Responsabilidade:** RLS 3×3 recalibrado para N20 `100:1 / 150 RPM` (`Kv` em `[0.00040, 0.00650]`, inclui predição direta `ml_rls_predict_vel_mm_s()` para fallback sem encoder), Fuzzy-PID Sugeno normalizado pela folga real, estimador `mu_floor`, adaptação lenta IR com trava de giro (`ml_adaptive_update_100hz_ex`) e filtro adaptativo LMS/biquad anti-tremor `ml_heading_vib_init/reset/step` com garantia de preservação da referência (`bias_freeze`).
 
 ---
 
-### 6.12 `components/mm_motion_ctrl/` (Controlador Unificado 1 kHz)
+### 6.12 `components/mm_motion_ctrl/` (Controlador Unificado 1 kHz — Pivôs Estritos 90°)
 
 - **`components/mm_motion_ctrl/CMakeLists.txt`**: `SRCS "src/motion_ctrl.c"`, `REQUIRES freertos esp_timer log mm_config mm_topic_bus mm_drv_motors mm_ml_adaptive mm_kinematics`, `-std=gnu17 -Wall -Wextra`.
-- **`components/mm_motion_ctrl/include/motion_ctrl.h`**: Declara `esp_err_t motion_ctrl_init(void)`, `esp_err_t motion_ctrl_start_task(void)`, `void motion_ctrl_abort(void)`, `void motion_ctrl_clear_stall(void)`, `bool motion_ctrl_is_idle(void)`, `bool motion_ctrl_is_stall_detected(void)`, `uint32_t motion_ctrl_get_last_done_seq(void)`.
-- **`components/mm_motion_ctrl/src/motion_ctrl.c`**:
-  - **Responsabilidade:** Tarefa `task_motion_ctrl` (Core 1, Prio 10, `1000 Hz`). Unifica `PROFILE_EXPLORE` e `PROFILE_FAST_RUN` consumindo `TRAJECTORY_CMD`; perfis `S-curve`/trapezoidal para todas as primitivas `SEG_*`, PID cascata + feedforward RLS + centralização Fuzzy-PID, trava frontal IR recalibrada (`8,5 mm` hard stop, `58,0 mm` engage, `31,45 mm` target no envelope), **micro-recuo pré-pivô** (`< 18 mm -> 24 mm`, máx. `20 mm`), **limitador preditivo de corrente DRV8833** (`prv_clamp_current_u`, `<= 1,45 A` @ `8,4 V`) antes do anti-windup, detecção de stall (`220 ms`) e parada absoluta em Slow Decay no `SEG_STOP_GOAL`.
+- **`components/mm_motion_ctrl/include/motion_ctrl.h` & `src/motion_ctrl.c`**:
+  - **Responsabilidade:** Tarefa `task_motion_ctrl` (Core 1, Prio 10, `1000 Hz`). Executa exclusivamente segmentos retos `SEG_STRAIGHT`, pivôs in-place `SEG_PIVOT` (`±90°` com S-curve angular de jerk limitado `85 rad/s³`, pouso linear sem overshoot, ganhos PID suavizados `0,72/0,45/1,15`, ancora longitudinal e janela `MOTION_POST_TURN_SETTLE_MS=60 ms`), `SEG_STOP_GOAL` e `SEG_RECOVERY_BACK`; reduz velocidade linear progressivamente nos `90 mm` pré-curva com S-curve na frenagem, aplica `omega_ctrl_rad_s` filtrado contra tremor, banda de centralização `±5 mm` com fallback em área aberta, limitador de corrente `DRV8833` (`1,45 A`) e detecção de stall segura sem encoder.
   - **Tópicos:** Consome `TRAJECTORY_CMD`, `SYSTEM_STATE`, `ROBOT_POSE`, `ODOM_RAW`, `IR_DIST`; publica `MOTOR_TELEM` (`1 kHz`).
-  - **Memória:** 197 B DRAM estática (`s_mc`); stack 5.120 B alocada na criação.
-  - **Invariante:** Em `STATE_CALIBRATING`, cede posse de `drv_drv8833` para `imu_auto_calib_run()`; em `STATE_GOAL_STOPPED`, retém freio Slow Decay (`drv_drv8833_brake_all()`).
 
 ---
 
-### 6.13 `components/mm_maze_map/` (Mapa Bayesiano, Quiralidade e Geometria Real)
+### 6.13 `components/mm_maze_map/` (Mapa Bayesiano ±5 mm, Área Aberta e `CELL_TRUTH`)
 
 - **`components/mm_maze_map/CMakeLists.txt`**: `SRCS "src/maze_map.c"`, `REQUIRES freertos esp_timer log mm_config mm_topic_bus`, `-std=gnu17 -Wall -Wextra`.
-- **`components/mm_maze_map/include/maze_map.h`**:
-  - Macros `MAZE_LOGODDS_MAX/BORDER/CONF_THRESH/OBS_EVENT/OBS_CONT`, `MAZE_DIM_ANOMALY_THRESH_MM` (`15.0f`).
-  - Tipos `maze_geom_obs_t`, `maze_pose_shift_cb_t`.
-  - Funções (10 assinaturas exatas em `maze_map.h`): `esp_err_t maze_map_reset(uint8_t size, maze_goal_mode_t goal_mode)`, `esp_err_t maze_map_set_goal_mode(maze_goal_mode_t mode)`, `esp_err_t maze_map_update_wall_bayes(maze_map_t *map, uint8_t x, uint8_t y, maze_dir_t dir, bool wall_observed, float llr_magnitude)`, `esp_err_t maze_map_resolve_handedness(maze_map_t *map, maze_dir_t opening_dir, float *out_pose_shift_x_mm)`, `esp_err_t maze_map_update_geometry(maze_map_t *map, uint8_t x, uint8_t y, const maze_geom_obs_t *obs)`, `bool maze_map_is_open_2x2(const maze_map_t *map, uint8_t base_x, uint8_t base_y)`, `bool maze_map_find_open_2x2(const maze_map_t *map, uint8_t *out_base_x, uint8_t *out_base_y)`, `esp_err_t maze_map_register_pose_shift_cb(maze_pose_shift_cb_t cb, void *user_ctx)`, `bool maze_map_consume_pending_pose_shift(float *out_dx_mm, float *out_dy_mm)`, `esp_err_t maze_map_start_task(void)`.
-- **`components/mm_maze_map/src/maze_map.c`**:
-  - **Responsabilidade:** Opera sobre `maze_map_t` central em BSS (`topic_bus`); atualiza log-odds simetricamente entre células vizinhas (`MAPPER_SIDE_TANG_MAX_MM=68,0 mm` para `L_SIDE=50,1 mm`); resolve quiralidade; mede `width_x/length_y/free_gap/center` (±30 mm), marca `CELL_FLAG_DIM_ANOMALY` e reduz `max_safe_v_mm_s` com piso `2,0 mm` na folga real (`min_gap - ROBOT_WIDTH_MM`); detecta e confirma sala aberta 2×2 para `GOAL_MODE_CENTER` e **`GOAL_MODE_AUTO_2X2`** em qualquer coordenada; roda `task_mapper` (Core 0, Prio 6, `100 Hz`).
-  - **Tópicos:** Consome `SYSTEM_STATE`, `CELL_EVENT`, `ROBOT_POSE`, `IR_DIST`; escreve no mapa central (`release_write(true)` -> `MAZE_SUMMARY`).
-  - **Memória:** 4.234 B DRAM estática (stack 4.096 B).
-  - **Invariante:** Só mapeia em `STATE_EXPLORING` e `STATE_RETURNING_HOME`; dispara callback `s_pose_shift_cb` **fora** do mutex do mapa.
+- **`components/mm_maze_map/include/maze_map.h` & `src/maze_map.c`**:
+  - **Responsabilidade:** Tolerância de parede `MAZE_DIM_ANOMALY_THRESH_MM = 5.0f`, rejeição estrita de amostras durante `turn_gating_active` (`MAPPER_MAX_HEADING_ERR_RAD = 0.16f`), confirmação automática de arestas percorridas na ausência de IR, resolução de quiralidade em campo aberto (`DIR_EAST`), proteção de `maze_map_find_open_2x2` contra falsos positivos no canto inicial e publicação da verdade da célula `TOPIC_CELL_TRUTH` (`msg_cell_truth_t`).
+  - **Tópicos:** Consome `SYSTEM_STATE`, `CELL_EVENT`, `ROBOT_POSE`, `IR_DIST`; escreve no mapa central (`MAZE_SUMMARY`) e publica `CELL_TRUTH`.
 
 ---
 
-### 6.14 `components/mm_maze_solver/` (Flood Fill, Dijkstra/A* e Otimalidade)
+### 6.14 `components/mm_maze_solver/` (Flood Fill, Dijkstra/A* com Pivôs 90° e Modo Aberto)
 
 - **`components/mm_maze_solver/CMakeLists.txt`**: `SRCS "src/maze_solver.c"`, `REQUIRES log mm_config mm_maze_map`, `PRIV_REQUIRES freertos`, `-std=gnu17 -Wall -Wextra`.
-- **`components/mm_maze_solver/include/maze_solver.h`**: Declara `esp_err_t solver_flood_fill(...)`, `esp_err_t solver_flood_fill_to_target(...)`, `esp_err_t solver_flood_fill_nearest_unvisited(const maze_map_t *map, uint8_t cur_x, uint8_t cur_y, maze_dir_t cur_dir, uint8_t *out_next_x, uint8_t *out_next_y, maze_dir_t *out_next_dir)`, `esp_err_t solver_dijkstra_weighted(...)`, `esp_err_t solver_check_optimality(...)`, `esp_err_t solver_return_explore_step(...)`.
-- **`components/mm_maze_solver/src/maze_solver.c`**:
-  - **Responsabilidade:** Flood Fill com fila circular `256` (incluindo `solver_flood_fill_nearest_unvisited()` com `seed_count` `uint16_t` para suportar todas as 256 células no modo `AUTO_2X2`); Dijkstra/A* em grafo `1024` estados `(x,y,dir)` com heurística dinâmica `SOLVER_A_STAR_MIN_STEP_MS` condicionada a `ROBOT_CAN_DIAG_45`, gate de diagonais `L-R-L-R` via `ROBOT_CAN_DIAG_45(min_gap)`, curvas limitadas por `free_gap` e meia-volta `180°`; `solver_check_optimality` e retorno inteligente `d_start + d_goal`.
-  - **Memória:** `98 B` em DRAM (mutex + `s_heap_size`) e **`23.064 B` em PSRAM (`EXT_RAM_BSS_ATTR`)** para os 12 buffers de busca (inclui `s_unvis_seeds[256][2]`). Zero structs grandes na stack.
+- **`components/mm_maze_solver/include/maze_solver.h` & `src/maze_solver.c`**:
+  - **Responsabilidade:** Custos de Dijkstra/A* calibrados para N20 `100:1 / 150 RPM` e pivôs estritos de `90°` (`SOLVER_TURN90_OVERHEAD_MS=680,0 ms`, `SOLVER_UTURN180_PENALTY_MS=1400,0 ms`, sem atalho diagonal, heurística A* estritamente admissível `377,84 ms`); Flood Fill otimista multi-semente e busca funcional mesmo em campo aberto ou com falhas parciais/totais de sensores.
+  - **Memória:** `98 B` em DRAM e **`23.064 B` em PSRAM (`EXT_RAM_BSS_ATTR`)**.
 
 ---
 
-### 6.15 `components/mm_trajectory/` (Clotoide, Diagonais e Forward–Backward Pass)
+### 6.15 `components/mm_trajectory/` (Planejador Retas + Pivôs 90° Estritos)
 
 - **`components/mm_trajectory/CMakeLists.txt`**: `SRCS "src/trajectory_planner.c"`, `REQUIRES log mm_config mm_maze_map mm_maze_solver`, `-std=gnu17 -Wall -Wextra`.
-- **`components/mm_trajectory/include/trajectory_planner.h`**:
-  - Macros `TRAJ_CLOTHOID_NOMINAL_MM` (`15.0f`), `TRAJ_CORNER_MARGIN_MM` (`10.0f`).
-  - Funções (2 assinaturas exatas em `trajectory_planner.h`): `esp_err_t trajectory_compile_path(const maze_map_t *map, const maze_path_t *path, motion_profile_mode_t mode, float mu_floor, uint32_t *seq_counter, motion_segment_t *out_segs, uint16_t max_segs, uint16_t *out_count)`, `esp_err_t trajectory_build_explore_step(const maze_map_t *map, uint8_t cur_x, uint8_t cur_y, maze_dir_t cur_dir, uint8_t next_x, uint8_t next_y, maze_dir_t next_dir, float cur_pose_x_mm, float cur_pose_y_mm, float cur_v_mm_s, bool allow_smooth_arc, bool stop_at_end, uint32_t *seq_counter, motion_segment_t *out_segs, uint16_t max_segs, uint16_t *out_count)`.
-- **`components/mm_trajectory/src/trajectory_planner.c`**:
-  - **Responsabilidade:** Compila `maze_path_t` + geometria real em `motion_segment_t` contínuos; aplica gate `ROBOT_CAN_DIAG_45` em diagonais 45°; em `prv_compute_safe_radius()` resolve as 3 restrições exatas (poste interno 45° `5,0 mm`, varredura externa do pneu `4,0 mm` com `ROBOT_TIRE_HALF_LEN_MM`, e limite intercelular) degradando automaticamente para `SEG_STRAIGHT` + `SEG_PIVOT` caso degenere; centra paradas/pivôs no envelope do chassi (`-ROBOT_ENVELOPE_OFFSET_X_MM = -16,95 mm`) em presença de parede frontal ou `SEG_STOP_GOAL` garantindo parada 100% dentro da zona objetivo (Regra 6.3 X TUR).
-  - **Memória:** `0 B` de DRAM estática (`9.896 B` Flash Code).
+- **`components/mm_trajectory/include/trajectory_planner.h` & `src/trajectory_planner.c`**:
+  - **Responsabilidade:** Gera exclusivamente trajetórias ortogonais compostas de `SEG_STRAIGHT`, `SEG_PIVOT` de `±90°` (meia-volta `180°` decomposta em dois pivôs consecutivos de `+90°`) e `SEG_STOP_GOAL`, reduzindo velocidades e rampas (`×0,72` desaceleração / `×0,80` aceleração) na entrada e saída de curvas de `90°`, com passe Forward–Backward e proteção contra envelope do chassi em paredes frontais.
 
 ---
 
 ### 6.16 `components/mm_console_viz/` (Visualizador ANSI VT100)
 
 - **`components/mm_console_viz/CMakeLists.txt`**: `SRCS "src/console_viz.c"`, `REQUIRES freertos esp_timer log mm_config mm_topic_bus`, `-std=gnu17 -Wall -Wextra`.
-- **`components/mm_console_viz/include/console_viz.h`**: Declara `esp_err_t console_viz_init(void)`, `esp_err_t console_viz_start_task(void)`, `esp_err_t console_viz_set_highlight_path(const maze_path_t *path)`, `void console_viz_clear_highlight_path(void)`, `void console_viz_set_enabled(bool enabled)`, `bool console_viz_is_enabled(void)`, `void console_viz_force_refresh(void)`.
-- **`components/mm_console_viz/src/console_viz.c`**:
-  - **Responsabilidade:** Tarefa `task_console_viz` (Core 0, Prio 2, `<= 10 Hz` via listener no `topic_bus`). Renderiza cabeçalho (incluindo `"CENTRO (2x2)"`, `"QUINA OPOSTA"` e `"AUTO (2x2)"`), grade `N×N` (`VIZ_STYLE_CELL_GOAL_CTR/CRN/AUTO`) e legenda com escrita única `fwrite()`.
-  - **Tópicos:** Lê `SYSTEM_STATE`, `MAZE_SUMMARY`, `ROBOT_POSE`, `NAV_STATUS`, `MOTOR_TELEM` e `topic_bus_maze_acquire_read/release_read`.
-  - **Memória:** `4.809 B` DRAM (stack `4.096 B` + lookup `256 B` + mutex) e **`8.192 B` em PSRAM (`EXT_RAM_BSS_ATTR` para `s_viz_buf`)**.
-  - **Invariante:** Libera `topic_bus_maze_release_read()` ANTES do `fwrite()`; emite `\033[2J\033[H` na troca de tamanho/modo e `\033[H` incrementalmente.
+- **`components/mm_console_viz/include/console_viz.h` & `src/console_viz.c`**:
+  - **Responsabilidade:** Renderiza grade, legenda (`=Anom>5mm `) e sinalização de operação degradada (`[NO-IMU]`, `[NO-ENC]`, `[NO-IR]`, `[OPEN]`) em cabeçalho VT100 usando buffer em PSRAM (`EXT_RAM_BSS_ATTR`).
 
 ---
 
-### 6.17 `components/mm_supervisor/` (FSM 50 Hz e Planejador Tático)
+### 6.17 `components/mm_supervisor/` (FSM 50 Hz, Diagnósticos e Navegação sem Sensores)
 
 - **`components/mm_supervisor/CMakeLists.txt`**: `SRCS "src/supervisor.c"`, `REQUIRES` todos os componentes operacionais + `freertos esp_timer log`, `-std=gnu17 -Wall -Wextra`.
-- **`components/mm_supervisor/include/supervisor.h`**:
-  - Macros `SUP_FAULT_NONE/BOOT_HW/ROUND_TIMEOUT/STALL_UNRECOVERABLE/CALIB_FAILED/NO_VALID_PATH/TRAJ_COMPILE`.
-  - Funções (6 assinaturas exatas em `supervisor.h`): `esp_err_t supervisor_init(void)`, `esp_err_t supervisor_start_tasks(void)`, `void supervisor_set_calib_ok(bool calib_ok)`, `void supervisor_on_nvs_maze_loaded(bool auto_enter_fast_run)`, `robot_sys_state_t supervisor_get_state(void)`, `void supervisor_trigger_fault(uint32_t fault_code)`.
-- **`components/mm_supervisor/src/supervisor.c`**:
-  - **Responsabilidade:**
-    - `task_supervisor` (Core 0, Prio 7, `50 Hz`): consome `HMI_EVENT` (`1` clique cicla `CENTER -> OPPOSITE_CORNER -> AUTO_2X2`; `2` = 6×6; `3` = 16×16; `4` = Fast Run via NVS; `Longo` = calibração em repouso ou abort em movimento), detecta aceno frontal, aplica budget `600 s`, recupera stall e lê comandos UART0 (`esp_rom_output_rx_one_char()`): `'?'` ajuda, `'p'` pausa VT100, `'x'`/`'q'` aborta, `'g'`/`'s'`/`'y'` confirma etapas interativas, e agenda `'e'`/`'m'`/`'c'`/`'k'`/`'z'`.
-    - `task_nav_planner` (Core 0, Prio 5, `50 Hz`): executa autocalibração propagando `drv_encoder_pcnt_set_scale()`, exploração `AUTO_2X2` com `solver_flood_fill_nearest_unvisited()`, retorno e Fast Run; executa diagnósticos em `IDLE/FAULT`: `'e'` (sensores + escalas L/R + pinos dinâmicos + crosstalk IR), `'m'` (6 etapas sequenciais `350–700 ms` com pausas de `600 ms` e pré-rampa `50 ms` @ `0,45` até `0,85`), `'c'` (assistente 5 voltas CPR + `360,0 mm` salvo em `calib_v2`), `'k'` (crosstalk IR livre salvo em `calib_v2`) e `'z'` (`prv_planner_run_diag_reset_calib()`, apaga `calib_v2` da NVS e restaura defaults do CAD em RAM).
-  - **Tópicos:** Consome `HMI_EVENT`, `IR_DIST`, `ROBOT_POSE`; publica `SYSTEM_STATE`, `NAV_STATUS`, `TRAJECTORY_CMD`; lê/atualiza mapa central.
-  - **Memória:** `11.125 B` DRAM (stacks `4.096 + 6.144 B` + TCBs + mutex) e **`19.480 B` em PSRAM (`EXT_RAM_BSS_ATTR` para `s_fast_segs[256]`, `s_planner_path`, `s_fast_best_path`)**.
+- **`components/mm_supervisor/include/supervisor.h` & `src/supervisor.c`**:
+  - **Responsabilidade:** `s_fast_segs[384U]` e `s_step_segs[6U]` para pivôs estritos de 90°; suporte ao comando UART `'r'` + countdown automático de `4 s` quando nenhum canal IR está online; encerramento limpo ao confirmar meta sem IR; diagnóstico `'c'` com metrologia longa autônoma de `2880 mm` (`18 × 16 cm`) e fallback manual `'m'`; diagnóstico `'k'` (xtalk + referência `165 mm` LM); `'z'` (`calib_v3`); e propagação de `sensor_health_mask` em `SYSTEM_STATE`.
 
 ---
 

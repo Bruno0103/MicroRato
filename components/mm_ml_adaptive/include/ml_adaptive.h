@@ -36,10 +36,40 @@ typedef enum {
 
 /** @brief Pesos físicos aprendidos pelo RLS 3x3 para um motor: `u_ff = Ks*tanh(v/30) + Kv*v + Ka*a`. */
 typedef struct {
-    float ks; /**< Atrito seco / zona morta normalizada (`[0,02, 0,35]`) */
-    float kv; /**< Ganho viscoso / contra-FEM (`[0,0003, 0,0040]` por mm/s) */
-    float ka; /**< Ganho inercial de aceleração (`[0,00000, 0,00050]` por mm/s²) */
+    float ks; /**< Atrito seco / zona morta normalizada (`[0,015, 0,400]`) */
+    float kv; /**< Ganho viscoso / contra-FEM (`[0,00040, 0,00650]` por mm/s em N20 100:1) */
+    float ka; /**< Ganho inercial de aceleração (`[0,00000, 0,00200]` por mm/s²) */
 } ml_rls_weights_t;
+
+/** @brief Estado interno do filtro adaptativo/ML anti-tremor para ângulo e aceleração. */
+typedef struct {
+    float lpf_a[3];         /**< Passa-baixa 35 Hz da aceleração no corpo (m/s²) para isolar tremor */
+    float lpf_w[3];         /**< Passa-baixa 35 Hz do giroscópio no corpo (rad/s) para isolar tremor */
+    float lpf2_a[3];        /**< Segundo estágio em cascata (biquad equivalente criticamente amortecido) */
+    float lpf2_w[3];        /**< Segundo estágio em cascata da velocidade angular */
+    float ctrl_s1_wz;       /**< Estado 1 do biquad adaptativo ganho-DC=1 para malha PID (`omega_ctrl`) */
+    float ctrl_s2_wz;       /**< Estado 2 do biquad adaptativo ganho-DC=1 para malha PID (`omega_ctrl`) */
+    float wz_hist[3];       /**< Janela de 3 amostras para mediana instantânea (rejeição de spike) */
+    float vib_energy_ema;   /**< Energia suavizada da vibração mecânica de alta frequência */
+    float noise_baseline;   /**< Assinatura basal de ruído aprendida por LMS em repouso/reta limpa */
+    float gyro_noise_sigma; /**< Desvio padrão online estimado do ruído do giroscópio em Z (rad/s) */
+    uint32_t sample_idx;    /**< Contador de amostras processadas */
+    bool initialized;       /**< Flag de inicialização dos estados */
+} ml_heading_vib_filter_t;
+
+/**
+ * @brief Saídas do filtro adaptativo/ML anti-tremor com preservação estrita da referência.
+ */
+typedef struct {
+    float omega_ctrl_rad_s; /**< Taxa angular filtrada por biquad adaptativo (ganho DC = 1,000) p/ PID */
+    float omega_ekf_rad_s;  /**< Taxa angular sem retardo de fase (proteção apenas anti-spike > 6 sigma) p/ EKF */
+    float vib_level;        /**< Intensidade normalizada de tremor `[0,0 .. 1,0]` */
+    float r_gyro_scale;     /**< Multiplicador adaptativo da variância de medição `R_gyro` `[1,0 .. 20,0]` */
+    float r_accel_scale;    /**< Multiplicador adaptativo da variância de aceleração `[1,0 .. 30,0]` */
+    float kp_heading_scale; /**< Escala conservadora de ganho P sob vibração `[0,65 .. 1,0]` */
+    float kd_heading_scale; /**< Escala de atenuação derivativa D sob vibração `[0,45 .. 1,0]` */
+    bool bias_freeze;       /**< `true` congela estimação de bias `b_wz` no EKF para nunca perder referência */
+} ml_heading_vib_out_t;
 
 /** @brief Multiplicadores adaptativos retornados pelo sistema Fuzzy-PID (9 regras). */
 typedef struct {
@@ -77,6 +107,43 @@ void ml_adaptive_reset(float init_mu_floor);
  * @return Comando normalizado de feedforward limitado a `[-0,95, +0,95]`.
  */
 float ml_rls_predict_ff(ml_motor_side_t side, float v_ref_mm_s, float a_ref_mm_s2);
+
+/**
+ * @brief Prediz a velocidade linear esperada de uma roda (mm/s) a partir do esforço PWM aplicado.
+ * @details Inverte a curva calibrada pelo RLS (`u = Ks*tanh(v/30) + Kv*v`) via Newton-Raphson
+ *          rápido (3 iterações), permitindo navegação em **modo degradado sem encoders**.
+ * @param side  Motor alvo (`ML_MOTOR_LEFT` ou `ML_MOTOR_RIGHT`).
+ * @param u_cmd Esforço normalizado atualmente comandado ao driver `[-1, +1]`.
+ * @return Velocidade predita em mm/s no sentido do comando.
+ */
+float ml_rls_predict_vel_mm_s(ml_motor_side_t side, float u_cmd);
+
+/**
+ * @brief Inicializa o filtro adaptativo/ML anti-tremor de ângulo e vibração.
+ */
+void ml_heading_vib_init(ml_heading_vib_filter_t *f);
+
+/**
+ * @brief Reinicia estados transitórios do filtro anti-tremor preservando o piso basal aprendido.
+ */
+void ml_heading_vib_reset(ml_heading_vib_filter_t *f);
+
+/**
+ * @brief Executa 1 passo do filtro ML anti-tremor garantindo ZERO deriva de referência angular.
+ *
+ * @param[in,out] f          Estrutura de estado do filtro.
+ * @param[in]     a_body     Aceleração linear no chassi `[ax, ay, az]` (m/s²).
+ * @param[in]     w_body     Velocidade angular compensada no chassi `[wx, wy, wz]` (rad/s).
+ * @param[in]     dt_s       Passo temporal real (s).
+ * @param[in]     is_turning `true` quando o controlador está executando pivô 90° (congela bias/baseline).
+ * @param[out]    out        Taxas filtradas, fatores de covariância EKF e flag `bias_freeze`.
+ */
+void ml_heading_vib_step(ml_heading_vib_filter_t *f,
+                         const float a_body[3],
+                         const float w_body[3],
+                         float dt_s,
+                         bool is_turning,
+                         ml_heading_vib_out_t *out);
 
 /**
  * @brief Avalia o sistema Fuzzy-PID de 9 regras triangulares e retorna `[gamma_p, gamma_i, gamma_d]`.
@@ -128,6 +195,26 @@ void ml_adaptive_update_100hz(float v_left_mm_s,
                               bool right_valid,
                               float psi_rad,
                               float dt_s);
+
+/**
+ * @brief Versão estendida da atualização a 100 Hz com travas explícitas de ausência de encoders e curva.
+ */
+void ml_adaptive_update_100hz_ex(float v_left_mm_s,
+                                 float v_right_mm_s,
+                                 float u_left,
+                                 float u_right,
+                                 float a_lat_m_s2,
+                                 float omega_rad_s,
+                                 float g_local,
+                                 bool slip_detected,
+                                 bool has_encoders,
+                                 bool turn_gating,
+                                 float d_left_perp_mm,
+                                 bool left_valid,
+                                 float d_right_perp_mm,
+                                 bool right_valid,
+                                 float psi_rad,
+                                 float dt_s);
 
 /**
  * @brief Obtém os ganhos `Kv` atuais aprendidos para telemetria (`TOPIC_MOTOR_TELEM`).

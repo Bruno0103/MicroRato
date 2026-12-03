@@ -587,6 +587,20 @@ static void prv_render_header(viz_writer_t *w,
     if (has_mot && mot->slip_detected) {
         prv_emit_styled(w, VIZ_STYLE_INFO_YELLOW, " [SLIP]");
     }
+    if (has_pose) {
+        const uint8_t hm = pose->sensor_health_mask;
+        if ((hm & SENSOR_HEALTH_IMU) == 0U) {
+            prv_emit_styled(w, VIZ_STYLE_INFO_YELLOW, " [NO-IMU]");
+        }
+        if ((hm & (SENSOR_HEALTH_ENC_L | SENSOR_HEALTH_ENC_R)) == 0U) {
+            prv_emit_styled(w, VIZ_STYLE_INFO_YELLOW, " [NO-ENC]");
+        }
+        if ((hm & (SENSOR_HEALTH_IR_FRONT | SENSOR_HEALTH_IR_LEFT | SENSOR_HEALTH_IR_RIGHT)) == 0U) {
+            prv_emit_styled(w, VIZ_STYLE_INFO_YELLOW, " [NO-IR]");
+        } else if ((hm & SENSOR_HEALTH_WALLS) == 0U) {
+            prv_emit_styled(w, VIZ_STYLE_INFO_CYAN, " [OPEN]");
+        }
+    }
 
     prv_emit_styled(w, VIZ_STYLE_DIM_TEXT, " | Fast:");
     prv_emit_styled(w, fast_ready ? VIZ_STYLE_INFO_GREEN : VIZ_STYLE_DIM_TEXT,
@@ -772,7 +786,7 @@ static void prv_render_legend(viz_writer_t *w, maze_goal_mode_t active_goal)
     prv_emit_styled(w, VIZ_STYLE_DIM_TEXT, "=RotaOtima ");
 
     prv_emit_styled(w, VIZ_STYLE_CELL_ANOMALY, "!");
-    prv_emit_styled(w, VIZ_STYLE_DIM_TEXT, "=Anom>15mm ");
+    prv_emit_styled(w, VIZ_STYLE_DIM_TEXT, "=Anom>5mm ");
 
     prv_emit_styled(w, VIZ_STYLE_CELL_VISITED, ".");
     prv_emit_styled(w, VIZ_STYLE_DIM_TEXT, "=Visit ");

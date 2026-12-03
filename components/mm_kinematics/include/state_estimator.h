@@ -55,6 +55,10 @@ typedef struct {
     float a_cm_x_m_s2;             /**< Aceleração longitudinal no eixo das rodas em m/s² */
     float a_cm_y_m_s2;             /**< Aceleração lateral no eixo das rodas em m/s² */
     float alpha_z_rad_s2;          /**< Aceleração angular de guinada (Savitzky-Golay 5 pts) em rad/s² */
+    float omega_ctrl_rad_s;        /**< Velocidade angular filtrada (ganho DC=1) contra tremores p/ PID */
+    float vib_level;               /**< Severidade normalizada de tremor mecânico `[0,0 .. 1,0]` */
+    uint8_t sensor_health_mask;    /**< Máscara `SENSOR_HEALTH_*` ativa na fusão multi-modal */
+    bool turn_gating_active;       /**< `true` durante pivô 90° ou janela pós-giro (leituras bloqueadas) */
 } state_est_spatial_metrics_t;
 
 /**

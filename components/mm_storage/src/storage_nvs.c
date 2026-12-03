@@ -20,8 +20,9 @@ static const char *TAG = "mm_storage";
 /** @brief Namespace NVS dedicado ao MicroRato (máximo 15 caracteres + '\0'). */
 #define STORAGE_NVS_NAMESPACE   "micromouse"
 
-/** @brief Chaves dos blobs persistidos em Flash NVS (v2 separa novo layout com escalas L/R e redução efetiva). */
-#define STORAGE_KEY_CALIB       "calib_v2"
+/** @brief Chaves dos blobs persistidos em Flash NVS (`calib_v3` inclui referência 3D completa e metrologia longa). */
+#define STORAGE_KEY_CALIB       "calib_v3"
+#define STORAGE_KEY_CALIB_OLD2  "calib_v2"
 #define STORAGE_KEY_MAZE        "maze_v1"
 
 static bool s_nvs_initialized = false;
@@ -343,6 +344,8 @@ static esp_err_t prv_erase_key(const char *key, const char *desc)
 
 esp_err_t storage_nvs_erase_calib(void)
 {
+    /* Remove tanto o layout atual (`calib_v3`) quanto eventual bloco legado (`calib_v2`). */
+    (void)prv_erase_key(STORAGE_KEY_CALIB_OLD2, "Bloco legado calib_v2");
     return prv_erase_key(STORAGE_KEY_CALIB, "Bloco de calibracao");
 }
 

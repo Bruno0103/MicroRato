@@ -261,9 +261,10 @@ esp_err_t drv_drv8833_init(void)
     s_initialized = true;
 
     ESP_LOGI(TAG,
-             "DRV8833 inicializado (MCPWM G0 @ %lu Hz, period=%lu ticks, AIN=%d/%d, BIN=%d/%d, nSLEEP=GPIO%d[%d], nFAULT=GPIO%d[%d])",
+             "DRV8833 inicializado (MCPWM G0 @ %lu Hz, period=%lu ticks, dir_sign=%+.0f/%+.0f, AIN=%d/%d, BIN=%d/%d, nSLEEP=GPIO%d[%d], nFAULT=GPIO%d[%d])",
              (unsigned long)(DRV8833_MCPWM_RES_HZ / DRV8833_PWM_PERIOD_TICKS),
              (unsigned long)DRV8833_PWM_PERIOD_TICKS,
+             (double)MOTOR_LEFT_DIR_SIGN, (double)MOTOR_RIGHT_DIR_SIGN,
              (int)PIN_DRV_AIN1, (int)PIN_DRV_AIN2,
              (int)PIN_DRV_BIN1, (int)PIN_DRV_BIN2,
              (int)PIN_DRV_NSLEEP, gpio_get_level(PIN_DRV_NSLEEP),
@@ -315,9 +316,13 @@ esp_err_t drv_drv8833_set_motors(float u_left, float u_right)
         (void)gpio_set_level(PIN_DRV_NSLEEP, 0);
         ret = prv_force_all_inputs(0);
     } else {
-        ret = prv_apply_channel_u(&s_ch_left, u_left);
+        /* Aplica os fatores de polaridade física da caixa de redução (MOTOR_*_DIR_SIGN)
+         * para garantir que comandos positivos u > 0 sempre impulsionem o robô em +X. */
+        const float u_l_hw = u_left * MOTOR_LEFT_DIR_SIGN;
+        const float u_r_hw = u_right * MOTOR_RIGHT_DIR_SIGN;
+        ret = prv_apply_channel_u(&s_ch_left, u_l_hw);
         if (ret == ESP_OK) {
-            ret = prv_apply_channel_u(&s_ch_right, u_right);
+            ret = prv_apply_channel_u(&s_ch_right, u_r_hw);
         }
     }
 

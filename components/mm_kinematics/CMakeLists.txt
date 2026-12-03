@@ -11,10 +11,11 @@
 
 idf_component_register(
     SRCS
+        "src/imu_math.c"
         "src/imu_auto_calib.c"
         "src/state_estimator.c"
     INCLUDE_DIRS "include"
-    REQUIRES freertos esp_timer log mm_config mm_topic_bus mm_storage mm_drv_motors
+    REQUIRES freertos esp_timer log mm_config mm_topic_bus mm_storage mm_drv_motors mm_ml_adaptive
 )
 
 # Exige padrão C17 (GNU17) estrito e habilita avisos rigorosos do compilador

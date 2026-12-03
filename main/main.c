@@ -127,20 +127,21 @@ void app_main(void)
 
     err = drv_encoder_pcnt_init();
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Falha ao inicializar encoders PCNT: %s", esp_err_to_name(err));
-        hw_fault = true;
+        ESP_LOGW(TAG, "Encoders PCNT indisponiveis (%s); operando em modo degradado por modelo motor/IMU",
+                 esp_err_to_name(err));
     }
+    const bool enc_init_ok = (err == ESP_OK);
 
     const esp_err_t imu_err = drv_lsm6ds3_init();
     if (imu_err != ESP_OK) {
-        ESP_LOGE(TAG, "Falha ao inicializar IMU LSM6DS3: %s", esp_err_to_name(imu_err));
-        hw_fault = true;
+        ESP_LOGW(TAG, "IMU LSM6DS3 ausente/falhou (%s); operando em degradacao graciosa (odometria/paredes/modelo)",
+                 esp_err_to_name(imu_err));
     }
 
     const esp_err_t ir_err = drv_apds9960_init();
     if (ir_err != ESP_OK) {
-        ESP_LOGE(TAG, "Falha ao inicializar sensores IR APDS-9960: %s", esp_err_to_name(ir_err));
-        hw_fault = true;
+        ESP_LOGW(TAG, "APDS-9960 parcialmente ou totalmente ausente (%s); navegacao sem paredes/IR habilitada",
+                 esp_err_to_name(ir_err));
     }
 
     err = hmi_manager_init();
@@ -159,7 +160,9 @@ void app_main(void)
 
     /* Propaga parâmetros calibrados aos drivers de distância IR e odometria (escala L/R independente) */
     (void)drv_apds9960_set_calib(boot_calib.ir);
-    (void)drv_encoder_pcnt_set_scale(boot_calib.mm_per_count_left, boot_calib.mm_per_count_right);
+    if (enc_init_ok) {
+        (void)drv_encoder_pcnt_set_scale(boot_calib.mm_per_count_left, boot_calib.mm_per_count_right);
+    }
 
     if (ml_adaptive_init(boot_calib.mu_floor) != ESP_OK) {
         ESP_LOGE(TAG, "Falha ao inicializar modulo ml_adaptive");
@@ -192,22 +195,19 @@ void app_main(void)
     /* ------------------------------------------------------------------------
      * FASE 4: Partida Ordenada das Tarefas FreeRTOS — Core 1 (Tempo Real)
      * ---------------------------------------------------------------------- */
-    if (drv_encoder_pcnt_start_task() != ESP_OK) {
-        ESP_LOGE(TAG, "Falha ao iniciar task_odom_pcnt (Core 1)");
-        hw_fault = true;
+    if (enc_init_ok && (drv_encoder_pcnt_start_task() != ESP_OK)) {
+        ESP_LOGW(TAG, "task_odom_pcnt nao iniciada; modo sem encoders ativo");
     }
     /* Desacopla a leitura dos sensores APDS-9960 que responderam no boot mesmo se
-     * a IMU ou outro canal tiver falhado, permitindo diagnóstico e aceno/telemetria. */
+     * a IMU ou outro canal tiver falhado, permitindo operacao em degradacao graciosa. */
     const bool ir_front_ok = drv_apds9960_is_channel_online(IR_CH_FRONT);
     if (((imu_err == ESP_OK) || ir_front_ok) && (drv_lsm6ds3_start_task() != ESP_OK)) {
-        ESP_LOGE(TAG, "Falha ao iniciar task_i2c0_imu_front (Core 1)");
-        hw_fault = true;
+        ESP_LOGW(TAG, "task_i2c0_imu_front nao iniciada; operando sem barramento I2C0");
     }
     const bool ir_sides_ok = drv_apds9960_is_channel_online(IR_CH_LEFT) ||
                              drv_apds9960_is_channel_online(IR_CH_RIGHT);
     if (ir_sides_ok && (drv_apds9960_start_sides_task() != ESP_OK)) {
-        ESP_LOGE(TAG, "Falha ao iniciar task_i2c1_ir_sides (Core 1)");
-        hw_fault = true;
+        ESP_LOGW(TAG, "task_i2c1_ir_sides nao iniciada; operando sem sensores laterais");
     }
     if (state_estimator_start_task() != ESP_OK) {
         ESP_LOGE(TAG, "Falha ao iniciar task_state_estimator (Core 1)");
@@ -276,6 +276,6 @@ void app_main(void)
         supervisor_trigger_fault(SUP_FAULT_BOOT_HW);
     } else {
         ESP_LOGI(TAG, "Boot completo! Use Key1 (GPIO0): 1=Meta(Centro/Quina/Auto2x2), 2=6x6, 3=16x16, 4=FastNVS, Longo=Calib");
-        ESP_LOGI(TAG, "UART0 diag (em IDLE/FAULT): 'e'=sensores/encoders/GPIOs | 'm'=teste motores | 'c'=calib CPR/mm_tick | 'k'=calib crosstalk IR | 'z'=reset calib CAD | 'p'=pausa tela | '?'=ajuda");
+        ESP_LOGI(TAG, "UART0 diag (em IDLE/FAULT): 'e'=sensores/encoders/GPIOs | 'm'=teste motores | 'c'=calib longa 2880mm/N20 | 'k'=calib IR APDS-9960 | 'r'=iniciar corrida | 'z'=reset calib_v3 | 'p'=pausa tela | '?'=ajuda");
     }
 }

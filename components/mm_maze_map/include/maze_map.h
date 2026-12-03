@@ -18,8 +18,8 @@
  *   para `x=size-1` e emissão do deslocamento `out_pose_shift_x_mm` para o
  *   estimador de estado (`state_estimator`).
  * - Mapeamento geométrico contínuo (`width_x_mm`, `length_y_mm`, `free_gap_x_mm`,
- *   `free_gap_y_mm`, `center_x_mm`, `center_y_mm`) tolerante a desvios de `±30 mm`,
- *   com sinalização de anomalias (`CELL_FLAG_DIM_ANOMALY` > 15 mm), redução
+ *   `free_gap_y_mm`, `center_x_mm`, `center_y_mm`) ajustado à nova tolerância de `±5 mm`,
+ *   com sinalização de anomalias (`CELL_FLAG_DIM_ANOMALY` > 5 mm), redução
  *   proporcional de `max_safe_v_mm_s` e detecção de salas abertas 2x2.
  */
 
@@ -46,8 +46,8 @@ extern "C" {
 #define MAZE_LOGODDS_OBS_EVENT      2.0f
 /** @brief Incremento padrão de evidência log-odds em amostragem contínua (100 Hz). */
 #define MAZE_LOGODDS_OBS_CONT       0.7f
-/** @brief Limite de desvio dimensional (mm) a partir do qual marca `CELL_FLAG_DIM_ANOMALY`. */
-#define MAZE_DIM_ANOMALY_THRESH_MM  15.0f
+/** @brief Limite de desvio dimensional (mm) a partir do qual marca `CELL_FLAG_DIM_ANOMALY` (margem ±5 mm). */
+#define MAZE_DIM_ANOMALY_THRESH_MM  5.0f
 /** @} */
 
 /**

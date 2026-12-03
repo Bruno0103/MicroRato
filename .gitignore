@@ -6,7 +6,7 @@
 # Directory metadata
 .directory
 
-# Temporary files
+# Temporary and editor backup files
 *~
 *.swp
 *.swo
@@ -16,29 +16,42 @@
 # Log files
 *.log
 
-# Build artifacts and directories
+# Build artifacts and directories (C/C++, host tests and CMake)
 **/build/
 build/
 *.o
+*.obj
 *.a
 *.out
-*.exe # For any host-side utilities compiled on Windows
+*.d
+*.dep
+*.pdb
+*.ilk
+*.so
+*.dll
+*.dylib
+*.su
+*.gcno
+*.gcda
+*.gcov
+# Executáveis compilados localmente no Windows (ex.: suítes host)
+*.exe
 
 # ESP-IDF specific build outputs
 *.bin
 *.elf
 *.map
-flasher_args.json # Generated in build directory
+*.hex
+*.uf2
+# Gerado dentro do diretório de build
+flasher_args.json
 sdkconfig.old
 sdkconfig
 
 # ESP-IDF dependencies
-# For older versions or manual component management
 /components/.idf/
 **/components/.idf/
-# For modern ESP-IDF component manager
 managed_components/
-# If ESP-IDF tools are installed/referenced locally to the project
 .espressif/
 
 # CMake generated files
@@ -47,6 +60,42 @@ CMakeFiles/
 cmake_install.cmake
 install_manifest.txt
 CTestTestfile.cmake
+
+# LaTeX / LuaLaTeX / BibTeX compilation artifacts (mantém *.pdf rastreados!)
+*.aux
+*.toc
+*.lof
+*.lot
+*.lol
+*.out
+*.bbl
+*.blg
+*.bcf
+*.run.xml
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.synctex(busy)
+*.brf
+*.idx
+*.ind
+*.ilg
+*.glo
+*.gls
+*.glg
+*.acn
+*.acr
+*.alg
+*.ist
+*.nav
+*.snm
+*.vrb
+*.dvi
+*.xdv
+*.thm
+*.tdo
+*.mw
+*-blx.bib
 
 # Python environment files
 *.pyc
@@ -65,17 +114,15 @@ env/
 .clangd/
 .ccls-cache/
 compile_commands.json
+.cache
 
 # Windows specific
 Thumbs.db
 ehthumbs.db
 Desktop.ini
 
-# User-specific configuration files
+# User-specific IDE/workspace files
 *.user
-*.workspace # General workspace files, can be from various tools
-*.suo       # Visual Studio Solution User Options
-*.sln.docstates # Visual Studio
-
-
-.cache
+*.workspace
+*.suo
+*.sln.docstates

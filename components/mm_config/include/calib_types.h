@@ -15,8 +15,15 @@ extern "C" {
 /** @brief Palavra mágica ASCII "MMCB" (MicroMouse Calibration Blob) para validação NVS. */
 #define CALIB_BLOB_MAGIC    0x4D4D4342UL
 
-/** @brief Versão do layout binário de `calib_blob_t` (v2 inclui `gear_ratio_eff` e escalas L/R por roda). */
-#define CALIB_BLOB_VERSION  2U
+/** @brief Versão do layout binário de `calib_blob_t` (`v3` inclui referência 3D completa, escala de guinada e metrologia longa). */
+#define CALIB_BLOB_VERSION  3U
+
+/** @brief Máscara de bits para flags de calibração concluída em `calib_blob_t::calib_flags`. */
+#define CALIB_FLAG_IMU_3D       (1UL << 0) /**< Matriz SO(3), eixo de guinada 3D e gravidade calibrados */
+#define CALIB_FLAG_LEVER_3D     (1UL << 1) /**< Braço de alavanca 3D `r_imu_m` identificado por OLS puro */
+#define CALIB_FLAG_WHEELS_LONG  (1UL << 2) /**< Rodas calibradas em corrida longa (ex.: 2880 mm = 18*16 cm) */
+#define CALIB_FLAG_IR_XTALK     (1UL << 3) /**< Crosstalk em campo aberto calibrado nos APDS-9960 */
+#define CALIB_FLAG_IR_CURVE     (1UL << 4) /**< Curvas/ganhos dos 3 APDS-9960 calibrados com margem 5 mm */
 
 /** @brief Índices padrão do vetor `calib_blob_t::ir[3]` (alinhados com `ir_channel_t`). */
 #define CALIB_IR_IDX_FRONT  0U
@@ -48,7 +55,7 @@ typedef struct {
 } calib_ir_curve_t;
 
 /**
- * @brief Bloco completo de calibração do robô armazenado de forma atômica na NVS.
+ * @brief Bloco completo de calibração do robô armazenado de forma atômica na NVS (`calib_v3`).
  *
  * @note Antes de preencher manualmente uma instância para gravação, inicializar a
  *       estrutura com `memset(..., 0, sizeof(calib_blob_t))` para garantir que
@@ -58,18 +65,25 @@ typedef struct {
  */
 typedef struct {
     uint32_t magic;               /**< Deve ser igual a `CALIB_BLOB_MAGIC` */
-    uint32_t version;             /**< Deve ser igual a `CALIB_BLOB_VERSION` */
-    float R_imu_to_body[3][3];    /**< Matriz de rotação ortonormal 3x3 do chip IMU para o chassi (+X frente, +Y esq, +Z cima) */
-    float gyro_bias[3];           /**< Bias estacionário do giroscópio nos eixos [X, Y, Z] em rad/s */
-    float r_imu_m[3];             /**< Vetor alavanca do centro de rotação até a IMU em metros [rx, ry, rz] */
-    float g_local;                /**< Aceleração gravitacional local medida na calibração estática (m/s²) */
+    uint32_t version;             /**< Deve ser igual a `CALIB_BLOB_VERSION` (3) */
+    float R_imu_to_body[3][3];    /**< Matriz de rotação ortonormal 3x3 (`SO(3)`) do chip IMU para o chassi */
+    float gyro_bias[3];           /**< Bias estacionário do giroscópio nos eixos do chip [X, Y, Z] em rad/s */
+    float yaw_axis_chip[3];       /**< Vetor unitário do eixo de guinada da pista projetado em [x, y, z] do chip */
+    float g_body[3];              /**< Vetor gravidade de referência rotacionado ao frame do chassi (m/s²) */
+    float gyro_yaw_scale;         /**< Fator de escala metrológico do giroscópio no eixo Z de guinada */
+    float r_imu_m[3];             /**< Vetor alavanca arbitrário da IMU em relação ao eixo das rodas [rx, ry, rz] (m) */
+    float g_local;                /**< Módulo da aceleração gravitacional local em repouso (m/s²) */
     calib_ir_curve_t ir[3];       /**< Curvas calibradas dos 3 APDS-9960: [0]=Frontal, [1]=Esquerdo, [2]=Direito */
     float wheel_diam_mm;          /**< Diâmetro efetivo calibrado das rodas motrizes em mm */
-    float gear_ratio_eff;         /**< Razão de redução efetiva medida para os motores N20 (nominal 20,5 ± 0,3) */
+    float gear_ratio_eff;         /**< Razão de redução efetiva medida para os motores N20 (nominal 100:1) */
     float mm_per_count_left;      /**< Fator de escala linear individual da roda esquerda em mm/tick */
     float mm_per_count_right;     /**< Fator de escala linear individual da roda direita em mm/tick */
+    float ticks_per_cell_left;    /**< Quantidade exata de ticks do encoder esquerdo por bloco de 180 mm */
+    float ticks_per_cell_right;   /**< Quantidade exata de ticks do encoder direito por bloco de 180 mm */
+    float motor_revs_per_cell;    /**< Número médio de voltas do motor N20 necessárias para andar 1 bloco (180 mm) */
     float track_width_mm;         /**< Bitola efetiva calibrada entre rodas em mm */
-    float mu_floor;               /**< Coeficiente de atrito pneu-piso estimado para limitar aceleração centrípeta */
+    float mu_floor;               /**< Coeficiente de atrito pneu-piso estimado */
+    uint32_t calib_flags;         /**< Máscara `CALIB_FLAG_*` indicando subsistemas calibrados */
     uint32_t crc32;               /**< CRC-32 IEEE 802.3 little-endian calculado até `offsetof(calib_blob_t, crc32)` */
 } calib_blob_t;
 
