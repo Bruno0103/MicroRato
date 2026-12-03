@@ -135,6 +135,22 @@ esp_err_t hal_i2c0_write_cmd(i2c_master_dev_handle_t dev, uint8_t cmd, int timeo
 esp_err_t hal_i2c0_read_regs(i2c_master_dev_handle_t dev, uint8_t reg, uint8_t *buf, size_t len, int timeout_ms);
 
 /**
+ * @brief Lê `len` bytes diretamente do barramento `I2C_NUM_0` sem escrever endereço de registrador.
+ *
+ * @details
+ * Útil em conjunto com `hal_i2c0_write_cmd()` para executar leituras separadas por
+ * condição `STOP + START` ("split read") em dispositivos I2C que não toleram
+ * `Repeated START` em determinadas frequências ou estados internos.
+ *
+ * @param[in]  dev        Handle do dispositivo em `I2C_NUM_0`.
+ * @param[out] buf        Buffer de destino com capacidade mínima de `len` bytes.
+ * @param[in]  len        Quantidade de bytes a ler (>= 1).
+ * @param[in]  timeout_ms Tempo limite da transação em milissegundos.
+ * @return `ESP_OK` em sucesso ou código de erro I2C.
+ */
+esp_err_t hal_i2c0_read_raw(i2c_master_dev_handle_t dev, uint8_t *buf, size_t len, int timeout_ms);
+
+/**
  * @brief Alias semântico para leitura em rajada (burst) no barramento `I2C_NUM_0`.
  *
  * @param[in]  dev        Handle do dispositivo em `I2C_NUM_0`.

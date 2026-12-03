@@ -36,15 +36,21 @@ static const char *TAG = "mm_motion_ctrl";
 #define MC_ANTI_WINDUP_KB           12.0f
 #define MC_INTEGRAL_MAX_U           0.60f
 
-/* Travas de segurança frontal (distância face do sensor -> parede, mm) */
-#define MC_FRONT_HARD_STOP_MM       16.0f
-#define MC_FRONT_LOCK_ENGAGE_MM     55.0f
-#define MC_FRONT_GOAL_TARGET_MM     30.5f
+/* Travas de segurança frontal (distância face do sensor -> parede, mm) para L_FRONT=68,0 mm */
+#define MC_FRONT_HARD_STOP_MM           8.5f
+#define MC_FRONT_LOCK_ENGAGE_MM         58.0f
+#define MC_FRONT_GOAL_TARGET_MM         (0.5f * MAZE_FREE_GAP_NOMINAL_MM - SENSOR_IR_L_FRONT_MM + ROBOT_ENVELOPE_OFFSET_X_MM)
 
-#define MC_PIVOT_TOL_RAD            0.025f
-#define MC_PIVOT_TIMEOUT_US         2500000LL
-#define MC_GOAL_STOP_VEL_MM_S       18.0f
-#define MC_GOAL_STOP_OMEGA_RAD_S    0.25f
+/* Pré-recuo automático antes de pivô quando a face frontal está muito próxima da parede */
+#define MC_PIVOT_FRONT_CLEAR_ENGAGE_MM  18.0f
+#define MC_PIVOT_FRONT_CLEAR_TARGET_MM  24.0f
+#define MC_PIVOT_PREBACK_MAX_MM         20.0f
+
+#define MC_PIVOT_TOL_RAD            0.016f   /**< Tolerância precisa de fim de pivô (~0,9 deg) */
+#define MC_PIVOT_SETTLE_MS          20U      /**< Estabilidade mínima antes de encerrar pivô */
+#define MC_PIVOT_TIMEOUT_US         2600000LL /**< Folga segura para giros suaves de 90° (até 7,2 V) */
+#define MC_GOAL_STOP_VEL_MM_S       14.0f
+#define MC_GOAL_STOP_OMEGA_RAD_S    0.18f
 
 /* ============================================================================
  * Estado Estático em BSS (Zero Structs Grandes na Stack)
@@ -59,12 +65,18 @@ typedef struct {
     float delta_theta_rad;
     float line_ux;
     float line_uy;
+    float pivot_anchor_x_mm;
+    float pivot_anchor_y_mm;
+    uint32_t pivot_settle_ms;
+    uint32_t post_turn_settle_ms;
     float s_progress_mm;
     int64_t seg_start_us;
 
-    /* Continuidade de velocidade / aceleração entre segmentos */
+    /* Continuidade de velocidade / aceleração linear e angular (S-curve suave) */
     float v_ref_mm_s;
     float a_ref_mm_s2;
+    float omega_ref_rad_s;
+    float alpha_ref_rad_s2;
 
     /* Integradores PID e derivadas filtradas (somente sobre medição!) */
     float int_v;
@@ -80,10 +92,12 @@ typedef struct {
     float a_ref_l_lpf;
     float a_ref_r_lpf;
 
-    /* Supervisão de stall, atualização RLS 100 Hz e sequência */
+    /* Supervisão de stall, atualização RLS 100 Hz, pré-recuo pré-pivô e sequência */
     uint32_t stall_ms;
     bool stall_latched;
     bool goal_hold_brake;
+    float pivot_preback_mm;
+    bool pivot_prebacking;
     uint32_t rls_div_cnt;
     uint32_t seg_seq_done;
     bool abort_req;
@@ -122,6 +136,21 @@ static inline float prv_wrap_pi(float a)
     return a;
 }
 
+/**
+ * @brief Limitador preditivo de corrente de armadura para proteção da ponte-H DRV8833.
+ * @note  Modela a força contra-eletromotriz real `V_emf = K_e * v_roda` e limita a tensão
+ *        aplicada em 2S cheia (`BATTERY_MAX_V = 8,4 V`) de forma que
+ *        `|V_app - V_emf| / R_a <= DRV8833_MAX_SAFE_CURRENT_A` (1,45 A < 2,0 A OCP).
+ */
+static inline float prv_clamp_current_u(float u_raw, float v_wheel_mm_s)
+{
+    const float v_emf = MOTOR_KE_V_PER_MM_S * v_wheel_mm_s;
+    const float dv_i = DRV8833_MAX_SAFE_CURRENT_A * MOTOR_RA_OHM;
+    const float u_hi = fminf(MOTOR_PWM_MAX_DUTY, (v_emf + dv_i) / BATTERY_MAX_V);
+    const float u_lo = fmaxf(-MOTOR_PWM_MAX_DUTY, (v_emf - dv_i) / BATTERY_MAX_V);
+    return prv_clampf(u_raw, u_lo, u_hi);
+}
+
 static inline bool prv_is_arc_seg(const motion_segment_t *seg)
 {
     if ((seg->type == SEG_ARC_90) || (seg->type == SEG_ARC_180)) {
@@ -145,6 +174,8 @@ static void prv_reset_pid_state(void)
     s_mc.prev_v_ref_r = 0.0f;
     s_mc.a_ref_l_lpf = 0.0f;
     s_mc.a_ref_r_lpf = 0.0f;
+    s_mc.omega_ref_rad_s = 0.0f;
+    s_mc.alpha_ref_rad_s2 = 0.0f;
     s_mc.stall_ms = 0U;
 }
 
@@ -174,9 +205,20 @@ static void prv_setup_segment(const motion_segment_t *seg, const msg_robot_pose_
         s_mc.v_ref_mm_s = fabsf(pose->v_mm_s);
     }
 
+    if (!chained || (seg->type == SEG_PIVOT)) {
+        /* Reinicia gerador S-curve angular ao iniciar pivô para partida sem trancos */
+        s_mc.omega_ref_rad_s = 0.0f;
+        s_mc.alpha_ref_rad_s2 = 0.0f;
+    }
+
     s_mc.seg = *seg;
     s_mc.active = true;
     s_mc.goal_hold_brake = false;
+    s_mc.pivot_preback_mm = 0.0f;
+    s_mc.pivot_prebacking = false;
+    s_mc.pivot_anchor_x_mm = pose->x_mm;
+    s_mc.pivot_anchor_y_mm = pose->y_mm;
+    s_mc.pivot_settle_ms = 0U;
     s_mc.s_progress_mm = 0.0f;
     s_mc.seg_start_us = esp_timer_get_time();
 
@@ -238,9 +280,15 @@ static void prv_eval_segment_kinematics(const msg_robot_pose_t *pose,
         *out_s = 0.0f;
         *out_len = 0.0f;
         *out_theta_ref = seg->target_heading_rad;
-        float e_th = prv_wrap_pi(seg->target_heading_rad - pose->theta_rad);
-        if ((fabsf(e_th) <= MC_PIVOT_TOL_RAD) && (fabsf(pose->omega_rad_s) < 0.25f)) {
-            *out_finished = true;
+        const float e_th = prv_wrap_pi(seg->target_heading_rad - pose->theta_rad);
+        if (!s_mc.pivot_prebacking && (fabsf(e_th) <= MC_PIVOT_TOL_RAD) && (fabsf(pose->omega_rad_s) < 0.18f)) {
+            s_mc.pivot_settle_ms++;
+            if ((s_mc.pivot_settle_ms >= MC_PIVOT_SETTLE_MS) ||
+                ((fabsf(e_th) <= 0.010f) && (fabsf(pose->omega_rad_s) < 0.10f))) {
+                *out_finished = true;
+            }
+        } else {
+            s_mc.pivot_settle_ms = 0U;
         }
         return;
     }
@@ -448,6 +496,11 @@ static void task_motion_ctrl(void *arg)
             }
         }
 
+        if (s_mc.post_turn_settle_ms > 0U) {
+            s_mc.post_turn_settle_ms--;
+        }
+        const bool turn_gating_idle = (s_mc.post_turn_settle_ms > 0U);
+
         /* Se parado em meta (`STATE_GOAL_STOPPED`), mantém freio Slow Decay absoluto */
         if (!s_mc.active) {
             bool hold_goal_brake = sys_valid && (sys_state.state == STATE_GOAL_STOPPED);
@@ -463,6 +516,7 @@ static void task_motion_ctrl(void *arg)
                 .rls_kv_right = kv_r,
                 .slip_detected = sp_metrics.slip_detected,
                 .stall_detected = s_mc.stall_latched,
+                .turn_gating_active = turn_gating_idle,
                 .seg_seq_done = s_mc.seg_seq_done,
                 .seg_active = 0U,
                 .battery_v = BATTERY_NOMINAL_V,
@@ -483,6 +537,11 @@ static void task_motion_ctrl(void *arg)
         }
 
         if (seg_done) {
+            if (s_mc.seg.type == SEG_PIVOT) {
+                /* Mantém janela de proteção pós-pivô bloqueando IR/parede até o chassi estabilizar */
+                s_mc.post_turn_settle_ms = MOTION_POST_TURN_SETTLE_MS;
+            }
+            const bool tg_done = (s_mc.seg.type == SEG_PIVOT) || (s_mc.post_turn_settle_ms > 0U);
             s_mc.seg_seq_done = s_mc.seg.seq_id;
             const bool want_stop = s_mc.seg.stop_at_end || (s_mc.seg.type == SEG_STOP_GOAL);
 
@@ -508,6 +567,7 @@ static void task_motion_ctrl(void *arg)
                         .rls_kv_right = kv_r,
                         .slip_detected = sp_metrics.slip_detected,
                         .stall_detected = s_mc.stall_latched,
+                        .turn_gating_active = tg_done,
                         .seg_seq_done = s_mc.seg_seq_done,
                         .seg_active = 0U,
                         .battery_v = BATTERY_NOMINAL_V,
@@ -535,6 +595,7 @@ static void task_motion_ctrl(void *arg)
                     .rls_kv_right = kv_r,
                     .slip_detected = sp_metrics.slip_detected,
                     .stall_detected = s_mc.stall_latched,
+                    .turn_gating_active = tg_done,
                     .seg_seq_done = s_mc.seg_seq_done,
                     .seg_active = 0U,
                     .battery_v = BATTERY_NOMINAL_V,
@@ -575,12 +636,37 @@ static void task_motion_ctrl(void *arg)
         const bool is_fast = sys_valid && (sys_state.profile == PROFILE_FAST_RUN);
         const float v_prof_max = is_fast ? FAST_V_MAX_MM_S : EXPLORE_V_MAX_MM_S;
         const float omega_prof_max = is_fast ? FAST_OMEGA_MAX_RAD_S : EXPLORE_OMEGA_MAX_RAD_S;
-        const float alpha_prof_max = is_fast ? FAST_ALPHA_MAX_RAD_S2 : EXPLORE_ALPHA_MAX_RAD_S2;
         const float j_max = is_fast ? FAST_JERK_MAX_MM_S3 : 18000.0f;
 
         if (s_mc.seg.type == SEG_PIVOT) {
-            v_target = 0.0f;
-            s_mc.v_ref_mm_s = 0.0f;
+            /* Pré-recuo de segurança antes do pivô caso L_FRONT=68 mm esteja muito próximo da parede */
+            float ir_scales_piv[3] = {1.0f, 1.0f, 1.0f};
+            ml_adaptive_get_ir_scales(ir_scales_piv);
+            const float d_front_face = ir.front.valid ? (ir.front.dist_mm * ir_scales_piv[IR_CH_FRONT]) : 999.0f;
+
+            if (ir.front.valid &&
+                (d_front_face < MC_PIVOT_FRONT_CLEAR_ENGAGE_MM) &&
+                (s_mc.pivot_preback_mm < MC_PIVOT_PREBACK_MAX_MM)) {
+                s_mc.pivot_prebacking = true;
+            } else if (s_mc.pivot_prebacking &&
+                       (!ir.front.valid ||
+                        (d_front_face >= MC_PIVOT_FRONT_CLEAR_TARGET_MM) ||
+                        (s_mc.pivot_preback_mm >= MC_PIVOT_PREBACK_MAX_MM))) {
+                s_mc.pivot_prebacking = false;
+            }
+
+            if (s_mc.pivot_prebacking) {
+                v_target = -80.0f;
+                s_mc.v_ref_mm_s = 80.0f;
+                s_mc.pivot_preback_mm += fabsf(fminf(pose.v_mm_s, 0.0f)) * dt;
+            } else {
+                /* Controle ativo de deriva linear zero para girar estritamente sobre o próprio eixo */
+                const float dx_piv = pose.x_mm - s_mc.pivot_anchor_x_mm;
+                const float dy_piv = pose.y_mm - s_mc.pivot_anchor_y_mm;
+                const float s_drift = (dx_piv * cosf(pose.theta_rad)) + (dy_piv * sinf(pose.theta_rad));
+                v_target = prv_clampf(-3.5f * s_drift, -50.0f, 50.0f);
+                s_mc.v_ref_mm_s = 0.0f;
+            }
         } else {
             const float d_rem = fmaxf(seg_len - s_cur, 0.0f);
             const float a_acc = fmaxf(s_mc.seg.a_acc_mm_s2, 500.0f);
@@ -594,7 +680,21 @@ static void task_motion_ctrl(void *arg)
             const float v_brk = sqrtf(fmaxf(v_ex * v_ex + 2.0f * a_dec * d_rem, 0.0f));
             float v_des = fminf(v_max_seg, fminf(v_acc, v_brk));
 
+            /* Redução progressiva cossenoidal de velocidade nos últimos TURN_APPROACH_SLOW_DIST_MM
+             * antes de parar para um pivô de 90° (deixa a entrada da curva muito mais suave) */
+            if (s_mc.seg.stop_at_end && (s_mc.seg.type != SEG_RECOVERY_BACK) &&
+                (d_rem < TURN_APPROACH_SLOW_DIST_MM)) {
+                const float v_turn_lim = is_fast ? FAST_V_TURN_90_MM_S : EXPLORE_V_TURN_MM_S;
+                if (v_max_seg > v_turn_lim) {
+                    const float u_app = prv_clampf(d_rem / TURN_APPROACH_SLOW_DIST_MM, 0.0f, 1.0f);
+                    const float v_taper = v_turn_lim +
+                                          ((v_max_seg - v_turn_lim) * 0.5f * (1.0f - cosf(MC_PI_F * u_app)));
+                    v_des = fminf(v_des, v_taper);
+                }
+            }
+
             /* Trava de segurança frontal por IR_CH_FRONT durante deslocamento para frente */
+            bool front_hard_stop = false;
             if ((s_mc.seg.type != SEG_RECOVERY_BACK) && ir.front.valid) {
                 float ir_scales[3] = {1.0f, 1.0f, 1.0f};
                 ml_adaptive_get_ir_scales(ir_scales);
@@ -602,6 +702,7 @@ static void task_motion_ctrl(void *arg)
 
                 if (d_front_face <= MC_FRONT_HARD_STOP_MM) {
                     v_des = 0.0f;
+                    front_hard_stop = true;
                 } else if (d_front_face < FRONT_STOP_DIST_MM) {
                     float v_safe = KP_FRONT_DIST_INIT * (d_front_face - MC_FRONT_HARD_STOP_MM) * 4.0f;
                     v_des = fminf(v_des, fmaxf(v_safe, 0.0f));
@@ -613,20 +714,26 @@ static void task_motion_ctrl(void *arg)
                 }
             }
 
-            /* Slew S-curve na aceleração; resposta imediata limitada por a_dec na frenagem */
+            /* Slew S-curve na aceleração E na desaceleração normal (freio imediato só em parada de emergência IR) */
             if (v_des >= s_mc.v_ref_mm_s) {
                 float a_next = fminf(a_acc, s_mc.a_ref_mm_s2 + j_max * dt);
                 s_mc.a_ref_mm_s2 = a_next;
                 s_mc.v_ref_mm_s = fminf(v_des, s_mc.v_ref_mm_s + a_next * dt);
-            } else {
+            } else if (front_hard_stop || (s_mc.v_ref_mm_s > (v_brk + 15.0f))) {
                 s_mc.a_ref_mm_s2 = -a_dec;
                 s_mc.v_ref_mm_s = fmaxf(v_des, s_mc.v_ref_mm_s - a_dec * dt);
+            } else {
+                float a_next = fmaxf(-a_dec, s_mc.a_ref_mm_s2 - (1.5f * j_max * dt));
+                s_mc.a_ref_mm_s2 = a_next;
+                s_mc.v_ref_mm_s = fminf(v_max_seg, fmaxf(v_des, s_mc.v_ref_mm_s + a_next * dt));
             }
 
             v_target = (s_mc.seg.type == SEG_RECOVERY_BACK) ? -s_mc.v_ref_mm_s : s_mc.v_ref_mm_s;
         }
 
-        /* 7. Centralização por paredes (2/1/0 paredes, tolerante a +-30 mm) + Fuzzy-PID */
+        /* 7. Centralização por paredes (margem 5 mm, BLOQUEADA em curvas/área aberta) + Fuzzy-PID */
+        const bool turn_gating_now = (s_mc.seg.type == SEG_PIVOT) || (s_mc.post_turn_settle_ms > 0U) ||
+                                     (fabsf(pose.omega_rad_s) > 0.30f);
         float e_lat = 0.0f;
         float ir_scales[3] = {1.0f, 1.0f, 1.0f};
         ml_adaptive_get_ir_scales(ir_scales);
@@ -635,17 +742,21 @@ static void task_motion_ctrl(void *arg)
         const float d_right = sp_metrics.d_perp_right_mm * ir_scales[IR_CH_RIGHT];
         const float psi = prv_wrap_pi(theta_ref - pose.theta_rad);
 
-        if (s_mc.seg.use_walls &&
+        if (!turn_gating_now && s_mc.seg.use_walls &&
             ((s_mc.seg.type == SEG_STRAIGHT) || (s_mc.seg.type == SEG_STOP_GOAL)) &&
-            (fabsf(psi) < 0.35f)) {
+            (fabsf(psi) < 0.22f)) {
             const float half_nom = 0.5f * MAZE_FREE_GAP_NOMINAL_MM;
+            const float lat_band = MAZE_CONSTRUCT_TOL_MM + 12.0f;
             if (sp_metrics.left_wall_present && sp_metrics.right_wall_present) {
-                /* Centraliza no meio do vão livre real (independente de variações +-30 mm) */
-                e_lat = prv_clampf(0.5f * (d_right - d_left), -MAZE_CONSTRUCT_TOL_MM, MAZE_CONSTRUCT_TOL_MM);
+                const float gap = d_left + d_right;
+                if ((gap >= (MAZE_FREE_GAP_NOMINAL_MM - (2.0f * lat_band))) &&
+                    (gap <= (MAZE_FREE_GAP_NOMINAL_MM + (2.0f * lat_band)))) {
+                    e_lat = prv_clampf(0.5f * (d_right - d_left), -lat_band, lat_band);
+                }
             } else if (sp_metrics.left_wall_present) {
-                e_lat = prv_clampf(half_nom - d_left, -MAZE_CONSTRUCT_TOL_MM, MAZE_CONSTRUCT_TOL_MM);
+                e_lat = prv_clampf(half_nom - d_left, -lat_band, lat_band);
             } else if (sp_metrics.right_wall_present) {
-                e_lat = prv_clampf(d_right - half_nom, -MAZE_CONSTRUCT_TOL_MM, MAZE_CONSTRUCT_TOL_MM);
+                e_lat = prv_clampf(d_right - half_nom, -lat_band, lat_band);
             }
         }
 
@@ -657,56 +768,136 @@ static void task_motion_ctrl(void *arg)
         ml_fuzzy_pid_compute(fabsf(e_lat), fabsf(s_mc.de_lat_lpf),
                              fabsf(pose.v_mm_s), v_prof_max, fabsf(kappa), &fuzzy);
 
-        /* 8. Malha externa de orientação e velocidade angular de referência */
+        /* 8. Malha externa de orientação e velocidade angular (com atenuação anti-tremor) */
+        const float w_meas_pid = ((pose.sensor_health_mask & SENSOR_HEALTH_IMU) != 0U)
+                                     ? sp_metrics.omega_ctrl_rad_s
+                                     : pose.omega_rad_s;
+        const float kp_vib_scale = 1.0f - (0.30f * prv_clampf(pose.vib_level, 0.0f, 1.0f));
+        const float kd_vib_scale = 1.0f - (0.45f * prv_clampf(pose.vib_level, 0.0f, 1.0f));
+
         float omega_ref = 0.0f;
         if (s_mc.seg.type == SEG_PIVOT) {
-            float e_th = prv_wrap_pi(s_mc.seg.target_heading_rad - pose.theta_rad);
-            float w_mag = fminf(omega_prof_max, sqrtf(2.0f * alpha_prof_max * fabsf(e_th)));
-            if (fabsf(e_th) < 0.020f) {
-                w_mag = 0.0f;
+            if (s_mc.pivot_prebacking) {
+                s_mc.omega_ref_rad_s = 0.0f;
+                s_mc.alpha_ref_rad_s2 = 0.0f;
+                omega_ref = 0.0f;
+            } else {
+                /* Perfil angular suave em S-curve com variação gradual de velocidade no giro de 90°:
+                 * - Limita velocidade de pico a `EXPLORE/FAST_PIVOT_OMEGA_MAX_RAD_S` (com escala anti-tremor);
+                 * - Rampa de partida senoidal espacial no início da rotação (sem degrau inicial);
+                 * - Frenagem parabólica e zona de pouso linear (`PIVOT_CREEP_ZONE_RAD`) até zerar em 90°;
+                 * - Slew limitado por jerk angular (`PIVOT_JERK_MAX_RAD_S3`) para suavizar o PID. */
+                const float omega_piv_max = fmaxf(
+                    1.4f,
+                    (is_fast ? FAST_PIVOT_OMEGA_MAX_RAD_S : EXPLORE_PIVOT_OMEGA_MAX_RAD_S) * kp_vib_scale);
+                const float alpha_piv_max = fmaxf(
+                    5.0f,
+                    (is_fast ? FAST_PIVOT_ALPHA_MAX_RAD_S2 : EXPLORE_PIVOT_ALPHA_MAX_RAD_S2) * kp_vib_scale);
+
+                const float e_th = prv_wrap_pi(s_mc.seg.target_heading_rad - pose.theta_rad);
+                const float abs_e = fabsf(e_th);
+                const float alpha_brk = 0.65f * alpha_piv_max;
+                const float w_creep_edge = fminf(
+                    omega_piv_max,
+                    sqrtf(2.0f * alpha_brk * fmaxf(PIVOT_CREEP_ZONE_RAD - 0.010f, 0.01f)));
+
+                float w_mag = 0.0f;
+                if (abs_e < 0.004f) {
+                    w_mag = 0.0f;
+                } else if (abs_e <= PIVOT_CREEP_ZONE_RAD) {
+                    w_mag = w_creep_edge * (abs_e / PIVOT_CREEP_ZONE_RAD);
+                } else {
+                    const float u_prog = prv_clampf(
+                        1.0f - (abs_e / fmaxf(fabsf(s_mc.delta_theta_rad), 0.35f)),
+                        0.0f, 1.0f);
+                    const float w_start = PIVOT_MIN_START_OMEGA_RAD_S +
+                                          ((omega_piv_max - PIVOT_MIN_START_OMEGA_RAD_S) *
+                                           sinf(0.5f * MC_PI_F * prv_clampf(u_prog / 0.25f, 0.0f, 1.0f)));
+                    /* Antecipa 45 ms de atraso eletromecânico + reversão de jerk para parar sem overshoot */
+                    const float d_avail = fmaxf(0.0f, abs_e - 0.008f - (0.045f * fabsf(s_mc.omega_ref_rad_s)));
+                    const float w_brk = sqrtf(2.0f * alpha_brk * d_avail);
+                    w_mag = fminf(omega_piv_max, fminf(w_start, w_brk));
+                }
+
+                const float w_goal = (e_th >= 0.0f) ? w_mag : -w_mag;
+                const float err_w_cmd = w_goal - s_mc.omega_ref_rad_s;
+                const float abs_ew = fabsf(err_w_cmd);
+
+                /* Na reversão de aceleração -> frenagem ou cruzamento do alvo, dobra autoridade de jerk */
+                const bool braking_or_reversing = (fabsf(w_goal) < fabsf(s_mc.omega_ref_rad_s)) ||
+                                                  ((w_goal * s_mc.omega_ref_rad_s) < 0.0f);
+                const float j_step = braking_or_reversing ? (2.0f * PIVOT_JERK_MAX_RAD_S3) : PIVOT_JERK_MAX_RAD_S3;
+
+                if ((abs_ew < (alpha_piv_max * dt * 0.5f)) && (fabsf(s_mc.alpha_ref_rad_s2) < (j_step * dt * 2.0f))) {
+                    s_mc.omega_ref_rad_s = w_goal;
+                    s_mc.alpha_ref_rad_s2 = 0.0f;
+                } else {
+                    const float a_mag_des = fminf(alpha_piv_max, sqrtf(2.0f * j_step * abs_ew));
+                    const float a_des = (err_w_cmd >= 0.0f) ? a_mag_des : -a_mag_des;
+                    const float da = j_step * dt;
+                    if (s_mc.alpha_ref_rad_s2 < a_des) {
+                        s_mc.alpha_ref_rad_s2 = fminf(a_des, s_mc.alpha_ref_rad_s2 + da);
+                    } else {
+                        s_mc.alpha_ref_rad_s2 = fmaxf(a_des, s_mc.alpha_ref_rad_s2 - da);
+                    }
+                    s_mc.alpha_ref_rad_s2 = prv_clampf(s_mc.alpha_ref_rad_s2, -alpha_piv_max, alpha_piv_max);
+                    s_mc.omega_ref_rad_s = prv_clampf(
+                        s_mc.omega_ref_rad_s + (s_mc.alpha_ref_rad_s2 * dt),
+                        -omega_piv_max, omega_piv_max);
+                }
+
+                omega_ref = s_mc.omega_ref_rad_s;
             }
-            float w_trapez = (e_th >= 0.0f) ? w_mag : -w_mag;
-            omega_ref = prv_clampf(0.5f * w_trapez + (KP_HEADING_INIT * 0.8f) * e_th,
-                                   -omega_prof_max, omega_prof_max);
         } else {
             const float omega_ff = v_target * kappa;
             const float omega_wall = prv_clampf(
                 -(KP_WALL_ALIGN_INIT * fuzzy.gamma_p * e_lat + KD_WALL_ALIGN_INIT * fuzzy.gamma_d * s_mc.de_lat_lpf),
                 -WALL_ALIGN_MAX_OMEGA_RAD_S, WALL_ALIGN_MAX_OMEGA_RAD_S);
 
-            /* Correção suave cross-track quando não há paredes guiando (ex.: diagonais retas / sala 2x2) */
+            /* Correção cross-track reforçada quando sem paredes (área aberta ou saída de corredor) */
             float theta_ct = 0.0f;
             if (!sp_metrics.left_wall_present && !sp_metrics.right_wall_present &&
                 !prv_is_arc_seg(&s_mc.seg) &&
                 (s_mc.seg.type != SEG_RECOVERY_BACK)) {
-                theta_ct = prv_clampf(atan2f(-0.8f * e_ct, fmaxf(fabsf(v_target), 180.0f)), -0.20f, 0.20f);
+                theta_ct = prv_clampf(atan2f(-1.0f * e_ct, fmaxf(fabsf(v_target), 150.0f)), -0.22f, 0.22f);
             }
 
             const float e_th = prv_wrap_pi((theta_ref + theta_ct) - pose.theta_rad);
             omega_ref = omega_ff
-                      + (KP_HEADING_INIT * fuzzy.gamma_p) * e_th
-                      - (KD_HEADING_INIT * fuzzy.gamma_d) * (pose.omega_rad_s - omega_ff)
+                      + (KP_HEADING_INIT * fuzzy.gamma_p * kp_vib_scale) * e_th
+                      - (KD_HEADING_INIT * fuzzy.gamma_d * kd_vib_scale) * (w_meas_pid - omega_ff)
                       + omega_wall;
             omega_ref = prv_clampf(omega_ref, -omega_prof_max, omega_prof_max);
         }
 
         /* 9. PID Cascata (derivada na medição com LPF 40 Hz + anti-windup) + RLS FF */
         const float dv_raw = (pose.v_mm_s - s_mc.prev_v_meas) / dt;
-        const float dw_raw = (pose.omega_rad_s - s_mc.prev_w_meas) / dt;
+        const float dw_raw = (w_meas_pid - s_mc.prev_w_meas) / dt;
         s_mc.prev_v_meas = pose.v_mm_s;
-        s_mc.prev_w_meas = pose.omega_rad_s;
+        s_mc.prev_w_meas = w_meas_pid;
         s_mc.dv_meas_lpf += MC_LPF_40HZ_ALPHA * (dv_raw - s_mc.dv_meas_lpf);
         s_mc.dw_meas_lpf += MC_LPF_40HZ_ALPHA * (dw_raw - s_mc.dw_meas_lpf);
 
         const float e_v = v_target - pose.v_mm_s;
-        const float e_w = omega_ref - pose.omega_rad_s;
+        const float e_w = omega_ref - w_meas_pid;
+
+        /* Durante o pivô 90°, utiliza ganhos PID angulares suavizados para evitar trancos */
+        const float kp_w_eff = (s_mc.seg.type == SEG_PIVOT)
+                                   ? (KP_OMEGA_INIT * PIVOT_PID_KP_SCALE * kp_vib_scale)
+                                   : (KP_OMEGA_INIT * fuzzy.gamma_p);
+        const float ki_w_eff = (s_mc.seg.type == SEG_PIVOT)
+                                   ? (KI_OMEGA_INIT * PIVOT_PID_KI_SCALE)
+                                   : (KI_OMEGA_INIT * fuzzy.gamma_i);
+        const float kd_w_eff = (s_mc.seg.type == SEG_PIVOT)
+                                   ? (KD_OMEGA_INIT * PIVOT_PID_KD_SCALE * kd_vib_scale)
+                                   : (KD_OMEGA_INIT * fuzzy.gamma_d);
 
         const float u_lin_unsat = (KP_VEL_LIN_INIT * fuzzy.gamma_p) * e_v
                                 + s_mc.int_v
                                 - (KD_VEL_LIN_INIT * fuzzy.gamma_d) * s_mc.dv_meas_lpf;
-        const float u_ang_unsat = (KP_OMEGA_INIT * fuzzy.gamma_p) * e_w
+        const float u_ang_unsat = kp_w_eff * e_w
                                 + s_mc.int_w
-                                - (KD_OMEGA_INIT * fuzzy.gamma_d) * s_mc.dw_meas_lpf;
+                                - kd_w_eff * s_mc.dw_meas_lpf;
 
         /* Feedforward RLS independente por roda */
         const float half_track = 0.5f * fmaxf(calib.track_width_mm, 20.0f);
@@ -739,8 +930,13 @@ static void task_motion_ctrl(void *arg)
             }
         }
 
-        const float u_l_sat = prv_clampf(u_l_raw, -MOTOR_PWM_MAX_DUTY, MOTOR_PWM_MAX_DUTY);
-        const float u_r_sat = prv_clampf(u_r_raw, -MOTOR_PWM_MAX_DUTY, MOTOR_PWM_MAX_DUTY);
+        /* Saturação física conjunta com limitador preditivo de corrente EMF no DRV8833 (usa pose se sem encoder) */
+        const bool has_enc_l = (pose.sensor_health_mask & SENSOR_HEALTH_ENC_L) != 0U;
+        const bool has_enc_r = (pose.sensor_health_mask & SENSOR_HEALTH_ENC_R) != 0U;
+        const float v_wheel_l_est = has_enc_l ? odom.vel_left_mm_s : (pose.v_mm_s - half_track * pose.omega_rad_s);
+        const float v_wheel_r_est = has_enc_r ? odom.vel_right_mm_s : (pose.v_mm_s + half_track * pose.omega_rad_s);
+        const float u_l_sat = prv_clamp_current_u(u_l_raw, v_wheel_l_est);
+        const float u_r_sat = prv_clamp_current_u(u_r_raw, v_wheel_r_est);
 
         /* Anti-windup por back-calculation nos dois integradores */
         const float u_lin_sat = 0.5f * (u_l_sat + u_r_sat) - 0.5f * (u_ff_l + u_ff_r);
@@ -749,21 +945,27 @@ static void task_motion_ctrl(void *arg)
             s_mc.int_v + ((KI_VEL_LIN_INIT * fuzzy.gamma_i) * e_v + MC_ANTI_WINDUP_KB * (u_lin_sat - u_lin_unsat)) * dt,
             -MC_INTEGRAL_MAX_U, MC_INTEGRAL_MAX_U);
         s_mc.int_w = prv_clampf(
-            s_mc.int_w + ((KI_OMEGA_INIT * fuzzy.gamma_i) * e_w + MC_ANTI_WINDUP_KB * (u_ang_sat - u_ang_unsat)) * dt,
+            s_mc.int_w + (ki_w_eff * e_w + MC_ANTI_WINDUP_KB * (u_ang_sat - u_ang_unsat)) * dt,
             -MC_INTEGRAL_MAX_U, MC_INTEGRAL_MAX_U);
 
-        /* 10. Detecção de stall (motor energizado sem giro das rodas) */
-        const bool l_stalled = (fabsf(u_l_sat) >= STALL_PWM_MIN) && (fabsf(odom.vel_left_mm_s) <= STALL_VEL_MAX_MM_S);
-        const bool r_stalled = (fabsf(u_r_sat) >= STALL_PWM_MIN) && (fabsf(odom.vel_right_mm_s) <= STALL_VEL_MAX_MM_S);
-        if (l_stalled || r_stalled) {
+        /* 10. Detecção de stall tolerante à ausência de encoders (evita falso stall em modo degradado) */
+        const bool l_stalled = has_enc_l && (fabsf(u_l_sat) >= STALL_PWM_MIN) && (fabsf(odom.vel_left_mm_s) <= STALL_VEL_MAX_MM_S);
+        const bool r_stalled = has_enc_r && (fabsf(u_r_sat) >= STALL_PWM_MIN) && (fabsf(odom.vel_right_mm_s) <= STALL_VEL_MAX_MM_S);
+        const bool imu_only_stall = !has_enc_l && !has_enc_r &&
+                                    ((pose.sensor_health_mask & SENSOR_HEALTH_IMU) != 0U) &&
+                                    (fmaxf(fabsf(u_l_sat), fabsf(u_r_sat)) >= 0.45f) &&
+                                    (fabsf(sp_metrics.a_cm_x_m_s2) < 0.08f) &&
+                                    (fabsf(w_meas_pid) < 0.08f);
+        if (l_stalled || r_stalled || imu_only_stall) {
             s_mc.stall_ms += TASK_CTRL_PERIOD_MS;
-            if (s_mc.stall_ms >= STALL_TIMEOUT_MS) {
+            if (s_mc.stall_ms >= (imu_only_stall ? (STALL_TIMEOUT_MS + 180U) : STALL_TIMEOUT_MS)) {
                 s_mc.stall_latched = true;
                 s_mc.active = false;
                 prv_reset_pid_state();
                 prv_disengage_motors(true);
                 ESP_LOGE(TAG, "STALL detectado (u=[%.2f, %.2f], v=[%.1f, %.1f])!",
-                         u_l_sat, u_r_sat, odom.vel_left_mm_s, odom.vel_right_mm_s);
+                         (double)u_l_sat, (double)u_r_sat,
+                         (double)v_wheel_l_est, (double)v_wheel_r_est);
             }
         } else {
             s_mc.stall_ms = 0U;
@@ -777,15 +979,17 @@ static void task_motion_ctrl(void *arg)
             (void)drv_drv8833_set_motors(u_l_sat, u_r_sat);
         }
 
-        /* 11. Atualização online do RLS, mu_floor e escala IR a 100 Hz */
+        /* 11. Atualização online do RLS, mu_floor e escala IR a 100 Hz (com guarda de curva e encoders) */
         s_mc.rls_div_cnt++;
         if (s_mc.rls_div_cnt >= 10U) {
             s_mc.rls_div_cnt = 0U;
-            ml_adaptive_update_100hz(
+            ml_adaptive_update_100hz_ex(
                 odom.vel_left_mm_s, odom.vel_right_mm_s,
                 u_l_sat, u_r_sat,
                 pose.a_lat_m_s2, pose.omega_rad_s, calib.g_local,
                 sp_metrics.slip_detected,
+                (has_enc_l && has_enc_r),
+                turn_gating_now,
                 sp_metrics.d_perp_left_mm, sp_metrics.left_wall_present,
                 sp_metrics.d_perp_right_mm, sp_metrics.right_wall_present,
                 psi, 0.010f
@@ -803,6 +1007,7 @@ static void task_motion_ctrl(void *arg)
             .rls_kv_right = kv_r,
             .slip_detected = sp_metrics.slip_detected,
             .stall_detected = s_mc.stall_latched,
+            .turn_gating_active = turn_gating_now,
             .seg_seq_done = s_mc.seg_seq_done,
             .seg_active = s_mc.active ? s_mc.seg.seq_id : 0U,
             .battery_v = BATTERY_NOMINAL_V,

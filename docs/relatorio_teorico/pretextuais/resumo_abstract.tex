@@ -1,0 +1,126 @@
+% ==============================================================================
+% resumo_abstract.tex — Resumo e Abstract Conforme ABNT NBR 6028:2021
+% ==============================================================================
+% Projeto   : Micromouse MicroRato (X TUR — UFU 2026)
+% Estrutura : Parágrafo único em português e versão correspondente em inglês,
+%             seguidos das respectivas palavras-chave / keywords.
+% ==============================================================================
+
+% ------------------------------------------------------------------------------
+% 1. Resumo na Língua Vernácula
+% ------------------------------------------------------------------------------
+\begin{resumo}
+Este tratado apresenta a fundamentação teórico-matemática, o projeto de
+hardware, a modelagem dinâmica e a arquitetura de software embarcado em tempo
+real do robô autônomo Micromouse \textit{MicroRato}, concebido para disputar o
+X Torneio Universitário de Robótica (X TUR 2026) na Universidade Federal de
+Uberlândia (UFU). Sob envoltória assimétrica de \SI{136,2}{\milli\metre} de
+largura por \SI{103,1}{\milli\metre} de comprimento, abaixo do limite
+regulamentar de \SI{160,0}{\milli\metre}, o sistema integra o módulo dual-core
+\texttt{ESP32-WROVER-E} a \SI{240}{\mega\hertz}, unidade inercial de seis eixos
+\texttt{LSM6DS3} a \SI{400}{\hertz} em montagem tridimensional arbitrária, três
+sensores ópticos infravermelhos \texttt{APDS-9960} a \SI{200}{\hertz} com
+multiplexação dinâmica de linha de dados via matriz GPIO no barramento
+\texttt{I2C1}, driver dual ponte-H \texttt{DRV8833} alimentado por bateria
+Li-Ion 2S \num{18650} em modulação \textit{Slow Decay} a \SI{25}{\kilo\hertz}
+(saturação operacional em \num{0,95}, compensação lógica de polaridade invertida
+e limitador preditivo de corrente $\le \SI{1,45}{\ampere}$), e micromotores N20
+de \SIrange{7,2}{8,4}{\volt} CC (\num{150} RPM, redução $100 \pm 1{,}5:1$) com
+rodas de $\varnothing\,\SI{66,5}{\milli\metre}$ e decodificação em quadratura
+$4\times$ por hardware (\texttt{PCNT}, \num{2800} contagens/volta) com janela
+deslizante de oito amostras em \SI{1000}{\hertz}. O firmware, estruturado em
+\num{16} componentes modulares (\texttt{mm\_*}) distribuídos em \num{10} tarefas
+sobre \texttt{ESP-IDF v6.1.0} e \texttt{FreeRTOS} SMP sem alocação dinâmica em
+laços críticos, ocupa \SI{429232}{\byte} em imagem binária,
+\SI{47,56}{\percent} da memória DRAM interna estática (\SI{85950}{\byte}) e
+\SI{58928}{\byte} em PSRAM, com escalonamento analisado por RMS/RTA, validação
+física em bancada e aprovação integral nas \num{9} suítes de testes unitários e
+de simulação física em C17 (\num{3868} verificações sem falhas). Do ponto de
+vista algorítmico, formalizam-se quatro pilares integrados: (i) autocalibração
+tridimensional arbitrária sem \textit{prior} CAD (\texttt{calib\_v3},
+\SI{216}{\byte}) combinando estatística online de Welford, descoberta do eixo de
+guinada 3D via autodecomposição simétrica de Jacobi e correlação cruzada,
+ortonormalização em $\SOthree$, estimação OLS acoplada $3\times 3$ do vetor
+alavanca $\vetrIMU$, metrologia longa autônoma das rodas em \SI{2880}{\milli\metre}
+($18 \times \SI{16}{\centi\metre}$) com rejeição de derrapagens e filtro
+Mediana/MAD contra tremores, e ajuste óptico robusto IRLS Huber--Cauchy
+Levenberg--Marquardt; (ii) Filtro de Kalman Estendido de seis estados em
+\SI{1000}{\hertz} com integração RK2, forma estabilizada de Joseph, atualização
+estacionária ZUPT, transporte 3D completo com diferenciador Savitzky--Golay,
+bloqueio estrito em curvas (\texttt{turn\_gating} de \SI{60}{\milli\second}),
+fusão estrutural via \texttt{TOPIC\_CELL\_TRUTH} e degradação graciosa completa
+na ausência de paredes ou sensores; (iii) controle em cascata com filtragem
+ML adaptativa anti-tremor (\texttt{ml\_heading\_vib\_step}) com ganho DC
+unitário e congelamento de deriva de referência, identificação RLS $3\times 3$
+($\lambda = \num{0,995}$ a \SI{100}{\hertz}), escalonamento Fuzzy-PID Sugeno
+normalizado na folga real ($\SI{14,4}{\milli\metre}$) e desaceleração
+cossenoidal progressiva nos \SI{90,0}{\milli\metre} prévios às curvas; e
+(iv) mapeamento topológico Bayesiano tolerante a desvios construtivos de
+\SI{\pm 5,0}{\milli\metre}, busca \textit{Flood Fill} e Dijkstra/A* em
+\num{1024} estados e compilação de trajetórias ortogonais com pivôs estritos de
+\SI{90}{\deg} no próprio eixo (\textit{S-curve} angular de arranque limitado,
+zona linear de pouso e PID suavizado) e perfilamento \textit{Forward--Backward}.
+
+\vspace{\onelineskip}
+\noindent
+\textbf{Palavras-chave:} \palavraschavept
+\end{resumo}
+
+% ------------------------------------------------------------------------------
+% 2. Abstract em Língua Estrangeira (Inglês)
+% ------------------------------------------------------------------------------
+\begin{resumo}[Abstract]
+This treatise establishes the theoretical-mathematical foundations, hardware
+architecture, dynamic modeling, and real-time embedded software design of the
+autonomous Micromouse robot \textit{MicroRato}, engineered for the 10th
+University Robotics Tournament (X TUR 2026) at the Federal University of
+Uberlândia (UFU). Built within an asymmetric \SI{136.2}{\milli\metre} by
+\SI{103.1}{\milli\metre} footprint below the \SI{160.0}{\milli\metre}
+competition limit, the platform combines a dual-core \texttt{ESP32-WROVER-E}
+microcontroller at \SI{240}{\mega\hertz}, an arbitrarily mounted six-axis
+\texttt{LSM6DS3} inertial measurement unit sampled at \SI{400}{\hertz}, three
+\texttt{APDS-9960} infrared proximity sensors at \SI{200}{\hertz} multiplexed on
+\texttt{I2C1} through dynamic GPIO-matrix SDA switching, a \texttt{DRV8833} dual
+H-bridge powered by a 2S \num{18650} Li-Ion battery at \SI{25}{\kilo\hertz} in
+\textit{Slow Decay} mode (capped at \num{0.95} duty, logical polarity
+compensation, and a predictive $\le \SI{1.45}{\ampere}$ current limiter), and
+\SIrange{7.2}{8.4}{\volt}~DC \num{150}~RPM N20 gearmotors ($100 \pm 1.5:1$,
+$\varnothing\,\SI{66.5}{\milli\metre}$ wheels) equipped with hardware $4\times$
+quadrature pulse counters (\texttt{PCNT}, \num{2800} counts/rev) using an
+eight-sample sliding window at \SI{1000}{\hertz}. Implemented across \num{16}
+strictly acyclic components (\texttt{mm\_*}) and \num{10} tasks on
+\texttt{ESP-IDF v6.1.0} and \texttt{FreeRTOS} SMP without dynamic allocation in
+critical loops, the verified firmware binary occupies \SI{429232}{\byte} while
+consuming \SI{47.56}{\percent} of internal static DRAM (\SI{85950}{\byte}) and
+\SI{58928}{\byte} of PSRAM, with verified real-time schedulability, physical
+bench validation, and complete approval across all \num{9} C17 unit and physics
+simulation test suites (\num{3868} checks passed, zero failures). Four coupled
+mathematical pillars are rigorously derived and mapped to the C17
+implementation: (i) CAD-prior-free arbitrary 3D self-calibration
+(\texttt{calib\_v3}, \SI{216}{\byte}) combining Welford online variance
+estimation, 3D yaw-axis discovery via Jacobi eigendecomposition and
+cross-correlation, $\SOthree$ orthogonalization, coupled $3\times 3$ OLS lever-arm
+identification, \SI{2880}{\milli\metre} ($18 \times \SI{16}{\centi\metre}$)
+long-distance wheel metrology with slip rejection and Median/MAD tremor
+filtering, and robust IRLS Huber--Cauchy Levenberg--Marquardt infrared curve
+fitting; (ii) a six-state Extended Kalman Filter at \SI{1000}{\hertz} using RK2
+midpoint propagation, Joseph stabilized covariance updates, stationary ZUPT, 3D
+Savitzky--Golay rigid-body transport, strict turn data-gating
+(\texttt{turn\_gating} of \SI{60}{\milli\second}), cell-truth fusion via
+\texttt{TOPIC\_CELL\_TRUTH}, and full graceful degradation without walls or
+sensors; (iii) cascade velocity and heading control featuring ML adaptive
+anti-tremor filtering (\texttt{ml\_heading\_vib\_step}) with unity DC gain and
+bias-reference freezing, $3\times 3$ Recursive Least Squares feedforward
+($\lambda = \num{0.995}$ at \SI{100}{\hertz}), nine-rule Sugeno Fuzzy-PID gain
+scheduling normalized by the real lateral clearance ($\SI{14.4}{\milli\metre}$),
+and progressive cosine pre-turn deceleration over \SI{90.0}{\milli\metre}; and
+(iv) Bayesian log-odds maze mapping tolerant to \SI{\pm 5.0}{\milli\metre}
+wall deviations, coupled to \textit{Flood Fill}, a \num{1024}-state Dijkstra/A*
+solver, and strictly orthogonal trajectories with jerk-limited S-curve
+in-place $\SI{90}{\deg}$ pivots (linear landing zone and softened pivot PID)
+plus Forward--Backward velocity profiling.
+
+\vspace{\onelineskip}
+\noindent
+\textbf{Keywords:} \palavraschaveen
+\end{resumo}

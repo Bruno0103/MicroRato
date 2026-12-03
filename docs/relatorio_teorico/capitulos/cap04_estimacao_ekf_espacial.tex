@@ -1,0 +1,741 @@
+% ==============================================================================
+% cap04_estimacao_ekf_espacial.tex — Capítulo 4: EKF 6-DOF e Domínio Espacial
+% ==============================================================================
+% Projeto   : Micromouse MicroRato — X Torneio Universitário de Robótica (X TUR)
+% Instituição: Universidade Federal de Uberlândia (UFU)
+% Escopo    : Cinemática diferencial não holonômica, compensação trigonométrica
+%             exata dos 3 sensores APDS-9960 sob desalinhamento psi, Filtro de
+%             Kalman Estendido de 6 estados a 1000 Hz (state_estimator.c) com
+%             integração RK2, Jacobiana F completa, matriz Q(dt), atualização
+%             escalar na forma de Joseph (referenciando Apêndice A), detecção de
+%             slip (95 mm/s -> 25x R_enc), preservação de referência (bias_freeze),
+%             turn_gating (60 ms), fusão CELL_TRUTH (±5 mm) e degradação graciosa.
+% ==============================================================================
+
+\chapter{Fusão Sensorial via Filtro de Kalman Estendido e Análise no Domínio Espacial}
+\label{cap:ekf_espacial}
+
+Em corridas competitivas dentro do labirinto do X~TUR, o robô \textit{MicroRato}
+executa acelerações longitudinais de até \SI{1500}{\milli\metre\per\second\squared}
+e pivôs estritos de \SI{90}{\deg} sobre o próprio eixo sob piso de atrito
+variável e possíveis vibrações mecânicas \cite{xtur_ufu_2026}, conforme os
+limites definidos em \texttt{robot\_params.h}. Nessas condições dinâmicas, nenhuma
+modalidade sensorial isolada sustenta precisão submilimétrica: a odometria das
+rodas sofre escorregamento transiente e erro em derrapagens, o giroscópio MEMS
+apresenta deriva térmica de \textit{bias} e contaminação por tremores em alta
+frequência, e os sensores infravermelhos fornecem medições descontínuas
+condicionadas à presença de paredes e à estabilidade do chassi fora de curvas.
+
+O componente \texttt{mm\_kinematics} (\texttt{state\_estimator.c}) resolve esse
+acoplamento na tarefa determinística \texttt{task\_state\_estimator} (Core~1,
+prioridade~\num{9}, período de \SI{1}{\milli\second}) integrando quatro mecanismos
+cooperativos: um Filtro de Kalman Estendido (EKF) de seis estados a
+\SI{1000}{\hertz} com integração RK2 e forma estabilizada de Joseph
+\cite{kalman_1960,barshalom_2001,thrun_2005}; o bloco de proteção anti-tremor
+com congelamento de referência (\texttt{ml\_heading\_vib\_step}); o processador
+geométrico no domínio espacial com passo $\dsStep = \SI{2,0}{\milli\metre}$; e a
+fusão multi-modal com a verdade estrutural da pista (\texttt{TOPIC\_CELL\_TRUTH}),
+suportada por monitoramento contínuo \texttt{SENSOR\_HEALTH\_*} que garante
+degradação graciosa completa até a chegada mesmo na ausência de paredes ou de
+subsistemas sensoriais.
+
+% ==============================================================================
+\section{Cinemática Diferencial Não Holonômica e Compensação Geométrica IR}
+\label{sec:cap4_cinematica_ir}
+% ==============================================================================
+
+Modela-se o chassi do \textit{MicroRato} como um veículo planar de tração
+diferencial dotado de duas rodas coaxiais independentes espaçadas pela bitola
+calibrada $b_{\mathrm{bitola}}$ (nominal \SI{111,2}{\milli\metre}) e apoios
+deslizantes passivos \cite{siegwart_2011}. A postura planar no referencial
+global do labirinto ($+X$ Leste, $+Y$ Norte) é representada pelo vetor de
+configuração $\vet{q} = [x,\, y,\, \theta]\transp \in \SEtwo$, no qual $(x,y)$
+localiza o centro $O$ do eixo das rodas e $\theta \in (-\pi,\, \pi]$ mede a
+orientação do eixo frontal $+\hat{\vet{x}}_b$ em relação a $+X$.
+
+\begin{definicao}{Restrição Cinemática Não Holonômica e Mapeamento Diferencial}{cinematica-nao-holonomica}
+Sob a hipótese de rolamento puro sem deslizamento lateral no ponto médio $O$ do
+eixo motriz, a projeção da velocidade linear global $[\dot{x},\, \dot{y}]\transp$
+sobre o eixo transversal $\hat{\vet{y}}_b = [-\sin\theta,\, \cos\theta]\transp$
+anula-se identicamente, impondo a restrição de Pfaff:
+\begin{equation}
+  \label{eq:cap4_nao_holonomica}
+  \dot{x}\sin\theta - \dot{y}\cos\theta = 0.
+\end{equation}
+Denotando por $(v_L, v_R)$ as velocidades tangenciais instantâneas das rodas
+esquerda e direita medidas pelos contadores de pulso em quadratura $4\times$
+(\texttt{PCNT}), o mapeamento linear para o espaço de velocidades do corpo
+$(v, \omega)$ e a evolução cinemática admissível em $\SEtwo$ escrevem-se como:
+\begin{equation}
+  \label{eq:cap4_diff_drive}
+  v = \frac{v_L + v_R}{2}, \qquad
+  \omega = \frac{v_R - v_L}{b_{\mathrm{bitola}}}, \qquad
+  \begin{bmatrix} \dot{x} \\ \dot{y} \\ \dot{\theta} \end{bmatrix}
+  = \begin{bmatrix} \cos\theta \\ \sin\theta \\ 0 \end{bmatrix} v
+  + \begin{bmatrix} 0 \\ 0 \\ 1 \end{bmatrix} \omega.
+\end{equation}
+\end{definicao}
+
+A restrição \eqref{eq:cap4_nao_holonomica} é estritamente não holonômica porque a
+forma diferencial $\vet{\omega}_1 = \sin\theta\,\mathrm{d}x - \cos\theta\,\mathrm{d}y$
+não admite fator integrante \cite{lynch_2017,siciliano_2009}. De fato, sendo
+$\vet{g}_1(\vet{q}) = [\cos\theta,\, \sin\theta,\, 0]\transp$ e $\vet{g}_2(\vet{q})
+= [0,\, 0,\, 1]\transp$ os campos vetoriais de controle de \eqref{eq:cap4_diff_drive},
+seu colchete de Lie vale $[\vet{g}_1, \vet{g}_2](\vet{q}) = \frac{\partial \vet{g}_2}{\partial \vet{q}}\vet{g}_1
+- \frac{\partial \vet{g}_1}{\partial \vet{q}}\vet{g}_2 = [\sin\theta,\, -\cos\theta,\, 0]\transp$,
+vetor linearmente independente de $\{\vet{g}_1, \vet{g}_2\}$. Portanto, a
+distribuição de velocidades possui posto completo em $\R^3$ após uma iteração de
+Lie, implicando que deslocamentos laterais puros são realizáveis mediante
+sequências alternadas de rotação e translação, embora a velocidade lateral
+instantânea seja restrita a zero.
+
+\subsection{Compensação Trigonométrica dos Três Sensores \texorpdfstring{\texttt{APDS-9960}}{APDS-9960}}
+\label{subsec:cap4_comp_ir}
+
+O chassi possui três sensores ópticos \texttt{APDS-9960} \cite{broadcom_apds9960_2015}
+posicionados excentricamente em relação à origem $O$ do eixo das rodas: o sensor
+frontal em $(\Lfront,\, 0)$ com $\Lfront = \SI{68,0}{\milli\metre}$, o sensor
+lateral esquerdo em $(\Lside,\, +\Wside)$ e o direito em $(\Lside,\, -\Wside)$,
+com $\Lside = \SI{50,1}{\milli\metre}$, $\Wside = \SI{36,0}{\milli\metre}$ e
+altura do plano óptico $z_{\mathrm{IR}} = \SI{25,3}{\milli\metre}$. O
+deslocamento frontal $\Lside$ das unidades laterais antecipa a detecção de
+aberturas e postes de junção antes que o eixo motriz alcance a fronteira da
+célula; contudo, qualquer erro angular $\psi$ em relação ao eixo do corredor
+acopla $\Lside$ e o alongamento oblíquo dos feixes ópticos nas distâncias medidas.
+
+Seja $\theta_{\mathrm{corredor}} \in \{0,\, +\pi/2,\, -\pi/2,\, \pi\}$ o ângulo
+da direção cardeal mais próxima de $\theta$ (\texttt{DIR\_EAST}, \texttt{DIR\_NORTH},
+\texttt{DIR\_SOUTH} ou \texttt{DIR\_WEST}), e defina-se o ângulo de
+desalinhamento relativo ao corredor por:
+\begin{equation}
+  \label{eq:cap4_psi_def}
+  \psi = \wrappifn{\theta - \theta_{\mathrm{corredor}}} \in (-\pi,\, \pi],
+\end{equation}
+em que $\wrappifn{\cdot}$ reduz ângulos ao intervalo $(-\pi, \pi]$ por adição de
+múltiplos inteiros de $2\pi$. A \figref{geometria_sensores_ir} ilustra a
+geometria exata de projeção dos três feixes no interior de uma célula.
+
+\begin{figure}[htbp]
+  \centering
+  \caption{Geometria dos três sensores infravermelhos \texttt{APDS-9960} ($\Lfront = \SI{68,0}{\milli\metre}$, $\Lside = \SI{50,1}{\milli\metre}$, $\Wside = \SI{36,0}{\milli\metre}$) sob desalinhamento angular $\psi$ em corredor de vão livre $\freeGap = \SI{165}{\milli\metre}$.}
+  \label{fig:geometria_sensores_ir}
+  \resizebox{0.96\linewidth}{!}{\input{figuras/fig_geometria_sensores_ir}}
+  \fonte{Elaboração própria (2026), com base em \texttt{robot\_params.h} e \texttt{state\_estimator.c}.}
+\end{figure}
+
+\begin{proposicao}{Compensação Trigonométrica Exata dos Sensores IR sob Desalinhamento $\psi$}{compensacao-geometria-ir}
+Sejam $d_{\mathrm{front}}$, $d_{\mathrm{left}}$ e $d_{\mathrm{right}}$ as
+distâncias calibradas da face de cada sensor até o ponto de incidência na
+respectiva parede, com o robô rotacionado por $\psi \in (-\pi/2,\, \pi/2)$ em
+relação ao eixo do corredor. As distâncias perpendiculares exatas do centro $O$
+do eixo das rodas às paredes frontal ($\dPerp{F}$), esquerda ($\dPerp{L}$) e
+direita ($\dPerp{R}$) são dadas por:
+\begin{align}
+  \dPerp{F} &= \left(\Lfront + d_{\mathrm{front}}\right)\cos\psi, \label{eq:cap4_dperp_f} \\
+  \dPerp{L} &= \left(\Wside + d_{\mathrm{left}}\right)\cos\psi + \Lside\sin\psi, \label{eq:cap4_dperp_l} \\
+  \dPerp{R} &= \left(\Wside + d_{\mathrm{right}}\right)\cos\psi - \Lside\sin\psi. \label{eq:cap4_dperp_r}
+\end{align}
+\end{proposicao}
+
+\begin{demonstracao}
+Considere o referencial local do corredor com origem instantânea no centro $O$ do
+eixo das rodas, eixo $+X_{\mathrm{corr}}$ paralelo ao corredor e sentido de
+avanço nominal, e eixo $+Y_{\mathrm{corr}}$ perpendicular apontando para a parede
+esquerda. Como o referencial do corpo $\mathcal{B}$ encontra-se girado de $\psi$
+no sentido anti-horário em torno de $+Z$ relativamente ao corredor, um ponto de
+coordenadas locais $(x_b, y_b)$ no chassi mapeia-se ao referencial do corredor
+pela rotação planar $\mat{R}_z(\psi)$:
+\begin{equation}
+  \label{eq:cap4_rot_corr}
+  \begin{bmatrix} \Delta X_{\mathrm{corr}} \\ \Delta Y_{\mathrm{corr}} \end{bmatrix}
+  = \begin{bmatrix} \cos\psi & -\sin\psi \\ \sin\psi & \cos\psi \end{bmatrix}
+    \begin{bmatrix} x_b \\ y_b \end{bmatrix}
+  = \begin{bmatrix}
+      x_b\cos\psi - y_b\sin\psi \\
+      x_b\sin\psi + y_b\cos\psi
+    \end{bmatrix}.
+\end{equation}
+Avaliam-se agora os pontos de impacto dos três feixes ópticos:
+\begin{enumerate}
+  \item \textbf{Feixe frontal:} parte da face $(\Lfront, 0)$ ao longo de $+\hat{\vet{x}}_b$, atingindo a parede frontal em coordenadas do corpo $(x_b, y_b) = (\Lfront + d_{\mathrm{front}},\, 0)$. Substituindo na primeira linha de \eqref{eq:cap4_rot_corr}, a distância normal de $O$ até o plano da parede frontal vale $\dPerp{F} = \Delta X_{\mathrm{corr}} = (\Lfront + d_{\mathrm{front}})\cos\psi$, provando \eqref{eq:cap4_dperp_f}.
+  \item \textbf{Feixe esquerdo:} parte de $(\Lside, +\Wside)$ perpendicularmente ao chassi ao longo de $+\hat{\vet{y}}_b$, atingindo a parede esquerda em $(x_b, y_b) = (\Lside,\, \Wside + d_{\mathrm{left}})$. Substituindo na segunda linha de \eqref{eq:cap4_rot_corr}, a coordenada normal à parede esquerda resulta em $\dPerp{L} = \Delta Y_{\mathrm{corr}} = \Lside\sin\psi + (\Wside + d_{\mathrm{left}})\cos\psi$, provando \eqref{eq:cap4_dperp_l}.
+  \item \textbf{Feixe direito:} parte de $(\Lside, -\Wside)$ ao longo de $-\hat{\vet{y}}_b$, atingindo a parede direita em $(x_b, y_b) = (\Lside,\, -(\Wside + d_{\mathrm{right}}))$. Como a parede direita situa-se no semieixo $-Y_{\mathrm{corr}}$, a distância perpendicular positiva vale $\dPerp{R} = -\Delta Y_{\mathrm{corr}} = -\left[\Lside\sin\psi - (\Wside + d_{\mathrm{right}})\cos\psi\right] = (\Wside + d_{\mathrm{right}})\cos\psi - \Lside\sin\psi$, provando \eqref{eq:cap4_dperp_r}.
+\end{enumerate}
+\end{demonstracao}
+
+A presença booleana de paredes é testada sobre as distâncias compensadas pelos
+limiares $\dPerp{F} < \SI{145,0}{\milli\metre}$ e $\dPerp{L,R} < \SI{125,0}{\milli\metre}$.
+Sempre que \texttt{turn\_gating\_active} estiver falso e $\absval{\psi} < \SI{0,22}{\radian}$ ($\approx \SI{12,6}{\deg}$),
+computa-se o desvio lateral $e_{\mathrm{lat}}$ usando o centro real e o vão livre
+calibrado fornecidos pelo tópico \texttt{TOPIC\_CELL\_TRUTH} ($c_{x,y}^{\mathrm{real}}$,
+$\freeGap^{\mathrm{real}}$ quando válidos, ou nominais $\freeGap = \SI{165,0}{\milli\metre}$)
+sob tolerância construtiva de $\pm\SI{5,0}{\milli\metre}$:
+\begin{itemize}
+  \item \textbf{Duas paredes laterais:} desde que o vão observado $\dPerp{L} + \dPerp{R}$
+    pertença ao intervalo válido com margem de $\pm\SI{5,0}{\milli\metre}$ mais banda
+    de medição ($[\freeGap^{\mathrm{real}} - \SI{24,0}{\milli\metre},\, \freeGap^{\mathrm{real}} + \SI{24,0}{\milli\metre}]$,
+    i.e., $\approx [141,\, 189]\,\si{\milli\metre}$ nominal), utiliza-se a diferença
+    simétrica $e_{\mathrm{lat}} = \frac{1}{2}(\dPerp{R} - \dPerp{L})$ com variância
+    $R_{\mathrm{wall},2} = 4{,}5^2 = \SI{20,25}{\milli\metre\squared}$;
+  \item \textbf{Uma parede lateral:} usa-se a referência local $\frac{1}{2}\freeGap^{\mathrm{real}}$
+    (típico $\SI{82,5}{\milli\metre}$) com $e_{\mathrm{lat}} = \frac{1}{2}\freeGap^{\mathrm{real}} - \dPerp{L}$
+    (ou $\dPerp{R} - \frac{1}{2}\freeGap^{\mathrm{real}}$), sob variância
+    $R_{\mathrm{wall},1} = 10{,}0^2 = \SI{100,0}{\milli\metre\squared}$ e \textit{gate}
+    estrito de inovação $\absval{\innov} < \Delta_{\mathrm{tol}} + \SI{12,0}{\milli\metre} = \SI{17,0}{\milli\metre}$.
+\end{itemize}
+De acordo com o sinal de $e_{\mathrm{lat}}$ (positivo quando deslocado para o
+lado esquerdo $+\hat{\vet{y}}_b$), a medição absoluta de coordenada transversal
+$z_{\mathrm{coord}}$ para cada direção cardeal assume o formato $c_x - e_{\mathrm{lat}}$
+(Norte), $c_x + e_{\mathrm{lat}}$ (Sul), $c_y + e_{\mathrm{lat}}$ (Leste) ou
+$c_y - e_{\mathrm{lat}}$ (Oeste).
+
+% ==============================================================================
+\section{Formulação do Filtro de Kalman Estendido de 6 Estados a \texorpdfstring{\SI{1000}{\hertz}}{1000 Hz}}
+\label{sec:cap4_ekf_6dof}
+% ==============================================================================
+
+O vetor de estado completo mantido pelo EKF em \texttt{state\_estimator.c} reúne
+postura, velocidades e deriva do giroscópio vertical:
+\begin{equation}
+  \label{eq:cap4_estado_ekf}
+  \stateEKF_k
+  = \begin{bmatrix}
+      x_k & y_k & \theta_k & v_k & \omega_k & b_{\omega_z,k}
+    \end{bmatrix}\transp \in \R^6,
+\end{equation}
+em que $(x_k, y_k)$ estão em \si{\milli\metre}, $\theta_k \in (-\pi, \pi]$ em
+\si{\radian}, $v_k$ em \si{\milli\metre\per\second}, $\omega_k$ em
+\si{\radian\per\second} e $\biasWz$ representa o \textit{bias} residual variante
+no tempo do giroscópio em torno de $Z_b$ (\si{\radian\per\second}), que se soma
+à calibração estática $\vetBiasGyro$ da Fase~1 para absorver deriva térmica em
+prova. Na reinicialização sobre a célula de partida, fixa-se a covariância
+inicial diagonal $\covEKF_0 = \diag{25{,}0;\ 25{,}0;\ 0{,}02;\ 100{,}0;\ 0{,}25;\ 0{,}002}$.
+
+\subsection{Predição Runge--Kutta do Ponto Médio (RK2), Jacobiana \texorpdfstring{$\jacobF_k$}{F\_k} e Matriz \texorpdfstring{$\procQ$}{Q}}
+\label{subsec:cap4_ekf_rk2}
+
+Em cada ciclo de $\Delta t \approx \SI{0,001}{\second}$ (\SI{1000}{\hertz}), a
+entrada cinemática de aceleração longitudinal reduzida ao centro do eixo é
+convertida para \si{\milli\metre\per\second\squared} via $u_a = 1000\,a_{\mathrm{cm},x}$
+pela equação completa de transporte 3D com $\vetrIMU = [r_x,\, r_y,\, r_z]\transp$ e
+derivador vetorial Savitzky--Golay de 5 pontos sobre os três eixos
+($\vet{\alpha}_{\mathrm{b}} = [\alpha_x,\, \alpha_y,\, \alpha_z]\transp$); sob
+estados estacionários comprovados (ou ausência de encoders com comandos nulos),
+aplica-se $u_a = 0$ e atualização ZUPT ($v=0$, $\omega=0$) sem deriva. Em vez da integração de Euler explícita de
+primeira ordem — que acumula erro sistemático de curvatura em giros rápidos —, a
+rotina \texttt{prv\_ekf\_predict\_rk2} emprega o método de Runge--Kutta de
+segunda ordem (ponto médio) avaliado em $\theta_{\mathrm{mid}}$ e $v_{\mathrm{mid}}$:
+\begin{equation}
+  \label{eq:cap4_rk2_mid}
+  \theta_{\mathrm{mid}} = \theta_k + \frac{1}{2}\Delta t\,\omega_k, \qquad
+  v_{\mathrm{mid}} = v_k + \frac{1}{2}\Delta t\,u_a.
+\end{equation}
+O modelo de transição discreto $\stateEKF_{k+1|k} = \vet{f}_{\mathrm{RK2}}(\stateEKF_k, u_a, \Delta t)$
+propaga os estados de postura e velocidade por:
+\begin{equation}
+  \label{eq:cap4_ekf_pred_x}
+  \vet{f}_{\mathrm{RK2}}(\stateEKF_k, u_a, \Delta t)
+  = \begin{bmatrix}
+      x_k + \Delta t\,v_{\mathrm{mid}}\cos\theta_{\mathrm{mid}} \\
+      y_k + \Delta t\,v_{\mathrm{mid}}\sin\theta_{\mathrm{mid}} \\
+      \wrappifn{\theta_k + \Delta t\,\omega_k} \\
+      v_k + \Delta t\,u_a \\
+      \omega_k \\
+      b_{\omega_z,k}
+    \end{bmatrix},
+\end{equation}
+modelando $\omega_k$ e $b_{\omega_z,k}$ como passeios aleatórios puros no passo
+de predição, posteriormente corrigidos pelas medições de alta taxa.
+
+Diferenciando exatamente \eqref{eq:cap4_ekf_pred_x} em relação a cada componente
+de $\stateEKF_k$ e empregando a regra da cadeia sobre $\theta_{\mathrm{mid}}(\theta_k, \omega_k)$
+e $v_{\mathrm{mid}}(v_k)$ dados por \eqref{eq:cap4_rk2_mid}, obtêm-se todas as
+entradas não nulas da matriz jacobiana $\jacobF_k = \left.\frac{\partial \vet{f}_{\mathrm{RK2}}}{\partial \stateEKF}\right|_{\stateEKF_k}$:
+\begin{align}
+  \frac{\partial f_0}{\partial x_k} &= 1, &
+  \frac{\partial f_0}{\partial \theta_k} &= -\Delta t\,v_{\mathrm{mid}}\sin\theta_{\mathrm{mid}}, &
+  \frac{\partial f_0}{\partial v_k} &= \Delta t\cos\theta_{\mathrm{mid}}, &
+  \frac{\partial f_0}{\partial \omega_k} &= -\frac{1}{2}\Delta t^2\,v_{\mathrm{mid}}\sin\theta_{\mathrm{mid}}, \nonumber \\
+  \frac{\partial f_1}{\partial y_k} &= 1, &
+  \frac{\partial f_1}{\partial \theta_k} &= \Delta t\,v_{\mathrm{mid}}\cos\theta_{\mathrm{mid}}, &
+  \frac{\partial f_1}{\partial v_k} &= \Delta t\sin\theta_{\mathrm{mid}}, &
+  \frac{\partial f_1}{\partial \omega_k} &= \frac{1}{2}\Delta t^2\,v_{\mathrm{mid}}\cos\theta_{\mathrm{mid}}, \nonumber \\
+  \frac{\partial f_2}{\partial \theta_k} &= 1, &
+  \frac{\partial f_2}{\partial \omega_k} &= \Delta t, &
+  \frac{\partial f_3}{\partial v_k} &= 1, &
+  \frac{\partial f_4}{\partial \omega_k} &= 1, \quad \frac{\partial f_5}{\partial b_{\omega_z,k}} = 1,
+  \label{eq:cap4_jacob_entradas}
+\end{align}
+que compõem integralmente a matriz jacobiana $6\times 6$:
+\begin{equation}
+  \label{eq:cap4_jacobiana_F}
+  {\setlength{\arraycolsep}{3.5pt}
+  \jacobF_k = \begin{bmatrix}
+    1 & 0 & -\Delta t\,v_{\mathrm{mid}}\sin\theta_{\mathrm{mid}} & \Delta t\cos\theta_{\mathrm{mid}} & -\frac{1}{2}\Delta t^2\,v_{\mathrm{mid}}\sin\theta_{\mathrm{mid}} & 0 \\[4pt]
+    0 & 1 &  \Delta t\,v_{\mathrm{mid}}\cos\theta_{\mathrm{mid}} & \Delta t\sin\theta_{\mathrm{mid}} &  \frac{1}{2}\Delta t^2\,v_{\mathrm{mid}}\cos\theta_{\mathrm{mid}} & 0 \\[4pt]
+    0 & 0 &  1 & 0 & \Delta t & 0 \\
+    0 & 0 &  0 & 1 & 0        & 0 \\
+    0 & 0 &  0 & 0 & 1        & 0 \\
+    0 & 0 &  0 & 0 & 0        & 1
+  \end{bmatrix}}.
+\end{equation}
+Note-se que os termos em $\Delta t^2$ na quinta coluna capturam o acoplamento de
+segunda ordem da taxa de guinada $\omega_k$ sobre o deslocamento $(x,y)$ durante
+o passo de amostragem, ausente na discretização de Euler simples. A covariância
+é então propagada por $\covEKF_{k+1|k} = \jacobF_k \covEKF_{k|k} \jacobF_k\transp + \procQ(\Delta t)$,
+com matriz de ruído de processo diagonal dependente do passo:
+\begin{equation}
+  \label{eq:cap4_procQ}
+  \procQ(\Delta t) = \diag{
+    \num{0,02}\,\Delta t,\;\;
+    \num{0,02}\,\Delta t,\;\;
+    10^{-5}\,\Delta t,\;\;
+    \num{2,5e5}\,\Delta t^2,\;\;
+    \num{8000}\,\Delta t^2,\;\;
+    10^{-6}\,\Delta t
+  }.
+\end{equation}
+Os termos de ordem $\Delta t$ modelam a variância acumulada de difusão browniana
+(erros de discretização posicional, angular e deriva térmica lenta de $\biasWz$
+em $10^{-6}\,\si{\radian\squared\per\second\cubed}$), enquanto os termos em
+$\Delta t^2$ refletem a incerteza sobre variações impulsivas de aceleração linear
+($\sigma_a = \sqrt{\num{2,5e5}} = \SI{500}{\milli\metre\per\second\squared}$) e
+de aceleração angular ($\sigma_\alpha = \sqrt{8000} \approx \SI{89,4}{\radian\per\second\squared}$,
+dimensionado com folga sobre o teto de corrida rápida \texttt{FAST\_ALPHA\_MAX\_RAD\_S2} igual a
+\SI{28,0}{\radian\per\second\squared} em \texttt{robot\_params.h}) \cite{grewal_2014}. Adicionalmente, sob vibração mecânica de alta frequência, a matriz de processo escalona $\procQ_{vv}$ e $\procQ_{aa}$ pelo multiplicador adaptativo $r_{\mathrm{accel\_scale}} \in [1, 29]$ fornecido por \texttt{ml\_heading\_vib\_step}.
+
+\subsection{Atualização Sequencial Escalar na Forma de Joseph e Rejeição de Escorregamento}
+\label{subsec:cap4_ekf_joseph_slip}
+
+Como os sensores operam em frequências assíncronas (\SI{400}{\hertz} na IMU,
+\SI{1000}{\hertz} nos encoders \texttt{PCNT} e \SI{200}{\hertz} nos canais IR) e
+possuem ruídos de medição estatisticamente independentes ($\measR$ diagonal),
+a atualização vetorial de Kalman fatora-se exatamente em uma sequência de
+atualizações escalares de posto unitário \cite{grewal_2014,barshalom_2001}.
+Para blindar a covariância $\covEKF \in \R^{6\times 6}$ contra perda de simetria
+ou autovalores negativos em aritmética \texttt{float32}, o firmware executa a
+forma estabilizada de Joseph \texttt{prv\_ekf\_update\_scalar\_joseph}:
+\begin{equation}
+  \label{eq:cap4_joseph_escalar}
+  \innovCov = \vet{h}\transp\covEKF^{-}\vet{h} + R, \qquad
+  \vet{k} = \frac{\covEKF^{-}\vet{h}}{\innovCov}, \qquad
+  \covEKF^{+} = \left(\identidade{6} - \vet{k}\vet{h}\transp\right)\covEKF^{-}\left(\identidade{6} - \vet{k}\vet{h}\transp\right)\transp + \vet{k}R\vet{k}\transp,
+\end{equation}
+impondo ainda o piso diagonal $P_{ii}^{+} \ge 10^{-7}$ e espelhamento estrito
+$P_{ji}^{+} = P_{ij}^{+}$. A prova formal da simetria incondicional, da
+definidez positiva estrita e da anulação dos erros de arredondamento de primeira
+ordem em $\vet{k}$ acha-se deduzida integralmente no \teoref{joseph-ekf} e
+sistematizada no \algref{ekf-joseph-escalar} do \apendref{deducoes}. A
+\tabref{ekf_canais} consolida os seis canais escalares implementados em
+\texttt{state\_estimator.c}.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Canais de observação escalares da atualização de Joseph no EKF de 6 estados (\texttt{state\_estimator.c}).}
+  \label{tab:ekf_canais}
+  \footnotesize
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.15cm}l>{\raggedright\arraybackslash}p{2.35cm}>{\raggedright\arraybackslash}p{2.75cm}>{\raggedright\arraybackslash}X@{}}
+    \toprule
+    \textbf{Canal Sensorial} & \textbf{Taxa} & \textbf{Vetor $\vet{h}\transp$} & \textbf{Variância $R$} & \textbf{Inovação $\innov$ e Critério de Admissão} \\
+    \midrule
+    Giroscópio $Z$ & \SI{400}{\hertz} & $[0,0,0,0,1,1]$ ou $[0,0,0,0,1,0]$ & $r_{\mathrm{vib}}(\num{0,010})^2$\,\si{\radian\squared\per\second\squared} & $\omega_{b,z}-(\hat{\omega}+\hat{b}_{\omega_z})$; se \texttt{bias\_freeze}, congela $\hat{b}_{\omega_z}$ \\
+    Encoders ($v$) & \SI{1000}{\hertz} & $[0,0,0,1,0,0]$ & $m_{\mathrm{slip}}(\num{16,0})^2$\,\si{\milli\metre\squared\per\second\squared} & $v_{\mathrm{enc}}-\hat{v}$; $m_{\mathrm{slip}}=25$ se $\absval{\innov}>\SI{95}{\milli\metre\per\second}$ \\
+    Encoders ($\omega$) & \SI{1000}{\hertz} & $[0,0,0,0,1,0]$ & $m_{\mathrm{slip}}(\num{0,09})^2$ ou $(\num{0,03})^2$ & $\omega_{\mathrm{enc}}-\hat{\omega}$; fallback modelo motor se sem encoders \\
+    Paredes laterais & \SI{1000}{\hertz} & $\vet{e}_1\transp$ ou $\vet{e}_2\transp$ & $\num{20,25}$ ou $\SI{100,0}{\milli\metre\squared}$ & $z_{\mathrm{coord}}-\hat{x}_i$; requer $\neg\texttt{turn\_gating}$ e $\absval{\innov}<\SI{17}{\milli\metre}$ \\
+    Inclinação espacial & \SI{2}{\milli\metre} & $[0,0,1,0,0,0]$ & $(\num{0,040})^2(1+4v_{\mathrm{vib}})$ & $\wrappifn{\theta_{\mathrm{corr}}+\psi_{\mathrm{meas}}-\hat{\theta}}$; plano e $\neg\texttt{turn\_gating}$ \\
+    Borda / Poste / Meta & \SI{2}{\milli\metre} & $\vet{e}_1\transp$ ou $\vet{e}_2\transp$ & $(\num{4,0})^2=\SI{16,0}{\milli\metre\squared}$ & $p_{\mathrm{eixo,esp}}-\hat{x}_i$; $\absval{\innov}\le\SI{15}{\milli\metre}$ ($\Delta_{\mathrm{tol}}=\SI{5}{\milli\metre}$) \\
+    \bottomrule
+  \end{tabularx}
+  \fonte{Elaboração própria (2026), com base em \texttt{state\_estimator.c} e \texttt{robot\_params.h}.}
+\end{table}
+
+\paragraph{Detecção e mitigação de escorregamento (\textit{slip}).}
+Sempre que o robô acelera bruscamente ou derrapa sobre poeira no piso, as rodas
+giram em falso e $v_{\mathrm{enc}}$ diverge da velocidade integrada pela IMU.
+Antes da atualização pelos encoders, o estimador testa o resíduo cinemático:
+\begin{align}
+  \label{eq:cap4_slip_cond}
+  \absval{v_{\mathrm{enc}} - \hat{v}_{k|k-1}} > \SI{95,0}{\milli\metre\per\second}
+  &\;\Longrightarrow\;
+  m_{\mathrm{slip}} = 25, \nonumber \\
+  R_{v,\mathrm{eff}} = 25\,R_{v,\mathrm{base}}(1 + 4v_{\mathrm{vib}}), &\qquad
+  R_{\omega,\mathrm{eff}} = 25\,R_{\omega,\mathrm{base}}(1 + 4v_{\mathrm{vib}}).
+\end{align}
+Para um canal escalar desacoplado de variância predita $P_{vv}^{-}$, o ganho de
+Kalman vale $K_v = \frac{P_{vv}^{-}}{P_{vv}^{-} + m_{\mathrm{slip}}R_{v,\mathrm{base}}}$.
+Ao multiplicar $R_{\mathrm{enc}}$ por \num{25}, o denominador domina o ganho e
+desloca o peso estatístico da fusão para a predição inercial de $a_{\mathrm{cm},x}$
+e para o giroscópio Z, evitando que a derrapagem das rodas corrompa a pose
+estimada \cite{thrun_2005}.
+
+% ==============================================================================
+\section{Análise de Observabilidade Local da Fusão Giroscópio--Odometria--Parede}
+\label{sec:cap4_observabilidade}
+% ==============================================================================
+
+Uma questão central em filtragem inercial é determinar se os estados não
+diretamente medidos — em particular o \textit{bias} residual $\biasWz$ do
+giroscópio — permanecem unicamente identificáveis a partir das saídas
+disponíveis, sobretudo durante eventos de escorregamento em que a odometria
+recebe variância inflada $25\times$. Demonstra-se a seguir, por álgebra linear
+discreta sobre a matriz de observabilidade local, que a sinergia entre
+giroscópio, odometria e sensores de parede confere posto completo ao EKF.
+
+\begin{teorema}{Observabilidade Local do EKF de 6 Estados e Identificabilidade de $\biasWz$}{observabilidade-ekf-6dof}
+Considere o sistema linearizado localmente em torno de uma trajetória com passo
+$\Delta t > 0$ e matriz de transição $\jacobF_k$ dada por \eqref{eq:cap4_jacobiana_F}:
+\begin{enumerate}
+  \item \textbf{Giroscópio isolado ($\jacobH_{\mathrm{gyro}} = [0,0,0,0,1,1]$):} o subespaço $(\omega, \biasWz)$ é \textbf{não observável}, pois $\posto{\mathcal{O}_{\mathrm{gyro}}} = 1$ e o vetor $\vet{e}_5 - \vet{e}_6 = [0,0,0,0,1,-1]\transp$ pertence a $\ker(\mathcal{O}_{\mathrm{gyro}})$ em qualquer horizonte temporal;
+  \item \textbf{Fusão giroscópio + odometria ($\jacobH_{\mathrm{gyro}}, \jacobH_v, \jacobH_\omega$):} o bloco de velocidades e \textit{bias} $(v, \omega, \biasWz)$ torna-se observável em um único passo, mas as coordenadas $(x, y, \theta)$ permanecem não observáveis;
+  \item \textbf{Fusão completa giroscópio + odometria + parede:} dispondo das observações de parede $\jacobH_\theta = \vet{e}_3\transp$ e/ou $\jacobH_{\mathrm{lat}} \in \{\vet{e}_1\transp, \vet{e}_2\transp\}$, a matriz de observabilidade em horizonte $N=2$ possui posto completo $\posto{\mathcal{O}} = 6$. Em particular, \textbf{mesmo na ausência ou rejeição completa dos encoders} (por escorregamento severo), o \textit{bias} $\biasWz$ permanece localmente observável pela cadeia parede--orientação--giroscópio sempre que $\absval{\Delta t} > 0$.
+\end{enumerate}
+\end{teorema}
+
+\begin{demonstracao}
+A matriz de observabilidade local de horizonte finito para um sistema discreto
+variante no tempo com matriz de transição $\jacobF$ (avaliada em passos
+consecutivos curtos com $v_{\mathrm{mid}}, \theta_{\mathrm{mid}}$ aproximadamente
+constantes) e matriz de observação empilhada $\jacobH_{\mathrm{tot}}$ define-se por:
+\[
+  \mathcal{O} = \begin{bmatrix}
+    \jacobH_{\mathrm{tot}} \\
+    \jacobH_{\mathrm{tot}}\jacobF \\
+    \jacobH_{\mathrm{tot}}\jacobF^2
+  \end{bmatrix}.
+\]
+
+\textbf{Parte 1 (Giroscópio isolado).}
+Para $\jacobH_{\mathrm{tot}} = \jacobH_{\mathrm{gyro}} = [0,\, 0,\, 0,\, 0,\, 1,\, 1]$,
+observa-se em \eqref{eq:cap4_jacobiana_F} que as duas últimas linhas de $\jacobF$
+correspondem exatamente aos versores $\vet{e}_5\transp$ e $\vet{e}_6\transp$.
+Logo, $\jacobH_{\mathrm{gyro}}\jacobF = (\vet{e}_5\transp + \vet{e}_6\transp)\jacobF
+= \vet{e}_5\transp + \vet{e}_6\transp = \jacobH_{\mathrm{gyro}}$ e, por indução
+imediata, $\jacobH_{\mathrm{gyro}}\jacobF^k = [0,\, 0,\, 0,\, 0,\, 1,\, 1]$ para
+todo $k \ge 0$. Todas as linhas de $\mathcal{O}_{\mathrm{gyro}}$ são portanto
+idênticas, resultando em $\posto{\mathcal{O}_{\mathrm{gyro}}} = 1$; o vetor
+$\vet{e}_5 - \vet{e}_6 = [0,\, 0,\, 0,\, 0,\, 1,\, -1]\transp$ satisfaz
+$\mathcal{O}_{\mathrm{gyro}}(\vet{e}_5 - \vet{e}_6) = \zeros$, de modo que
+qualquer perturbação $\delta\omega = -\delta\biasWz$ produz inovação nula.
+
+\textbf{Parte 2 (Giroscópio + odometria).}
+Adicionando $\jacobH_v = \vet{e}_4\transp$ e $\jacobH_\omega = \vet{e}_5\transp$, o
+bloco no instante $k$ já contém as três linhas linearmente independentes:
+\[
+  \begin{bmatrix}
+    \jacobH_v \\ \jacobH_\omega \\ \jacobH_{\mathrm{gyro}}
+  \end{bmatrix}
+  = \begin{bmatrix}
+      0 & 0 & 0 & 1 & 0 & 0 \\
+      0 & 0 & 0 & 0 & 1 & 0 \\
+      0 & 0 & 0 & 0 & 1 & 1
+    \end{bmatrix},
+\]
+cujas colunas $4, 5, 6$ formam matriz triangular superior de determinante $+1$,
+assegurando observabilidade imediata de $(v, \omega, \biasWz)$. Entretanto, como
+as colunas $1$ e $2$ de $\jacobF$ possuem zeros fora da diagonal e nenhum canal
+mede $(x, y, \theta)$, as colunas $1$ e $2$ de $\mathcal{O}$ continuam iguais a
+zero em $\jacobF^k$, mantendo $\posto{\mathcal{O}} \le 4 < 6$.
+
+\textbf{Parte 3 (Fusão completa com parede e persistência sob \textit{slip}).}
+Considere inicialmente o caso extremo em que os encoders estão completamente
+desativados ou sob escorregamento ($R_{\mathrm{enc}} \to \infty$), restando
+apenas $\jacobH_{\mathrm{gyro}}$, a leitura de orientação por inclinação de parede
+$\jacobH_\theta = \vet{e}_3\transp$ e as leituras posicionais de corredor/borda
+$(\vet{e}_1\transp, \vet{e}_2\transp)$ ao longo da trajetória. Calculando a
+observação da orientação no instante $k$ e no instante $k+1$ via
+$\jacobH_\theta\jacobF$:
+\[
+  \jacobH_\theta = [0,\, 0,\, 1,\, 0,\, 0,\, 0], \qquad
+  \jacobH_\theta \jacobF = [0,\, 0,\, 1,\, 0,\, \Delta t,\, 0], \qquad
+  \jacobH_{\mathrm{gyro}} = [0,\, 0,\, 0,\, 0,\, 1,\, 1].
+\]
+O sub-bloco de colunas $\{3, 5, 6\}$ correspondente a $(\theta, \omega, \biasWz)$ é:
+\[
+  \mat{M}_{\theta\omega b}
+  = \begin{bmatrix}
+      1 & 0        & 0 \\
+      1 & \Delta t & 0 \\
+      0 & 1        & 1
+    \end{bmatrix}, \qquad
+  \detmat{\mat{M}_{\theta\omega b}} = \Delta t \neq 0.
+\]
+Portanto, $(\theta, \omega, \biasWz)$ são conjuntamente observáveis sem qualquer
+auxílio dos encoders: duas observações sucessivas de orientação pela parede
+determinam $\omega = (\theta_{k+1}-\theta_k)/\Delta t$, e a diferença frente ao
+giroscópio identifica $\biasWz = z_{\mathrm{gyro}} - \omega$.
+
+Finalmente, incorporando as observações de posição lateral e longitudinal pelas
+paredes e bordas ($\vet{e}_1\transp$ e $\vet{e}_2\transp$) juntamente com
+$\jacobH_v$ e $\jacobH_\omega$, a submatriz composta pelas seis linhas
+$\{\vet{e}_1\transp,\, \vet{e}_2\transp,\, \vet{e}_3\transp,\, \vet{e}_4\transp,\,
+\vet{e}_5\transp,\, \jacobH_{\mathrm{gyro}}\}$ já iguala matriz triangular
+inferior $6\times 6$ com todos os elementos diagonais iguais a $1$ (e, mesmo se
+apenas uma coordenada lateral $\vet{e}_2\transp$ estiver disponível em corredor
+Leste--Oeste com $v_{\mathrm{mid}}\neq 0$, a linha $\vet{e}_2\transp\jacobF$
+observa diretamente $v$ e $\theta$ desde que $\sin\theta_{\mathrm{mid}}\neq 0$ ou
+$\cos\theta_{\mathrm{mid}}\neq 0$). Logo, $\posto{\mathcal{O}} = 6$ e todo o
+estado $\stateEKF \in \R^6$ é localmente observável.
+\end{demonstracao}
+
+% ==============================================================================
+\section{Domínio Espacial \texorpdfstring{($\dsStep = \SI{2,0}{\milli\metre}$)}{(ds = 2,0 mm)} e Teorema Trabalho--Energia}
+\label{sec:cap4_dominio_espacial}
+% ==============================================================================
+
+Embora a predição e a filtragem probabilística do EKF operem em passo temporal
+fixo de \SI{1}{\milli\second}, a detecção de características geométricas do
+labirinto no domínio do tempo apresenta uma fragilidade estrutural: a assinatura
+temporal de uma abertura de parede ou poste estende-se por dezenas de amostras em
+baixa velocidade e encolhe a poucos milissegundos em alta velocidade. Para
+alcançar robustez idêntica entre \SI{40}{\milli\metre\per\second} e
+\SI{440}{\milli\metre\per\second}, o estimador projeta as variáveis relevantes
+sobre o domínio da distância percorrida $s(t) = \int_0^t \absval{v(\tau)}\,\mathrm{d}\tau$
+(\texttt{state\_estimator.c}).
+
+Cada incremento absoluto dos encoders $\Delta s_k = \frac{1}{2}\absval{\Delta s_L + \Delta s_R}$
+acumula-se em $s_{\mathrm{total}}$; sempre que $s_{\mathrm{total}} - s_{\mathrm{last}}
+\ge \dsStep = \SI{2,0}{\milli\metre}$, um novo registro (\textit{bin}) contendo
+$(s, x, y, \dPerp{L}, \dPerp{R}, a_{\mathrm{cm},x}, v)$ é inserido em um
+\textit{buffer} circular de comprimento \num{128} posições. A memória física do
+\textit{ring buffer} cobre exatamente $128 \times \SI{2,0}{\milli\metre} =
+\SI{256,0}{\milli\metre}$, abrangendo integralmente uma célula completa do
+labirinto (\SI{180,0}{\milli\metre}) acrescida de margem de fronteira. A
+\figref{ekf_espacial_fluxo} sintetiza o acoplamento completo entre o núcleo
+EKF a \SI{1000}{\hertz} e os três ramos de análise do domínio espacial.
+
+\begin{figure}[htbp]
+  \centering
+  \caption{Arquitetura integrada de fusão sensorial EKF 6-DOF a \SI{1000}{\hertz} e análise no domínio espacial ($\dsStep = \SI{2,0}{\milli\metre}$, 128 \textit{bins}) em \texttt{state\_estimator.c}.}
+  \label{fig:ekf_espacial_fluxo}
+  \resizebox{\linewidth}{!}{\input{figuras/fig_ekf_espacial_fluxo}}
+  \fonte{Elaboração própria (2026), com base em \texttt{state\_estimator.c}.}
+\end{figure}
+
+\subsection{Derivada Espacial Invariante à Velocidade, Reset Longitudinal e Ângulo \texorpdfstring{$\psi$}{psi}}
+\label{subsec:cap4_derivada_espacial}
+
+No interior do \textit{ring buffer}, o firmware avalia a taxa espacial de
+variação da distância lateral compensada sobre uma janela de dois passos
+($2\,\dsStep = \SI{4,0}{\milli\metre}$) sempre que o robô move-se em trecho
+aproximadamente reto ($\absval{\psi} < \SI{0,30}{\radian}$ e $\absval{v} > \SI{40}{\milli\metre\per\second}$):
+\begin{equation}
+  \label{eq:cap4_derivada_espacial}
+  \widehat{\frac{\mathrm{d}d_{\perp}}{\mathrm{d}s}}[k]
+  = \frac{d_{\perp}[k] - d_{\perp}[k-2]}{2\,\dsStep}.
+\end{equation}
+
+\begin{proposicao}{Invariância à Velocidade da Derivada Espacial e Estimação de $\psi$}{invariancia-derivada-espacial}
+Para qualquer perfil de velocidade estritamente positivo $v(t) > 0$, a razão
+\eqref{eq:cap4_derivada_espacial} é invariante à velocidade de deslocamento do
+robô. Além disso, ao longo de uma parede retilínea contínua paralela ao eixo do
+corredor sob baixa taxa angular ($\dot{\psi} \approx 0$), a derivada espacial das
+distâncias perpendiculares \eqref{eq:cap4_dperp_l}--\eqref{eq:cap4_dperp_r}
+satisfaz exatamente:
+\begin{equation}
+  \label{eq:cap4_dd_ds_seno}
+  \frac{\mathrm{d}\dPerp{L}}{\mathrm{d}s} = -\sin\psi, \qquad
+  \frac{\mathrm{d}\dPerp{R}}{\mathrm{d}s} = +\sin\psi,
+\end{equation}
+fornecendo a medição direta de desalinhamento $\psi_{\mathrm{meas}} =
+\arcsin\!\left(\mp\,\frac{\mathrm{d}d_{\perp}}{\mathrm{d}s}\right)$ (sinal $-$
+para a parede esquerda e $+$ para a direita).
+\end{proposicao}
+
+\begin{demonstracao}
+Pela regra da cadeia entre o comprimento de arco $s(t)$ e o tempo $t$ ($\mathrm{d}s = v\,\mathrm{d}t$),
+a derivada temporal da distância à parede varia linearmente com $v$, isto é,
+$\frac{\mathrm{d}d_\perp}{\mathrm{d}t} = v(t)\frac{\mathrm{d}d_\perp}{\mathrm{d}s}$.
+Ao discretizar diretamente sobre incrementos uniformes $\dsStep = \SI{2,0}{\milli\metre}$
+indexados por $s$, o fator multiplicativo $v(t)$ desaparece por divisão
+algébrica: duas amostras separadas por $2\,\dsStep = \SI{4,0}{\milli\metre}$
+refletem exatamente a variação geométrica por unidade de deslocamento (\si{\milli\metre\per\milli\metre}),
+seja a velocidade \SI{80}{\milli\metre\per\second} em exploração ou
+\SI{440}{\milli\metre\per\second} em corrida.
+
+Considere agora o centro do eixo $O$ avançando ao longo de uma parede esquerda
+plana em coordenada transversal fixa $Y_{\mathrm{par},L}$ e parede direita em
+$Y_{\mathrm{par},R}$. Com desalinhamento $\psi$ aproximadamente constante na
+janela de \SI{4,0}{\milli\metre} ($\absval{\omega} < \SI{0,6}{\radian\per\second}$),
+o movimento incremental do centro $O$ satisfaz $\frac{\mathrm{d}Y_{\mathrm{eixo}}}{\mathrm{d}s}
+= \frac{\dot{Y}_{\mathrm{eixo}}}{v} = \sin\psi$. Como as distâncias compensadas
+\eqref{eq:cap4_dperp_l}--\eqref{eq:cap4_dperp_r} medem a separação perpendicular
+do próprio centro $O$ até as faces das paredes ($\dPerp{L}(s) = Y_{\mathrm{par},L} - Y_{\mathrm{eixo}}(s)$
+e $\dPerp{R}(s) = Y_{\mathrm{eixo}}(s) - Y_{\mathrm{par},R}$), a diferenciação
+espacial fornece imediatamente:
+\[
+  \frac{\mathrm{d}\dPerp{L}}{\mathrm{d}s} = -\frac{\mathrm{d}Y_{\mathrm{eixo}}}{\mathrm{d}s} = -\sin\psi,
+  \qquad
+  \frac{\mathrm{d}\dPerp{R}}{\mathrm{d}s} = +\frac{\mathrm{d}Y_{\mathrm{eixo}}}{\mathrm{d}s} = +\sin\psi.
+\]
+Isolando $\psi$ pelo arco-seno, conclui-se $\psi_{\mathrm{meas}} =
+\arcsin\!\left(-\frac{\mathrm{d}\dPerp{L}}{\mathrm{d}s}\right) =
+\arcsin\!\left(+\frac{\mathrm{d}\dPerp{R}}{\mathrm{d}s}\right)$.
+\end{demonstracao}
+
+Com base no valor absoluto de \eqref{eq:cap4_derivada_espacial}, o algoritmo
+\texttt{prv\_spatial\_push\_and\_analyze} bifurca em dois regimes mutuamente
+exclusivos:
+\begin{enumerate}
+  \item \textbf{Trecho plano ($\absval{\mathrm{d}d_\perp/\mathrm{d}s} < \num{0,35}$):}
+    se ambos os \textit{bins} $[k]$ e $[k-2]$ contiverem parede válida e
+    $\absval{\omega} < \SI{0,6}{\radian\per\second}$, calcula-se $\psi_{\mathrm{meas}}
+    = \arcsin(\clip{\mp\,\mathrm{d}d_\perp/\mathrm{d}s}{-\num{0,35}}{\num{0,35}})$
+    e executa-se atualização escalar de Joseph no EKF sobre $\theta$ ($z_\theta =
+    \wrappifn{\theta_{\mathrm{corr}} + \psi_{\mathrm{meas}}}$, $R_{\theta,\mathrm{wall}}
+    = \num{0,045}^2\,\si{\radian\squared}$).
+  \item \textbf{Borda ou poste ($\absval{\mathrm{d}d_\perp/\mathrm{d}s} > \num{3,5}\,\si{\milli\metre\per\milli\metre}$):}
+    na passagem por uma abertura lateral (subida $> +\num{3,5}$) ou fechamento de
+    parede (descida $< -\num{3,5}$), espaçados por ao menos \SI{80,0}{\milli\metre}
+    no mesmo lado, projeta-se a posição longitudinal atual do feixe lateral
+    $p_{\mathrm{sensor}} = p_{\mathrm{eixo}} + \sigma_{\mathrm{dir}}\,\Lside\cos\psi$
+    (onde $\sigma_{\mathrm{dir}} = +1$ para Leste/Norte e $-1$ para Oeste/Sul)
+    para localizar a fronteira de célula mais próxima $p_{\mathrm{fronteira}} =
+    \operatorname{round}(p_{\mathrm{sensor}} / \cellStep)\cellStep$. Compondo a
+    semi-espessura da parede $e_{\mathrm{par}} = \SI{15,0}{\milli\metre}$:
+    \begin{align}
+      \label{eq:cap4_reset_longitudinal}
+      p_{\mathrm{eixo,esp}} &= p_{\mathrm{fronteira}} + \sigma_{\mathrm{dir}}\,\delta_{\mathrm{borda}} - \sigma_{\mathrm{dir}}\,\Lside\cos\psi, \nonumber \\
+      \delta_{\mathrm{borda}} &= \begin{cases}
+        -\frac{1}{2}e_{\mathrm{par}}, & \text{borda ascendente}, \\
+        +\frac{1}{2}e_{\mathrm{par}}, & \text{borda descendente},
+      \end{cases}
+    \end{align}
+    calcula-se a inovação longitudinal $\innov_{\mathrm{long}} = p_{\mathrm{eixo,esp}} - p_{\mathrm{eixo}}$.
+    Sob o \textit{gate} admissível de tolerância construtiva X~TUR ($\absval{\innov_{\mathrm{long}}} \le \Delta_{\mathrm{tol}} + \SI{10,0}{\milli\metre} = \SI{15,0}{\milli\metre}$),
+    aplica-se uma atualização escalar de Joseph sobre a coordenada longitudinal
+    ($x$ ou $y$) com variância $R_{\mathrm{edge}} = \SI{16,0}{\milli\metre\squared}$.
+    Adicionalmente, quando a distância $\Delta s_{\mathrm{cel}}$ entre duas bordas
+    consecutivas situa-se em $[\cellStep - (\Delta_{\mathrm{tol}}+\SI{5}{\milli\metre}),\, \cellStep + (\Delta_{\mathrm{tol}}+\SI{5}{\milli\metre})]
+    = [170,\, 190]\,\si{\milli\metre}$, atualiza-se o passo real da arena por
+    média móvel exponencial $\hat{L}_{\mathrm{cel}} \gets 0{,}7\,\hat{L}_{\mathrm{cel}}
+    + 0{,}3\,\Delta s_{\mathrm{cel}}$.
+\end{enumerate}
+
+\subsection{Teorema Trabalho--Energia no Domínio Espacial e Distância de Frenagem}
+\label{subsec:cap4_trabalho_energia}
+
+Por fim, o \textit{ring buffer} verifica em tempo real a consistência energética
+entre a velocidade estimada pelos encoders/EKF e a aceleração longitudinal
+medida pela IMU ao longo do deslocamento de até $W = 20$ \textit{bins} recentes
+(janela nominal de \SI{40}{\milli\metre}, composta por $19$ intervalos de
+$\dsStep = \SI{2,0}{\milli\metre}$).
+
+\begin{teorema}{Teorema Trabalho--Energia no Domínio Espacial e Auditoria Cinética}{trabalho-energia-espacial}
+Para uma partícula de massa unitária descrevendo trajetória retilínea ou curvilínea
+suave com velocidade escalar $v(s)$ e aceleração tangencial longitudinal
+$a_{\mathrm{cm},x}(s) = \frac{\mathrm{d}v}{\mathrm{d}t}$ sobre o intervalo de
+comprimento de arco $[s_0,\, s_N]$ sem inversão de marcha, vale a identidade
+exata:
+\begin{equation}
+  \label{eq:cap4_trabalho_energia}
+  \int_{s_0}^{s_N} a_{\mathrm{cm},x}(s)\,\mathrm{d}s
+  = \frac{1}{2}\left(v(s_N)^2 - v(s_0)^2\right).
+\end{equation}
+Na discretização sobre uma janela de $W$ \textit{bins} espaçados de $\dsStep$
+(\SI{2,0e-3}{\metre}), o estimador computa a integral trapezoidal $I_{\mathrm{kin}}$
+e o resíduo de consistência cinética $r_{\mathrm{kin}}$ por:
+\begin{equation}
+  \label{eq:cap4_trab_ener_disc}
+  I_{\mathrm{kin}} = \sum_{k=0}^{W-2} \frac{a_{\mathrm{cm},x}[k] + a_{\mathrm{cm},x}[k+1]}{2}\,\dsStep,
+  \qquad
+  r_{\mathrm{kin}} = \absval{2\left[I_{\mathrm{kin}} - \frac{1}{2}\left(v_{\mathrm{atual}}^2 - v_{\mathrm{antigo}}^2\right)\right]}.
+\end{equation}
+\end{teorema}
+
+\begin{demonstracao}
+Pela definição de velocidade escalar instantânea ao longo do arco, $v = \frac{\mathrm{d}s}{\mathrm{d}t}$.
+Aplicando a regra da cadeia à aceleração tangencial no centro do eixo das rodas:
+\[
+  a_{\mathrm{cm},x}
+  = \frac{\mathrm{d}v}{\mathrm{d}t}
+  = \frac{\mathrm{d}v}{\mathrm{d}s}\frac{\mathrm{d}s}{\mathrm{d}t}
+  = v\,\frac{\mathrm{d}v}{\mathrm{d}s}
+  = \frac{\mathrm{d}}{\mathrm{d}s}\left(\frac{1}{2}v^2\right).
+\]
+Integrando em relação à variável espacial $s$ de $s_0$ até $s_N$ pelo Teorema
+Fundamental do Cálculo, obtém-se diretamente:
+\[
+  \int_{s_0}^{s_N} a_{\mathrm{cm},x}(s)\,\mathrm{d}s
+  = \int_{s_0}^{s_N} \frac{\mathrm{d}}{\mathrm{d}s}\left(\frac{1}{2}v^2\right)\mathrm{d}s
+  = \frac{1}{2}\left(v(s_N)^2 - v(s_0)^2\right),
+\]
+provando \eqref{eq:cap4_trabalho_energia}. Aproximando a integral contínua pela
+regra dos trapézios composta sobre a partição uniforme $\{s_0, s_0+\dsStep, \dots,
+s_0+(W-1)\dsStep\}$, obtém-se \eqref{eq:cap4_trab_ener_disc}, cuja diferença
+escalada $r_{\mathrm{kin}}$ (em \si{\metre\squared\per\second\squared}) anula-se
+no regime ideal sem escorregamento nem colisão.
+\end{demonstracao}
+
+\begin{corolario}{Distância Instantânea Mínima de Frenagem}{distancia-frenagem}
+Sob desaceleração tangencial constante limitada por $a_{\mathrm{dec}} > 0$ até a
+parada completa ($v(s_N) = 0$) a partir da velocidade corrente $v$, a distância
+mínima necessária para frenagem decorre diretamente de \eqref{eq:cap4_trabalho_energia}:
+\begin{equation}
+  \label{eq:cap4_s_brk}
+  s_{\mathrm{brk}} = \frac{v^2}{2\,a_{\mathrm{dec}}},
+  \qquad
+  a_{\mathrm{dec,ref}} = \max\!\left(0{,}75\,\muFloor\,\glocal \cdot 1000,\ \SI{1200,0}{\milli\metre\per\second\squared}\right),
+\end{equation}
+incorporando reserva de \SI{25}{\percent} sobre o limite de aderência pneu--piso
+$\muFloor\,\glocal$ para orientar as transições de perfil de velocidade e paradas
+de segurança na zona objetivo.
+\end{corolario}
+
+\begin{demonstracao}
+Substituindo $a_{\mathrm{cm},x}(s) = -a_{\mathrm{dec}}$ constante, $v(s_0) = v$,
+$v(s_N) = 0$ e $s_N - s_0 = s_{\mathrm{brk}}$ em \eqref{eq:cap4_trabalho_energia},
+tem-se $-a_{\mathrm{dec}}\,s_{\mathrm{brk}} = -\frac{1}{2}v^2$, donde resulta
+imediatamente $s_{\mathrm{brk}} = v^2/(2\,a_{\mathrm{dec}})$.
+\end{demonstracao}
+
+Ao encerrar cada iteração de \SI{1}{\milli\second}, o estimador publica a pose
+global $\stateEKF_k$, a máscara \texttt{sensor\_health\_mask}, o estado de
+bloqueio \texttt{turn\_gating\_active} e o nível de vibração \texttt{vib\_level}
+em \texttt{TOPIC\_ROBOT\_POSE}, expõe o retrato atômico das métricas espaciais e
+cinéticas ($s_{\mathrm{total}}$, $I_{\mathrm{kin}}$, $r_{\mathrm{kin}}$,
+$s_{\mathrm{brk}}$, $\hat{L}_{\mathrm{cel}}$, $\omega_{\mathrm{ctrl}}$ e
+distâncias $\dPerp{F,L,R}$) para a malha de controle e dispara eventos
+\texttt{TOPIC\_CELL\_EVENT} (somente com $\neg\texttt{turn\_gating\_active}$)
+para alimentar o mapeador Bayesiano tratado nos capítulos seguintes.
+
+% ==============================================================================
+\section{Fusão Multi-Modal \texttt{CELL\_TRUTH}, \textit{Turn Gating}, Preservação de Referência e Degradação Graciosa}
+\label{sec:cap4_verdade_degradacao}
+% ==============================================================================
+
+Três salvaguardas arquiteturais adicionais blindam a consistência da pose $\stateEKF_k$
+em condições reais de competição ou área aberta:
+\begin{enumerate}
+  \item \textbf{Preservação estrita da referência angular sob tremor e curvas:}
+    em cada amostra da IMU, o filtro ML anti-tremor \texttt{ml\_heading\_vib\_step}
+    (\secref{ctrl_antitremor}) produz o indicador \texttt{bias\_freeze} sempre que
+    há rotação ativa ($\absval{\omega_z} > \SI{0,25}{\radian\per\second}$ ou
+    pivô) ou excesso de vibração mecânica ($v_{\mathrm{vib}} > \num{0,22}$).
+    Nessas janelas, a linha de observação do giroscópio reduz-se a
+    $\vet{h}_{\mathrm{frozen}}\transp = [0,0,0,0,1,0]$ (anulando identicamente o
+    ganho de Kalman $K_5$ sobre $\hat{b}_{\omega_z}$), enquanto a atualização ZUPT
+    estacionária restringe a âncora $\hat{b}_{\omega_z,\mathrm{ZUPT}}$ à banda
+    física $\pm\text{IMU\_BIAS\_WZ\_MAX\_ABS\_RAD\_S} = \pm\SI{0,035}{\radian\per\second}$,
+    eliminando perda de referência por corrupção do \textit{bias} durante tremores.
+  \item \textbf{Bloqueio estrito de coleta em curvas (\texttt{turn\_gating\_active}):}
+    durante todo pivô de $\SI{90}{\deg}$, durante os $\SI{60}{\milli\second}$ de
+    acomodação pós-giro (\texttt{MOTION\_POST\_TURN\_SETTLE\_MS = 60U}) e sempre que
+    $\absval{\hat{\omega}} > \SI{0,30}{\radian\per\second}$, desabilitam-se
+    as atualizações ópticas laterais/frontais, a inferência de inclinação de parede,
+    o detector de bordas no \textit{ring buffer} e a emissão de \texttt{CELL\_EVENT},
+    além de limpar o \textit{ring buffer} espacial no instante exato de saída do pivô.
+  \item \textbf{Verdade estrutural da célula (\texttt{CELL\_TRUTH}) e degradação graciosa:}
+    o mapa central publica atomicamente por \textit{spinlock} em \texttt{TOPIC\_CELL\_TRUTH}
+    os centros calibrados, larguras $w_x, l_y$, vãos úteis $\freeGap,x/y$,
+    paredes confirmadas e passagens adjacentes da célula corrente, permitindo ao
+    EKF corrigir alinhamentos com o início/fim de cada bloco sob a tolerância de
+    $\pm\SI{5,0}{\milli\metre}$. Simultaneamente, os bits \texttt{SENSOR\_HEALTH\_*}
+    monitoram em tempo real a integridade de IMU, encoders L/R, sensores IR e
+    presença de paredes: se faltarem apenas paredes (\texttt{OPEN}), a navegação
+    prossegue por IMU + encoders + lei \textit{cross-track}; se faltarem encoders,
+    a rotina \texttt{ml\_rls\_predict\_vel\_mm\_s} inverte o modelo RLS do motor
+    N20 $100{:}1$ e injeta $(v_{\mathrm{mod}}, \omega_{\mathrm{mod}})$ no EKF; e
+    se faltarem sensores IR ou giroscópio, o EKF comuta dinamicamente para o
+    subconjunto ativo sem interromper o avanço até a meta.
+\end{enumerate}

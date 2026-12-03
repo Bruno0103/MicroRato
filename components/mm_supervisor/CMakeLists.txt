@@ -11,6 +11,8 @@ idf_component_register(
     INCLUDE_DIRS "include"
     REQUIRES
         freertos
+        esp_driver_gpio
+        esp_rom
         esp_timer
         log
         mm_config

@@ -20,19 +20,20 @@ static const char *TAG = "mm_ml_adapt";
  * Limites Seguros em Caixa Fechada e Constantes de Adaptação
  * ========================================================================== */
 
-#define ML_RLS_KS_INIT          0.080f
-#define ML_RLS_KS_MIN           0.020f
-#define ML_RLS_KS_MAX           0.350f
+/* Limites e calibração inicial do RLS para motores N20 7,2–8,4 V 150 RPM (100:1 + Ø66,5 mm) */
+#define ML_RLS_KS_INIT          0.090f
+#define ML_RLS_KS_MIN           0.015f
+#define ML_RLS_KS_MAX           0.400f
 
-#define ML_RLS_KV_MIN           0.00030f
-#define ML_RLS_KV_MAX           0.00400f
+#define ML_RLS_KV_MIN           0.00040f
+#define ML_RLS_KV_MAX           0.00650f
 
-#define ML_RLS_KA_INIT          0.000040f
+#define ML_RLS_KA_INIT          0.000250f
 #define ML_RLS_KA_MIN           0.000000f
-#define ML_RLS_KA_MAX           0.000500f
+#define ML_RLS_KA_MAX           0.002000f
 
 #define ML_RLS_V_GATE_MM_S      30.0f
-#define ML_RLS_PWM_SAT_MAX      0.95f
+#define ML_RLS_PWM_SAT_MAX      (MOTOR_PWM_MAX_DUTY - 0.03f)
 #define ML_RLS_PWM_DEAD_MIN     0.03f
 
 #define ML_MU_MIN               0.35f
@@ -105,8 +106,8 @@ static void prv_rls_init_motor(rls_motor_ctx_t *m)
     m->theta[2] = ML_RLS_KA_INIT;
 
     m->P[0][0] = 0.010f;
-    m->P[1][1] = 1e-5f;
-    m->P[2][2] = 1e-8f;
+    m->P[1][1] = 2e-6f;
+    m->P[2][2] = 5e-8f;
 }
 
 /**
@@ -169,7 +170,7 @@ static void prv_rls_step(rls_motor_ctx_t *m, float v_mm_s, float u_applied,
 
     /* Atualiza covariância P = (P - k * p_phi^T) / lambda com anti-windup de traço */
     const float inv_lambda = 1.0f / lambda;
-    const float p_max[3] = {0.5f, 1e-3f, 1e-6f};
+    const float p_max[3] = {0.5f, 1e-2f, 1e-5f};
     const float p_min[3] = {1e-7f, 1e-10f, 1e-12f};
 
     for (int i = 0; i < 3; i++) {
@@ -249,6 +250,198 @@ float ml_rls_predict_ff(ml_motor_side_t side, float v_ref_mm_s, float a_ref_mm_s
     return prv_clampf(u_ff, -ML_RLS_PWM_SAT_MAX, ML_RLS_PWM_SAT_MAX);
 }
 
+float ml_rls_predict_vel_mm_s(ml_motor_side_t side, float u_cmd)
+{
+    if (((uint32_t)side >= (uint32_t)ML_MOTOR_COUNT) || !isfinite(u_cmd)) {
+        return 0.0f;
+    }
+
+    float th[2] = { ML_RLS_KS_INIT, RLS_KV_INIT };
+    portENTER_CRITICAL(&s_ml_mux);
+    if (s_ml.initialized) {
+        th[0] = s_ml.motors[side].theta[0];
+        th[1] = s_ml.motors[side].theta[1];
+    }
+    portEXIT_CRITICAL(&s_ml_mux);
+
+    const float ks = fmaxf(th[0], 0.01f);
+    const float kv = fmaxf(th[1], 0.0004f);
+    const float abs_u = fabsf(u_cmd);
+    if (abs_u <= (0.65f * ks)) {
+        /* Dentro da banda de atrito estático: modelo prevê roda parada */
+        return 0.0f;
+    }
+
+    const float sgn = (u_cmd >= 0.0f) ? 1.0f : -1.0f;
+    float v = fmaxf((abs_u - ks) / kv, 5.0f);
+    /* 3 iterações de Newton-Raphson em regime permanente: ks*tanh(v/30) + kv*v = |u| */
+    for (int it = 0; it < 3; it++) {
+        const float th_v = tanhf(v / 30.0f);
+        const float sech2 = 1.0f - (th_v * th_v);
+        const float f = (ks * th_v) + (kv * v) - abs_u;
+        const float df = (ks / 30.0f) * sech2 + kv;
+        if (df > 1e-6f) {
+            v = prv_clampf(v - (f / df), 0.0f, MOTOR_NOLOAD_V_MM_S);
+        }
+    }
+    return sgn * prv_clampf(v, 0.0f, MOTOR_NOLOAD_V_MM_S);
+}
+
+void ml_heading_vib_init(ml_heading_vib_filter_t *f)
+{
+    if (f == NULL) {
+        return;
+    }
+    memset(f, 0, sizeof(*f));
+    f->noise_baseline = 0.25f;
+    f->gyro_noise_sigma = 0.015f;
+    f->initialized = true;
+}
+
+void ml_heading_vib_reset(ml_heading_vib_filter_t *f)
+{
+    if (f == NULL) {
+        return;
+    }
+    const float saved_base = f->initialized ? f->noise_baseline : 0.25f;
+    const float saved_sig = f->initialized ? f->gyro_noise_sigma : 0.015f;
+    memset(f, 0, sizeof(*f));
+    f->noise_baseline = prv_clampf(saved_base, 0.05f, 3.0f);
+    f->gyro_noise_sigma = prv_clampf(saved_sig, 0.004f, 0.15f);
+    f->initialized = true;
+}
+
+/** @brief Mediana de 3 valores float para supressão instantânea de spikes sem atraso cumulativo. */
+static float prv_med3f(float a, float b, float c)
+{
+    if (a > b) {
+        const float t = a; a = b; b = t;
+    }
+    if (b > c) {
+        const float t = b; b = c; c = t;
+    }
+    if (a > b) {
+        const float t = a; a = b; b = t;
+    }
+    return b;
+}
+
+void ml_heading_vib_step(ml_heading_vib_filter_t *f,
+                         const float a_body[3],
+                         const float w_body[3],
+                         float dt_s,
+                         bool is_turning,
+                         ml_heading_vib_out_t *out)
+{
+    if (out == NULL) {
+        return;
+    }
+
+    const float wz_in = (w_body != NULL && isfinite(w_body[2])) ? w_body[2] : 0.0f;
+    out->omega_ctrl_rad_s = wz_in;
+    out->omega_ekf_rad_s = wz_in;
+    out->vib_level = 0.0f;
+    out->r_gyro_scale = 1.0f;
+    out->r_accel_scale = 1.0f;
+    out->kp_heading_scale = 1.0f;
+    out->kd_heading_scale = 1.0f;
+    out->bias_freeze = is_turning || (fabsf(wz_in) > 0.25f);
+
+    if ((f == NULL) || (a_body == NULL) || (w_body == NULL)) {
+        return;
+    }
+    if (!f->initialized) {
+        ml_heading_vib_init(f);
+    }
+
+    const float dt = prv_clampf(dt_s, 0.0005f, 0.025f);
+
+    /* 1. Estágio extrator de vibração de alta frequência (LPF cascata em 32 Hz) */
+    const float wc_vib = 2.0f * 3.14159265f * 32.0f;
+    const float alpha_v = (wc_vib * dt) / (1.0f + (wc_vib * dt));
+    if (f->sample_idx == 0U) {
+        for (int i = 0; i < 3; i++) {
+            f->lpf_a[i] = isfinite(a_body[i]) ? a_body[i] : 0.0f;
+            f->lpf2_a[i] = f->lpf_a[i];
+            f->lpf_w[i] = isfinite(w_body[i]) ? w_body[i] : 0.0f;
+            f->lpf2_w[i] = f->lpf_w[i];
+        }
+        f->ctrl_s1_wz = wz_in;
+        f->ctrl_s2_wz = wz_in;
+        f->wz_hist[0] = wz_in;
+        f->wz_hist[1] = wz_in;
+        f->wz_hist[2] = wz_in;
+    } else {
+        for (int i = 0; i < 3; i++) {
+            const float ai = isfinite(a_body[i]) ? a_body[i] : 0.0f;
+            const float wi = isfinite(w_body[i]) ? w_body[i] : 0.0f;
+            f->lpf_a[i] += alpha_v * (ai - f->lpf_a[i]);
+            f->lpf2_a[i] += alpha_v * (f->lpf_a[i] - f->lpf2_a[i]);
+            f->lpf_w[i] += alpha_v * (wi - f->lpf_w[i]);
+            f->lpf2_w[i] += alpha_v * (f->lpf_w[i] - f->lpf2_w[i]);
+        }
+    }
+
+    /* Energia instantânea de tremor nos 6 eixos (resíduo além do movimento rígido lento) */
+    const float ea = sqrtf(((a_body[0] - f->lpf2_a[0]) * (a_body[0] - f->lpf2_a[0])) +
+                           ((a_body[1] - f->lpf2_a[1]) * (a_body[1] - f->lpf2_a[1])) +
+                           ((a_body[2] - f->lpf2_a[2]) * (a_body[2] - f->lpf2_a[2])));
+    const float ew = sqrtf(((w_body[0] - f->lpf2_w[0]) * (w_body[0] - f->lpf2_w[0])) +
+                           ((w_body[1] - f->lpf2_w[1]) * (w_body[1] - f->lpf2_w[1])) +
+                           ((w_body[2] - f->lpf2_w[2]) * (w_body[2] - f->lpf2_w[2])));
+
+    const float inst_vib = (0.45f * ea) + (2.50f * ew);
+    const float alpha_e = prv_clampf(dt / 0.025f, 0.01f, 0.40f);
+    f->vib_energy_ema += alpha_e * (inst_vib - f->vib_energy_ema);
+
+    const float dw_hf = fabsf(wz_in - f->lpf2_w[2]);
+    if (!is_turning && (fabsf(wz_in) < 0.25f) && (f->vib_energy_ema < 2.2f)) {
+        /* Aprendizado online LMS do piso basal de ruído quando o chassi está em regime calmo */
+        f->noise_baseline = prv_clampf(f->noise_baseline + 0.002f * (f->vib_energy_ema - f->noise_baseline),
+                                       0.05f, 1.50f);
+        f->gyro_noise_sigma = prv_clampf(f->gyro_noise_sigma + 0.005f * (dw_hf - f->gyro_noise_sigma),
+                                         0.004f, 0.12f);
+    }
+
+    /* 2. Mapeamento Fuzzy/Adaptativo de severidade de tremor [0, 1] */
+    const float excess_vib = fmaxf(0.0f, f->vib_energy_ema - f->noise_baseline);
+    const float vib_lvl = prv_clampf(excess_vib / 3.5f, 0.0f, 1.0f);
+
+    /* 3. Filtragem do canal de controle PID com ganho DC EXATAMENTE unitário (H(0) = 1.0):
+     * reduz a frequência de corte de 70 Hz (piso liso) até 18 Hz (tremor severo) via dois polos reais
+     * em cascata parametrizados analiticamente sem descontinuidade de estado! */
+    const float fc_ctrl = 70.0f - (52.0f * vib_lvl);
+    const float wc_ctrl = 2.0f * 3.14159265f * fc_ctrl;
+    const float alpha_c = (wc_ctrl * dt) / (1.0f + (wc_ctrl * dt));
+    f->ctrl_s1_wz += alpha_c * (wz_in - f->ctrl_s1_wz);
+    f->ctrl_s2_wz += alpha_c * (f->ctrl_s1_wz - f->ctrl_s2_wz);
+
+    /* 4. Canal do EKF / referência angular: protege contra spikes absurdos (> 6 sigma) mantendo
+     * zero atraso cumulativo e zero viés DC — garantindo que giros de ±90° não percam amplitude! */
+    f->wz_hist[2] = f->wz_hist[1];
+    f->wz_hist[1] = f->wz_hist[0];
+    f->wz_hist[0] = wz_in;
+    const float wz_med3 = prv_med3f(f->wz_hist[0], f->wz_hist[1], f->wz_hist[2]);
+    const float spike_gate = fmaxf(0.90f, 6.0f * f->gyro_noise_sigma);
+    float wz_ekf = wz_in;
+    if (!is_turning && (fabsf(wz_in - wz_med3) > spike_gate) && (fabsf(f->lpf2_w[2]) < 1.5f)) {
+        /* Limita apenas pico espúrio isolado (Winsorization) sem apagar velocidade real de giro */
+        wz_ekf = wz_med3 + copysignf(spike_gate, wz_in - wz_med3);
+    }
+
+    f->sample_idx++;
+
+    out->omega_ctrl_rad_s = f->ctrl_s2_wz;
+    out->omega_ekf_rad_s = wz_ekf;
+    out->vib_level = vib_lvl;
+    out->r_gyro_scale = 1.0f + (18.0f * vib_lvl * vib_lvl);
+    out->r_accel_scale = 1.0f + (28.0f * vib_lvl);
+    out->kp_heading_scale = 1.0f - (0.35f * vib_lvl);
+    out->kd_heading_scale = 1.0f - (0.55f * vib_lvl);
+    /* Regra inviolável de preservação de referência: congela b_wz sob tremor OU curva */
+    out->bias_freeze = is_turning || (vib_lvl > 0.22f) || (fabsf(wz_in) > 0.25f) || (fabsf(ew) > 0.18f);
+}
+
 void ml_fuzzy_pid_compute(float abs_e_lat_mm,
                           float abs_de_lat_mm_s,
                           float abs_v_mm_s,
@@ -260,9 +453,9 @@ void ml_fuzzy_pid_compute(float abs_e_lat_mm,
         return;
     }
 
-    /* Normalização das 4 entradas em [0, 1] */
-    const float e_n = prv_clampf(abs_e_lat_mm / 30.0f, 0.0f, 1.0f);
-    const float de_n = prv_clampf(abs_de_lat_mm_s / 120.0f, 0.0f, 1.0f);
+    /* Normalização das 4 entradas em [0, 1] pela folga lateral real (14,4 mm) e derivada segura (80 mm/s) */
+    const float e_n = prv_clampf(abs_e_lat_mm / fmaxf(ROBOT_LAT_CLEARANCE_NOM_MM, 10.0f), 0.0f, 1.0f);
+    const float de_n = prv_clampf(abs_de_lat_mm_s / 80.0f, 0.0f, 1.0f);
     const float v_n = prv_clampf(abs_v_mm_s / fmaxf(v_max_mm_s, 50.0f), 0.0f, 1.0f);
     const float k_n = prv_clampf(abs_kappa_1_mm / 0.025f, 0.0f, 1.0f);
 
@@ -321,20 +514,22 @@ void ml_fuzzy_pid_compute(float abs_e_lat_mm,
     out_gains->gamma_d = prv_clampf(num_d * inv_w, 0.70f, 1.80f);
 }
 
-void ml_adaptive_update_100hz(float v_left_mm_s,
-                              float v_right_mm_s,
-                              float u_left,
-                              float u_right,
-                              float a_lat_m_s2,
-                              float omega_rad_s,
-                              float g_local,
-                              bool slip_detected,
-                              float d_left_perp_mm,
-                              bool left_valid,
-                              float d_right_perp_mm,
-                              bool right_valid,
-                              float psi_rad,
-                              float dt_s)
+void ml_adaptive_update_100hz_ex(float v_left_mm_s,
+                                 float v_right_mm_s,
+                                 float u_left,
+                                 float u_right,
+                                 float a_lat_m_s2,
+                                 float omega_rad_s,
+                                 float g_local,
+                                 bool slip_detected,
+                                 bool has_encoders,
+                                 bool turn_gating,
+                                 float d_left_perp_mm,
+                                 bool left_valid,
+                                 float d_right_perp_mm,
+                                 bool right_valid,
+                                 float psi_rad,
+                                 float dt_s)
 {
     const float dt = prv_clampf(dt_s, 0.005f, 0.050f);
     const float v_lin = 0.5f * (v_left_mm_s + v_right_mm_s);
@@ -351,11 +546,13 @@ void ml_adaptive_update_100hz(float v_left_mm_s,
         s_ml.initialized = true;
     }
 
-    /* 1. Atualização RLS 3x3 independente por motor */
-    prv_rls_step(&s_ml.motors[ML_MOTOR_LEFT], v_left_mm_s, u_left, slip_detected, dt);
-    prv_rls_step(&s_ml.motors[ML_MOTOR_RIGHT], v_right_mm_s, u_right, slip_detected, dt);
+    /* 1. Atualização RLS 3x3 independente por motor (apenas quando há encoders saudáveis) */
+    if (has_encoders) {
+        prv_rls_step(&s_ml.motors[ML_MOTOR_LEFT], v_left_mm_s, u_left, slip_detected, dt);
+        prv_rls_step(&s_ml.motors[ML_MOTOR_RIGHT], v_right_mm_s, u_right, slip_detected, dt);
+    }
 
-    /* 2. Estimativa online de atrito piso-pneu (mu_floor) durante curvas sustentadas */
+    /* 2. Estimativa online de atrito piso-pneu (mu_floor) */
     const float a_lat_g = fabsf(a_lat_m_s2) / g_safe;
     if (slip_detected && (a_lat_g > 0.15f)) {
         /* Escorregamento em curva: recua mu_floor imediatamente por segurança */
@@ -372,14 +569,17 @@ void ml_adaptive_update_100hz(float v_left_mm_s,
         s_ml.sustained_lat_cnt = 0U;
     }
 
-    /* 3. Adaptação lenta da escala IR (eta = 0,002) em corredores retilíneos com 2 paredes */
-    if (!slip_detected && left_valid && right_valid &&
-        (fabsf(psi_rad) < 0.12f) && (fabsf(v_lin) > 50.0f) &&
+    /* 3. Adaptação lenta da escala IR: ESTRITAMENTE bloqueada durante curvas (turn_gating)
+     *    e restringida à nova margem construtiva de ±5 mm + folga de leitura (165 ± 14 mm). */
+    const bool in_turn_block = turn_gating || (fabsf(omega_rad_s) > 0.25f) || (fabsf(psi_rad) > 0.12f);
+    if (!in_turn_block && !slip_detected && left_valid && right_valid &&
+        (fabsf(v_lin) > 40.0f) &&
         (d_left_perp_mm < WALL_DETECT_SIDE_THRESH_MM) &&
         (d_right_perp_mm < WALL_DETECT_SIDE_THRESH_MM)) {
         float gap = d_left_perp_mm + d_right_perp_mm;
-        if ((gap >= (MAZE_FREE_GAP_NOMINAL_MM - 35.0f)) &&
-            (gap <= (MAZE_FREE_GAP_NOMINAL_MM + 35.0f))) {
+        const float gap_band = (2.0f * MAZE_CONSTRUCT_TOL_MM) + 4.0f; /* 14 mm */
+        if ((gap >= (MAZE_FREE_GAP_NOMINAL_MM - gap_band)) &&
+            (gap <= (MAZE_FREE_GAP_NOMINAL_MM + gap_band))) {
             float ratio = prv_clampf(MAZE_FREE_GAP_NOMINAL_MM / gap, ML_IR_SCALE_MIN, ML_IR_SCALE_MAX);
             s_ml.ir_scale[IR_CH_LEFT] = prv_clampf(
                 (1.0f - ML_IR_ADAPT_ETA) * s_ml.ir_scale[IR_CH_LEFT] + ML_IR_ADAPT_ETA * ratio,
@@ -390,6 +590,29 @@ void ml_adaptive_update_100hz(float v_left_mm_s,
         }
     }
     portEXIT_CRITICAL(&s_ml_mux);
+}
+
+void ml_adaptive_update_100hz(float v_left_mm_s,
+                              float v_right_mm_s,
+                              float u_left,
+                              float u_right,
+                              float a_lat_m_s2,
+                              float omega_rad_s,
+                              float g_local,
+                              bool slip_detected,
+                              float d_left_perp_mm,
+                              bool left_valid,
+                              float d_right_perp_mm,
+                              bool right_valid,
+                              float psi_rad,
+                              float dt_s)
+{
+    ml_adaptive_update_100hz_ex(v_left_mm_s, v_right_mm_s, u_left, u_right,
+                                a_lat_m_s2, omega_rad_s, g_local, slip_detected,
+                                true, (fabsf(omega_rad_s) > 0.25f),
+                                d_left_perp_mm, left_valid,
+                                d_right_perp_mm, right_valid,
+                                psi_rad, dt_s);
 }
 
 void ml_adaptive_get_rls_kv(float *out_kv_left, float *out_kv_right)

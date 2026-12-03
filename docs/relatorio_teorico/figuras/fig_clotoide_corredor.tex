@@ -1,0 +1,234 @@
+% ==============================================================================
+% fig_clotoide_corredor.tex — Geometria Ortogonal vs Clotoide e Modulação 90°
+% ==============================================================================
+% Projeto   : Micromouse MicroRato (X TUR — UFU 2026)
+% Conteúdo  : Ambiente tikzpicture puro (sem figure) contendo:
+%             (a) Planta no corredor X TUR (vão 165,0 mm +/- 5,0 mm) comparando
+%                 clotoide contínua descartada contra rota estritamente ortogonal
+%                 com recuo assimétrico (Delta x_env = +16,95 mm) e giro
+%                 estacionário de 90 graus (R_piv = 77,3 mm);
+%             (b) Modulação de velocidade em curvas de 90 graus (motion_ctrl.c):
+%                 rampa cossenoidal pré-pivô nos últimos 90 mm (superior) e perfil
+%                 angular S-curve em SEG_PIVOT (inferior).
+% Dependências: tikz (arrows.meta, calc, patterns), pgfplots, cores mr*, siunitx.
+% ==============================================================================
+
+\begin{tikzpicture}[
+  font=\footnotesize,
+  >=Stealth,
+  parede/.style={draw=mrNavy, fill=mrNavy!18, line width=0.8pt},
+  tol/.style={fill=mrAmber!22, draw=mrAmber!60, densely dotted, line width=0.45pt}
+]
+
+  % ============================================================================
+  % PAINEL (a): PLANTA NO CORREDOR (ESCALA 1 mm = 0,0165 cm -> 360 mm = 5,94 cm)
+  % ============================================================================
+  \begin{scope}[shift={(0.45, 0.45)}]
+    \def\sc{0.0165} % 1 mm -> 0,0165 cm
+
+    \node[anchor=south west, font=\small\bfseries, text=mrNavy] at (-0.25, 6.35)
+      {(a) Envelope em corredor X~TUR ($\freeGap = \SI{165,0}{\milli\metre} \pm \SI{5,0}{\milli\metre}$)};
+
+    % Fundo do vão de duas células em L: (0,0)->(0,1)->(1,1)
+    \fill[mrBgSoft] (0, 0) rectangle (180*\sc, 360*\sc);
+    \fill[mrBgSoft] (180*\sc, 180*\sc) rectangle (360*\sc, 360*\sc);
+
+    % Grade celular pontilhada (passo 180 mm)
+    \draw[mrBorder, dotted] (0, 180*\sc) -- (360*\sc, 180*\sc);
+    \draw[mrBorder, dotted] (180*\sc, 0) -- (180*\sc, 360*\sc);
+
+    % Faixa construtiva de tolerância (+/- 5,0 mm) nas bordas internas das paredes
+    % Parede Oeste (borda interna nominal x = 7,5 mm -> [7,5; 12,5])
+    \fill[tol] (7.5*\sc, 0) rectangle (12.5*\sc, 352.5*\sc);
+    % Parede Norte (borda interna nominal y = 352,5 mm -> [347,5; 352,5])
+    \fill[tol] (7.5*\sc, 347.5*\sc) rectangle (360*\sc, 352.5*\sc);
+    % Parede Leste da entrada (x = 172,5 mm -> [167,5; 172,5]) e Sul da saída (y = 187,5 mm)
+    \fill[tol] (167.5*\sc, 0) rectangle (172.5*\sc, 187.5*\sc);
+    \fill[tol] (167.5*\sc, 187.5*\sc) rectangle (360*\sc, 192.5*\sc);
+
+    % Paredes físicas de 15,0 mm de espessura (meia-parede 7,5 mm nos limites da figura)
+    \draw[parede] (-7.5*\sc, 0) rectangle (7.5*\sc, 367.5*\sc);       % Parede Oeste
+    \draw[parede] (-7.5*\sc, 352.5*\sc) rectangle (360*\sc, 367.5*\sc); % Parede Norte
+    \draw[parede] (172.5*\sc, 0) rectangle (187.5*\sc, 187.5*\sc);    % Parede Leste inferior + Poste
+    \draw[parede] (172.5*\sc, 172.5*\sc) rectangle (360*\sc, 187.5*\sc); % Parede Sul direita
+
+    % Destaque no poste da quina interna (172,5..187,5 x 172,5..187,5)
+    \filldraw[fill=mrCrimson!28, draw=mrCrimson, thick]
+      (172.5*\sc, 172.5*\sc) rectangle (187.5*\sc, 187.5*\sc);
+    \node[anchor=north west, font=\tiny\bfseries, text=mrCrimson]
+      at (192*\sc, 168*\sc) {Poste $\SI{15}{\milli\metre}$};
+
+    % Trajetória descartada: clotoide contínua com varredura larga do chassi (W_rob = 136,2 mm)
+    \draw[mrCrimson!22, line width=1.9cm, line cap=round, opacity=0.45]
+      (90*\sc, 35*\sc) .. controls (90*\sc, 240*\sc) and (130*\sc, 270*\sc) .. (335*\sc, 270*\sc);
+    \draw[mrCrimson, thick, densely dashed, ->]
+      (90*\sc, 35*\sc) .. controls (90*\sc, 240*\sc) and (130*\sc, 270*\sc) .. (335*\sc, 270*\sc);
+    \node[anchor=west, font=\tiny, text=mrCrimson, fill=white, inner sep=1pt]
+      at (118*\sc, 145*\sc) {Clotoide (descartada)};
+
+    % Envoltória segura de giro ortogonal centrada em p_cel = (90, 270) mm, R_piv = 77,3 mm
+    \filldraw[fill=mrTeal!14, draw=mrTeal, thick]
+      (90*\sc, 270*\sc) circle (77.3*\sc);
+    \draw[->, mrTeal, thin] (90*\sc, 270*\sc) -- ({(90 - 54.6)*\sc}, {(270 + 54.6)*\sc});
+    \node[font=\tiny\bfseries, text=mrTeal!85!black, fill=white, inner sep=0.8pt]
+      at (46*\sc, 314*\sc) {$R_{\mathrm{piv}}$};
+
+    % Chassi estacionado com eixo em p_piv = (90, 253,05) mm (envoltória centrada em (90, 270))
+    % L_front = 68,5 e L_rear = 34,6 centrados em 253,05 => y in [218,45; 321,55], x in [21,9; 158,1]
+    % Obs: desenha contorno inclinado ou alinhado no instante pré-giro (alinhado Norte + tracejado 90°)
+    \draw[draw=mrNavy, fill=mrNavy!10, thick, rounded corners=1.5pt]
+      (21.9*\sc, 218.45*\sc) rectangle (158.1*\sc, 321.55*\sc);
+
+    % Trajetória ortogonal v3 (linha de centro até p_piv, giro estacionário + saída Leste)
+    \draw[mrNavy, very thick, ->]
+      (90*\sc, 20*\sc) -- (90*\sc, 253.05*\sc);
+    \draw[mrNavy, very thick, ->]
+      (90*\sc, 270*\sc) -- (340*\sc, 270*\sc);
+
+    % Arco indicando giro estacionário de -90 graus no próprio eixo
+    \draw[mrAmber!90!black, very thick, ->]
+      (90*\sc, 253.05*\sc) ++(90:24*\sc) arc (90:0:24*\sc);
+
+    % Pontos p_cel e p_piv com marcação explícita
+    \fill[mrTeal] (90*\sc, 270*\sc) circle (1.8pt);
+    \fill[mrNavy] (90*\sc, 253.05*\sc) circle (1.8pt);
+    \node[anchor=south east, font=\tiny\bfseries, text=mrTeal!85!black]
+      at (86*\sc, 272*\sc) {$\vet{p}_{\mathrm{cel}}$};
+    \node[anchor=north east, font=\tiny\bfseries, text=mrNavy]
+      at (85*\sc, 252*\sc) {$\vet{p}_{\mathrm{piv}}$};
+
+    % Cota de folga lateral nominal (5,20 mm) e anotação de recuo Delta x_env
+    \draw[<->, mrSlate, thin] (7.5*\sc, 270*\sc) -- (12.7*\sc, 270*\sc);
+    \node[anchor=west, font=\tiny, text=mrNavy, fill=white, inner sep=1pt]
+      at (195*\sc, 304*\sc) {$\Delta x_{\mathrm{env}} = +\SI{16,95}{\milli\metre}$};
+    \node[anchor=west, font=\tiny, text=mrTeal!85!black, fill=white, inner sep=1pt]
+      at (195*\sc, 232*\sc) {Folga nom.: $\SI{5,20}{\milli\metre}$};
+    \node[anchor=west, font=\tiny, text=mrSlate, fill=white, inner sep=1pt]
+      at (195*\sc, 206*\sc) {($\SI{0,20}{\milli\metre}$ a $-\SI{5,0}{\milli\metre}$)};
+
+    % Cota inferior da largura útil 165,0 mm
+    \draw[<->, mrSlate, thin] (7.5*\sc, 18*\sc) -- (172.5*\sc, 18*\sc);
+    \node[anchor=south, font=\tiny, text=mrSlate, fill=mrBgSoft, inner sep=0.8pt]
+      at (90*\sc, 22*\sc) {$\freeGap = \SI{165,0}{\milli\metre}$};
+  \end{scope}
+
+  % ============================================================================
+  % PAINEL (b) SUPERIOR: RAMPA COSSENOIDAL PRÉ-PIVÔ (D_app = 90 mm)
+  % ============================================================================
+  \begin{axis}[
+    name=axTaper,
+    at={(7.85cm, 3.60cm)},
+    width=7.1cm,
+    height=3.2cm,
+    xmin=-100, xmax=0,
+    ymin=0, ymax=490,
+    xtick={-90, -60, -30, 0},
+    xticklabels={$-90$, $-60$, $-30$, $0$},
+    ytick={0, 200, 440},
+    xticklabel style={font=\tiny},
+    yticklabel style={font=\tiny},
+    xlabel style={font=\tiny, yshift=2pt},
+    ylabel style={font=\tiny, yshift=-3pt},
+    title style={font=\scriptsize\bfseries, yshift=-4pt},
+    title={(b1) Desaceleração pré-pivô ($D_{\mathrm{app}} = \SI{90}{\milli\metre}$)},
+    xlabel={Posição relativa ao pivô $\Delta s = -d_{\mathrm{rem}}$ (\si{\milli\metre})},
+    ylabel={$v$ (\si{\milli\metre\per\second})},
+    grid=major,
+    major grid style={color=mrBorder, dotted, line width=0.45pt},
+    axis line style={color=mrSlate},
+    legend style={font=\tiny, at={(0.03,0.12)}, anchor=south west, draw=mrBorder, fill=white, inner sep=1.5pt}
+  ]
+    % Zona de atenuação cossenoidal [270, 360] -> [-90, 0]
+    \addplot[fill=mrAmber!12, draw=none, forget plot]
+      coordinates {(-90, 0) (0, 0) (0, 490) (-90, 490)} \closedcycle;
+    % Referência v_turn = 200 mm/s
+    \addplot[color=mrSlate!65, densely dotted, thin, forget plot]
+      coordinates {(-100, 200) (0, 200)};
+    % Envelope cinemático puro (0,72 * a_dec = 1296 mm/s^2)
+    \addplot[color=mrSlate, dashed, line width=0.95pt] coordinates {
+      (-100, 440.0) (-90, 440.0) (-74.69, 440.0) (-70, 426.0) (-65, 410.5)
+      (-60, 394.4) (-55, 377.6) (-50, 360.0) (-45, 341.5) (-40, 322.0)
+      (-35, 301.2) (-30, 278.9) (-25, 254.6) (-20, 227.7) (-15, 197.2)
+      (-10, 161.0) (-5, 113.8) (0, 0.0)
+    };
+    \addlegendentry{Frenagem $\num{0,72}\,a_{\mathrm{dec}}$}
+    % Rampa cossenoidal pura v_taper (Eq. ctrl_taper_cosseno)
+    \addplot[color=mrAmber!90!black, densely dashdotted, line width=0.95pt] coordinates {
+      (-100, 440.0) (-90, 440.0) (-85, 438.2) (-80, 432.8) (-75, 423.9)
+      (-70, 411.9) (-65, 397.1) (-60, 380.0) (-55, 361.0) (-50, 340.8)
+      (-45, 320.0) (-40, 299.2) (-35, 279.0) (-30, 260.0) (-25, 242.9)
+      (-20, 228.1) (-15, 216.1) (-10, 207.2) (-5, 201.8) (0, 200.0)
+    };
+    \addlegendentry{Teto cossenoidal $v_{\mathrm{taper}}$}
+    % Perfil composto v_des = min(v_env, v_taper)
+    \addplot[color=mrTeal, line width=1.35pt] coordinates {
+      (-100, 440.0) (-90, 440.0) (-85, 438.2) (-80, 432.8) (-75, 423.9)
+      (-70, 411.9) (-65, 397.1) (-60, 380.0) (-55, 361.0) (-50, 340.8)
+      (-45, 320.0) (-40, 299.2) (-35, 279.0) (-30, 260.0) (-25, 242.9)
+      (-20, 227.7) (-15, 197.2) (-10, 161.0) (-5, 113.8) (0, 0.0)
+    };
+    \addlegendentry{Referência composta $v_{\mathrm{des}}$}
+  \end{axis}
+
+  % ============================================================================
+  % PAINEL (b) INFERIOR: PERFIL ANGULAR S-CURVE EM SEG_PIVOT (+/- 90 GRAUS)
+  % ============================================================================
+  \begin{axis}[
+    name=axPivot,
+    at={(7.85cm, 0.05cm)},
+    width=7.1cm,
+    height=3.0cm,
+    xmin=0, xmax=1.45,
+    ymin=0, ymax=3.20,
+    xtick={0, 0.3, 0.6, 0.9, 1.2},
+    ytick={0, 0.45, 1.4, 2.2, 2.8},
+    xticklabel style={/pgf/number format/fixed, /pgf/number format/precision=1, /pgf/number format/use comma, font=\tiny},
+    yticklabel style={/pgf/number format/fixed, /pgf/number format/precision=2, /pgf/number format/use comma, font=\tiny},
+    xlabel style={font=\tiny, yshift=2pt},
+    ylabel style={font=\tiny, yshift=-3pt},
+    title style={font=\scriptsize\bfseries, yshift=-4pt},
+    title={(b2) Giro estacionário \textit{S-curve} $\SI{90}{\deg}$ ($J_\omega = \SI{85}{\radian\per\second\cubed}$)},
+    xlabel={Tempo em \texttt{SEG\_PIVOT} $t$ (\si{\second})},
+    ylabel={$\omega_{\mathrm{ref}}$ (\si{\radian\per\second})},
+    grid=major,
+    major grid style={color=mrBorder, dotted, line width=0.45pt},
+    axis line style={color=mrSlate},
+    legend style={font=\tiny, at={(0.98,0.95)}, anchor=north east, draw=mrBorder, fill=white, inner sep=1.5pt}
+  ]
+    % Faixa de estabilização pós-giro (60 ms em FAST_RUN)
+    \addplot[fill=mrTeal!12, draw=none, forget plot]
+      coordinates {(1.154, 0) (1.214, 0) (1.214, 3.20) (1.154, 3.20)} \closedcycle;
+    % Banda inicial omega_min = 0,45 rad/s
+    \addplot[color=mrAmber!85!black, densely dotted, thin, forget plot]
+      coordinates {(0, 0.45) (1.45, 0.45)};
+    \node[anchor=south east, font=\tiny, text=mrAmber!85!black]
+      at (axis cs:1.43, 0.47) {$\omega_{\min}=\num{0,45}$};
+
+    % PROFILE_FAST_RUN (2,80 rad/s, 10,5 rad/s^2)
+    \addplot[color=mrNavy, line width=1.3pt] coordinates {
+      (0.000, 0.00) (0.025, 0.03) (0.050, 0.11) (0.075, 0.24) (0.100, 0.40)
+      (0.125, 0.53) (0.150, 0.66) (0.175, 0.80) (0.200, 0.96) (0.225, 1.13)
+      (0.250, 1.31) (0.275, 1.52) (0.300, 1.74) (0.325, 1.97) (0.350, 2.20)
+      (0.375, 2.42) (0.400, 2.59) (0.425, 2.72) (0.450, 2.79) (0.475, 2.80)
+      (0.550, 2.80) (0.575, 2.77) (0.600, 2.63) (0.625, 2.47) (0.650, 2.30)
+      (0.675, 2.15) (0.700, 1.99) (0.725, 1.83) (0.750, 1.68) (0.775, 1.52)
+      (0.800, 1.37) (0.825, 1.22) (0.850, 1.08) (0.875, 0.99) (0.900, 0.86)
+      (0.925, 0.69) (0.950, 0.52) (0.975, 0.38) (1.000, 0.26) (1.025, 0.19)
+      (1.050, 0.14) (1.075, 0.10) (1.100, 0.08) (1.125, 0.07) (1.150, 0.05)
+      (1.154, 0.00) (1.214, 0.00)
+    };
+    \addlegendentry{\texttt{FAST\_RUN} ($\SI{2,80}{\radian\per\second}$)}
+
+    % PROFILE_EXPLORE (2,20 rad/s, 7,5 rad/s^2)
+    \addplot[color=mrTeal, dashed, line width=1.1pt] coordinates {
+      (0.000, 0.00) (0.025, 0.03) (0.050, 0.11) (0.075, 0.24) (0.100, 0.39)
+      (0.150, 0.62) (0.200, 0.84) (0.250, 1.10) (0.300, 1.40) (0.350, 1.73)
+      (0.400, 2.03) (0.450, 2.19) (0.475, 2.20) (0.675, 2.20) (0.700, 2.16)
+      (0.750, 1.93) (0.800, 1.70) (0.850, 1.48) (0.900, 1.26) (0.950, 1.05)
+      (1.000, 0.88) (1.050, 0.65) (1.100, 0.40) (1.150, 0.24) (1.200, 0.15)
+      (1.250, 0.10) (1.300, 0.07) (1.336, 0.00) (1.396, 0.00)
+    };
+    \addlegendentry{\texttt{EXPLORE} ($\SI{2,20}{\radian\per\second}$)}
+  \end{axis}
+
+\end{tikzpicture}

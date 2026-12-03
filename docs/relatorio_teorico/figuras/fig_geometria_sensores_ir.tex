@@ -1,0 +1,165 @@
+% ==============================================================================
+% fig_geometria_sensores_ir.tex — Compensação Geométrica dos 3 Sensores IR
+% ==============================================================================
+% Projeto   : Micromouse MicroRato (X TUR — UFU 2026)
+% Capítulo  : Capítulo 4 — Fusão Sensorial via EKF e Domínio Espacial
+% Descrição : Diagrama geométrico em TikZ puro (sem ambiente figure) mostrando
+%             o chassi do MicroRato inclinado de um ângulo de desalinhamento psi
+%             no interior de uma célula do labirinto (vão livre g_livre = 165 mm ± 5 mm),
+%             com os offsets CAD (L_front=68,0, L_side=50,1, W_side=36,0 mm) dos
+%             três APDS-9960 e a projeção exata para d_{perp,F}, d_{perp,L} e d_{perp,R}.
+% ==============================================================================
+
+\begin{tikzpicture}[
+    >=Latex,
+    font=\small,
+    parede/.style={pattern=north east lines, pattern color=mrSlate!45, draw=mrSlate, line width=0.8pt},
+    eixoCorr/.style={->, dashed, line width=0.8pt, color=mrSlate},
+    eixoCorpo/.style={->, line width=1.05pt, color=mrNavy},
+    feixeIR/.style={->, line width=1.15pt, color=mrCrimson},
+    cotaPerp/.style={<->, line width=0.95pt, color=mrTeal},
+    projAux/.style={dotted, line width=0.8pt, color=mrAmber!90!black}
+  ]
+
+  % ============================================================================
+  % 1. Paredes do Corredor (Referencial Alinhado ao Labirinto)
+  % ============================================================================
+  % Parede Esquerda (+Y_corr)
+  \filldraw[parede] (-5.40, 3.35) rectangle (5.90, 3.85);
+  \node[font=\footnotesize\bfseries, text=mrSlate] at (-3.55, 4.12)
+    {Parede esquerda};
+
+  % Parede Direita (-Y_corr)
+  \filldraw[parede] (-5.40, -3.85) rectangle (5.90, -3.35);
+  \node[font=\footnotesize\bfseries, text=mrSlate] at (-3.55, -4.12)
+    {Parede direita};
+
+  % Parede Frontal (+X_corr)
+  \filldraw[parede] (5.90, -3.85) rectangle (6.40, 3.85);
+  \node[font=\footnotesize\bfseries, text=mrSlate, rotate=90] at (6.72, 0.0)
+    {Parede frontal};
+
+  % Linha central nominal do corredor (Y_corr = 0) e cota do vão livre
+  \draw[dash dot, line width=0.7pt, color=mrSlate!70] (-5.40, 0.0) -- (5.90, 0.0);
+  \node[font=\scriptsize, text=mrSlate, above] at (-3.95, 0.05) {Centro do corredor};
+  \draw[<->, line width=0.7pt, color=mrSlate] (-5.10, -3.35) -- (-5.10, 3.35)
+    node[pos=0.22, fill=white, inner sep=2pt, font=\scriptsize] {$\freeGap = \SI{165}{\milli\metre}$};
+
+  % ============================================================================
+  % 2. Origem do Eixo das Rodas O e Erro Lateral e_lat no Corredor
+  % ============================================================================
+  \def\psiDeg{20}
+  \coordinate (O) at (-0.80, -0.35);
+
+  % Eixos paralelos ao corredor passando por O
+  \draw[eixoCorr] (O) -- ++(3.40, 0.0) node[below right=-2pt, font=\scriptsize] {$X_{\mathrm{corr}}$};
+  \draw[eixoCorr] (O) -- ++(0.0, 2.05) node[pos=0.90, left=2pt, fill=white, inner sep=1pt, font=\scriptsize] {$Y_{\mathrm{corr}}$};
+
+  % Cota do erro lateral e_lat em relação ao centro do corredor
+  \draw[dotted, line width=0.7pt, color=mrSlate] (-2.75, -0.35) -- (O);
+  \draw[<->, line width=0.75pt, color=mrAmber!90!black] (-2.55, 0.0) -- (-2.55, -0.35)
+    node[midway, left=2pt, fill=white, inner sep=0.8pt, font=\scriptsize] {$e_{\mathrm{lat}}$};
+
+  % ============================================================================
+  % 3. Corpo do Robô MicroRato Rotacionado por psi = +20 graus
+  % ============================================================================
+  \begin{scope}[shift={(O)}, rotate=\psiDeg]
+
+    % Contorno do chassi (origem O no eixo traseiro das rodas)
+    \fill[mrSteel!10, draw=mrNavy, line width=1.0pt, rounded corners=5pt]
+      (-1.60, -1.78) rectangle (2.35, 1.78);
+
+    % Rodas motrizes esquerda (+Y_b) e direita (-Y_b) centradas em X_b = 0
+    \fill[mrSlate!60, draw=mrSlate, rounded corners=1.5pt]
+      (-0.62,  1.78) rectangle (0.62,  2.04);
+    \fill[mrSlate!60, draw=mrSlate, rounded corners=1.5pt]
+      (-0.62, -2.04) rectangle (0.62, -1.78);
+
+    % Eixo de rotação das rodas
+    \draw[dashed, line width=0.6pt, color=mrSlate] (0.0, -1.78) -- (0.0, 1.78);
+
+    % Eixos do referencial do corpo (X_b, Y_b)
+    \draw[eixoCorpo] (0.0, 0.0) -- (3.00, 0.0) node[above left=-1pt, font=\scriptsize\bfseries] {$+X_b$};
+    \draw[eixoCorpo] (0.0, 0.0) -- (0.0, 2.25) node[left, font=\scriptsize\bfseries] {$+Y_b$};
+
+    % Pontos de montagem dos 3 sensores APDS-9960 (coordenadas locais no corpo)
+    \coordinate (SF) at (2.35,  0.00); % Frontal: (L_front, 0)
+    \coordinate (SL) at (1.45,  1.78); % Esquerdo: (L_side, +W_side)
+    \coordinate (SR) at (1.45, -1.78); % Direito: (L_side, -W_side)
+
+    % Caixas dos sensores IR
+    \fill[mrCrimson] ($(SF)+(-0.07,-0.13)$) rectangle ($(SF)+(0.07,0.13)$);
+    \fill[mrCrimson] ($(SL)+(-0.13,-0.07)$) rectangle ($(SL)+(0.13,0.07)$);
+    \fill[mrCrimson] ($(SR)+(-0.13,-0.07)$) rectangle ($(SR)+(0.13,0.07)$);
+
+    % Cotas internas dos offsets geométricos L_front, L_side, W_side
+    \draw[<->, line width=0.65pt, color=mrNavy] (0.0, -0.45) -- (2.35, -0.45)
+      node[pos=0.44, fill=mrSteel!10, inner sep=1pt, font=\scriptsize] {$\Lfront$};
+    \draw[<->, line width=0.65pt, color=mrNavy] (0.0, 0.85) -- (1.45, 0.85)
+      node[midway, above=1pt, fill=mrSteel!10, inner sep=0.8pt, font=\scriptsize] {$\Lside$};
+    \draw[<->, line width=0.65pt, color=mrNavy] (1.10, 0.0) -- (1.10, -1.78)
+      node[midway, fill=mrSteel!10, inner sep=1pt, font=\scriptsize] {$\Wside$};
+
+    % Ponto auxiliar intermediário em (L_side, 0)
+    \coordinate (AX) at (1.45, 0.0);
+    \draw[projAux] (AX) -- (SL);
+    \draw[projAux] (AX) -- (SR);
+
+    % Rótulos dos sensores posicionados sem conflito com Y_corr
+    \node[font=\scriptsize\bfseries, text=mrCrimson, below right=-2pt and 1pt of SF] {IR-F};
+    \node[font=\scriptsize\bfseries, text=mrCrimson, below right=-1pt and 1pt of SL] {IR-E};
+    \node[font=\scriptsize\bfseries, text=mrCrimson, left=2pt of SR] {IR-D};
+
+  \end{scope}
+
+  % Origem O destacada por cima dos eixos
+  \fill[mrNavy] (O) circle (2.3pt);
+  \node[font=\scriptsize\bfseries, text=mrNavy, below left=1pt and 1pt of O] {$O$};
+
+  % Arco angular indicando psi entre X_corr e X_b
+  \draw[->, line width=0.9pt, color=mrAmber]
+    ($(O)+(1.25, 0.0)$) arc[start angle=0, end angle=\psiDeg, radius=1.25];
+  \node[font=\scriptsize\bfseries, text=mrAmber] at ($(O)+(1.52, 0.28)$) {$\psi$};
+
+  % ============================================================================
+  % 4. Raios IR (d_front, d_left, d_right) e Projeções Perpendiculares
+  % ============================================================================
+  % 4.1 Sensor Frontal
+  \coordinate (HF) at (5.90, 2.089);
+  \draw[feixeIR] (SF) -- (HF)
+    node[midway, above left=-2pt, font=\scriptsize\bfseries, text=mrCrimson] {$d_{\mathrm{front}}$};
+  \fill[mrCrimson] (HF) circle (2.0pt);
+
+  \draw[projAux] (O) -- (O |- HF);
+  \draw[cotaPerp] (-0.80, 2.78) -- (5.90, 2.78)
+    node[midway, fill=white, inner sep=2pt, font=\scriptsize\bfseries]
+    {$\dPerp{F} = (\Lfront + d_{\mathrm{front}})\cos\psi$};
+  \draw[projAux] (-0.80, -0.35) -- (-0.80, 2.95);
+  \draw[projAux] (5.90, 2.089) -- (5.90, 2.95);
+
+  % 4.2 Sensor Esquerdo
+  \coordinate (HL) at (-0.603, 3.35);
+  \draw[feixeIR] (SL) -- (HL)
+    node[midway, right=1pt, font=\scriptsize\bfseries, text=mrCrimson] {$d_{\mathrm{left}}$};
+  \fill[mrCrimson] (HL) circle (2.0pt);
+
+  \draw[projAux] (AX) -- (AX -| O);
+  \draw[projAux] (HL) -- (-3.65, 3.35);
+  \draw[projAux] (O) -- (-3.65, -0.35);
+  \draw[cotaPerp] (-3.50, -0.35) -- (-3.50, 3.35)
+    node[midway, fill=white, inner sep=2pt, font=\scriptsize\bfseries, align=center]
+    {$\dPerp{L}$\\[1pt]\tiny$(\Wside+d_{\mathrm{left}})\cos\psi + \Lside\sin\psi$};
+
+  % 4.3 Sensor Direito
+  \coordinate (HR) at (1.836, -3.35);
+  \draw[feixeIR] (SR) -- (HR)
+    node[midway, right=1pt, font=\scriptsize\bfseries, text=mrCrimson] {$d_{\mathrm{right}}$};
+  \fill[mrCrimson] (HR) circle (2.0pt);
+
+  \draw[projAux] (O) -- (3.85, -0.35);
+  \draw[projAux] (HR) -- (3.85, -3.35);
+  \draw[cotaPerp] (3.70, -0.35) -- (3.70, -3.35)
+    node[midway, fill=white, inner sep=2pt, font=\scriptsize\bfseries, align=center]
+    {$\dPerp{R}$\\[1pt]\tiny$(\Wside+d_{\mathrm{right}})\cos\psi - \Lside\sin\psi$};
+
+\end{tikzpicture}

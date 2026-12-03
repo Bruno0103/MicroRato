@@ -1,0 +1,90 @@
+% ==============================================================================
+% main.tex — Documento Mestre do Tratado Teórico-Matemático do Robô MicroRato
+% ==============================================================================
+% Projeto   : Micromouse MicroRato — X Torneio Universitário de Robótica (X TUR)
+% Instituição: Universidade Federal de Uberlândia (UFU)
+% Autor     : Bruno Soares Rodrigues
+% Norma     : ABNT NBR 14724 / NBR 10520 / NBR 6023 / NBR 6024 / NBR 6027
+% Compilação: lualatex main.tex -> bibtex main -> lualatex main.tex (x2)
+% ==============================================================================
+
+\documentclass[12pt,oneside,a4paper,brazil]{abntex2}
+
+% Carregamento dos metadados institucionais e do preâmbulo técnico
+\input{config/metadados}
+\input{config/preambulo}
+
+% ------------------------------------------------------------------------------
+% Corpo Principal do Documento
+% ------------------------------------------------------------------------------
+\begin{document}
+
+% Seleciona idioma ativo e adota espaçamento simples após pontuação final
+\selectlanguage{brazil}
+\frenchspacing
+
+% ==============================================================================
+% ELEMENTOS PRÉ-TEXTUAIS (ABNT NBR 14724)
+% ==============================================================================
+\pretextual
+
+% 1. Capa e Folha de Rosto (sem orientador, projeto pessoal independente)
+\input{pretextuais/capa_rosto}
+
+% 2. Resumo na língua vernácula e Abstract em língua inglesa (ABNT NBR 6028)
+\input{pretextuais/resumo_abstract}
+
+% 3. Lista de Ilustrações (figuras técnicas, esquemáticos e diagramas)
+\pdfbookmark[0]{\listfigurename}{lof}
+\listoffigures*
+\cleardoublepage
+
+% 4. Lista de Tabelas (especificações de hardware, pinout, memória e parâmetros)
+\pdfbookmark[0]{\listtablename}{lot}
+\listoftables*
+\cleardoublepage
+
+% 5. Lista de Abreviaturas e Siglas
+\input{pretextuais/lista_siglas}
+
+% 6. Lista de Símbolos
+\input{pretextuais/lista_simbolos}
+
+% 7. Sumário (ABNT NBR 6027)
+\pdfbookmark[0]{\contentsname}{toc}
+\tableofcontents*
+\cleardoublepage
+
+% ==============================================================================
+% ELEMENTOS TEXTUAIS (CAPÍTULOS TÉCNICO-CIENTÍFICOS)
+% ==============================================================================
+\textual
+
+% Inclusão modular protegida por \IfFileExists para compilação incremental
+\IfFileExists{capitulos/cap01_introducao.tex}{\input{capitulos/cap01_introducao}}{}
+\IfFileExists{capitulos/cap02_eletromecanica_optica.tex}{\input{capitulos/cap02_eletromecanica_optica}}{}
+\IfFileExists{capitulos/cap03_geometria_so3_calibracao.tex}{\input{capitulos/cap03_geometria_so3_calibracao}}{}
+\IfFileExists{capitulos/cap04_estimacao_ekf_espacial.tex}{\input{capitulos/cap04_estimacao_ekf_espacial}}{}
+\IfFileExists{capitulos/cap05_controle_adaptativo_ml.tex}{\input{capitulos/cap05_controle_adaptativo_ml}}{}
+\IfFileExists{capitulos/cap06_mapeamento_bayesiano.tex}{\input{capitulos/cap06_mapeamento_bayesiano}}{}
+\IfFileExists{capitulos/cap07_grafos_planejamento.tex}{\input{capitulos/cap07_grafos_planejamento}}{}
+\IfFileExists{capitulos/cap08_trajetoria_clotoides.tex}{\input{capitulos/cap08_trajetoria_clotoides}}{}
+\IfFileExists{capitulos/cap09_tempo_real_smp_i2c.tex}{\input{capitulos/cap09_tempo_real_smp_i2c}}{}
+\IfFileExists{capitulos/cap10_conclusao.tex}{\input{capitulos/cap10_conclusao}}{}
+
+% ==============================================================================
+% ELEMENTOS PÓS-TEXTUAIS (ABNT NBR 14724 / NBR 6023)
+% ==============================================================================
+\postextual
+
+% Referências bibliográficas formatadas no estilo alfabético ABNT (abntex2-alf)
+\IfFileExists{referencias.bib}{\bibliography{referencias}}{}
+
+% Apêndices com deduções formais e catálogo completo de constantes do firmware
+\begin{apendicesenv}
+  \partapendices*
+  \IfFileExists{apendices/apendice_a_deducoes.tex}{\input{apendices/apendice_a_deducoes}}{}
+  \IfFileExists{apendices/apendice_b_parametros.tex}{\input{apendices/apendice_b_parametros}}{}
+\end{apendicesenv}
+
+\end{document}

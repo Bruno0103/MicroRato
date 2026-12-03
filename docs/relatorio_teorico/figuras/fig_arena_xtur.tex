@@ -1,0 +1,218 @@
+% ==============================================================================
+% fig_arena_xtur.tex — Geometria da Célula X TUR, Chassi e Seção Transversal
+% ==============================================================================
+% Projeto   : Micromouse MicroRato (X TUR — UFU 2026)
+% Conteúdo  : Ambiente tikzpicture puro (sem ambiente figure) representando:
+%             (a) Planta baixa da célula 180 mm x 180 mm, postes de rede,
+%                 margem de tolerância +-5 mm e envoltória CAD 136,2 x 103,1 mm;
+%             (b) Seção transversal A-A das paredes (60 mm regulamentar) e
+%                 sistema de coordenadas globais N x N.
+% Dependências (já carregadas em preambulo.tex):
+%             tikz (arrows.meta, calc, patterns), cores mr*, siunitx.
+% ==============================================================================
+
+\begin{tikzpicture}[
+  font=\footnotesize,
+  >=Stealth,
+  % Estilos padronizados para cotas, paredes e feixes ópticos
+  cota/.style={<->, thin, draw=mrSlate},
+  extline/.style={very thin, draw=mrSlate!70},
+  parede/.style={fill=mrBgSoft, draw=mrNavy, line width=0.8pt},
+  poste/.style={fill=mrNavy!85, draw=mrNavy, line width=0.6pt},
+  feixeir/.style={->, thick, draw=mrTeal, densely dashed}
+]
+
+  % ----------------------------------------------------------------------------
+  % PAINEL (a): PLANTA BAIXA DA CÉLULA, TOLERÂNCIA +-5 mm E ROBÔ MICRORATO CAD
+  % Escala adotada: 1 cm no desenho = 30 mm reais (fator 1/30 cm/mm).
+  % Portanto: 180 mm = 6,00 cm; 15 mm = 0,50 cm; 165 mm = 5,50 cm; 5 mm = 0,167 cm;
+  %           W=136,2 mm = 4,54 cm; L=103,1 mm = 3,437 cm (F=68,5; R=34,6); 160 mm = 5,333 cm.
+  % ----------------------------------------------------------------------------
+  \begin{scope}[shift={(0.0, 0.0)}]
+    % Título do painel (a)
+    \node[anchor=south west, font=\small\bfseries, text=mrNavy] at (-0.6, 6.95)
+      {(a) Planta baixa, margem $\pm\SI{5,0}{\milli\metre}$ e chassi CAD};
+
+    % Região interna do corredor (piso escuro suavizado para legibilidade)
+    \fill[mrBgSoft!60] (0.25, 0.25) rectangle (5.75, 5.75);
+
+    % Faixa de tolerância construtiva (+-5,0 mm = +-0,167 cm na face interna das paredes)
+    \fill[mrAmber!22] (0.25, 0.25) rectangle (0.42, 5.75);
+    \fill[mrAmber!22] (5.58, 0.25) rectangle (5.75, 5.75);
+    \draw[mrAmber, densely dashed, line width=0.6pt] (0.42, 0.25) -- (0.42, 5.75);
+    \draw[mrAmber, densely dashed, line width=0.6pt] (5.58, 0.25) -- (5.58, 5.75);
+
+    % Paredes da célula: espessura 15 mm = 0,50 cm centrada nas linhas x=0, x=6, y=0, y=6
+    % Parede Oeste (esquerda, contínua)
+    \filldraw[parede] (-0.25, 0.25) rectangle (0.25, 5.75);
+    % Parede Leste (direita, contínua)
+    \filldraw[parede] (5.75, 0.25) rectangle (6.25, 5.75);
+    % Parede Norte (superior, contínua)
+    \filldraw[parede] (0.25, 5.75) rectangle (5.75, 6.25);
+    % Face Sul aberta para entrada do robô (tracejada indicando fronteira virtual)
+    \draw[mrNavy!50, dotted, thick] (0.25, 0.0) -- (5.75, 0.0);
+
+    % Quatro postes de rede (15 mm x 15 mm = 0,50 cm x 0,50 cm) nos vértices
+    \filldraw[poste] (-0.25, -0.25) rectangle (0.25,  0.25);
+    \filldraw[poste] ( 5.75, -0.25) rectangle (6.25,  0.25);
+    \filldraw[poste] (-0.25,  5.75) rectangle (0.25,  6.25);
+    \filldraw[poste] ( 5.75,  5.75) rectangle (6.25,  6.25);
+
+    % Marcação dos centros dos postes (linhas de centro da grade de 180 mm)
+    \draw[mrSlate!45, dash dot, very thin] (0.0, -0.45) -- (0.0, 6.45);
+    \draw[mrSlate!45, dash dot, very thin] (6.0, -0.45) -- (6.0, 6.45);
+    \draw[mrSlate!45, dash dot, very thin] (-0.45, 0.0) -- (6.45, 0.0);
+    \draw[mrSlate!45, dash dot, very thin] (-0.45, 6.0) -- (6.45, 6.0);
+
+    % Envoltória limite regulamentar: 160 mm x 160 mm (5,333 cm x 5,333 cm)
+    % Centrada ao redor do centro da envoltória (x_c = 3,00 cm, y_env = 3,015 cm)
+    \def\yeixo{2.45}
+    \def\yenv{3.015}
+    \draw[mrCrimson, densely dashed, line width=0.75pt]
+      (3.00 - 2.667, \yenv - 2.667) rectangle (3.00 + 2.667, \yenv + 2.667);
+    \node[anchor=north west, text=mrCrimson, font=\scriptsize] at (0.45, 5.62)
+      {Limite \SI{160}{\milli\metre}};
+
+    % Chassi interno CAD e envoltória externa nos pneus: W=136,2 mm (4,54 cm), L=103,1 mm (F=68,5; R=34,6)
+    \filldraw[fill=mrSteel!22, draw=mrNavy, line width=0.9pt, rounded corners=3pt]
+      (3.00 - 1.50, \yeixo - 1.153) rectangle (3.00 + 1.50, \yeixo + 2.283);
+
+    % Eixo das rodas motrizes (origem do referencial do corpo)
+    \draw[mrSlate!75, densely dotted] (0.65, \yeixo) -- (5.35, \yeixo);
+
+    % Rodas esquerda e direita Ø66,5 mm (2,217 cm) atingindo W_rob = 136,2 mm (+-2,27 cm)
+    \filldraw[fill=mrNavy!85, draw=black, rounded corners=1pt]
+      (3.00 - 2.27, \yeixo - 1.108) rectangle (3.00 - 1.44, \yeixo + 1.108);
+    \filldraw[fill=mrNavy!85, draw=black, rounded corners=1pt]
+      (3.00 + 1.44, \yeixo - 1.108) rectangle (3.00 + 2.27, \yeixo + 1.108);
+
+    % Referencial do corpo (x_b frontal = para cima, y_b esquerdo = para a esquerda)
+    \fill[mrNavy] (3.00, \yeixo) circle (1.5pt);
+    \draw[->, thick, mrNavy] (3.00, \yeixo) -- (3.00, \yeixo + 1.15)
+      node[right, font=\scriptsize] {$+x_b$};
+    \draw[->, thick, mrNavy] (3.00, \yeixo) -- (3.00 - 1.00, \yeixo)
+      node[above, font=\scriptsize] {$+y_b$};
+
+    % Posições exatas dos três sensores IR APDS-9960 (L_front=68,0; L_side=50,1; W_side=36,0 mm):
+    % Frontal: x = 3,00, y = 2,45 + 68,0/30 = 4,717 cm
+    \fill[mrTeal] (3.00, 4.717) circle (1.8pt);
+    \draw[feixeir] (3.00, 4.75) -- (3.00, 5.75);
+    \node[anchor=west, text=mrTeal, font=\scriptsize] at (3.05, 5.24) {$\Lfront$};
+
+    % Laterais: x = 3,00 +- 36,0/30 = 3,00 +- 1,20; y = 2,45 + 50,1/30 = 4,12 cm
+    \fill[mrTeal] (3.00 - 1.20, 4.12) circle (1.8pt);
+    \fill[mrTeal] (3.00 + 1.20, 4.12) circle (1.8pt);
+    \draw[feixeir] (3.00 - 1.24, 4.12) -- (0.25, 4.12);
+    \draw[feixeir] (3.00 + 1.24, 4.12) -- (5.75, 4.12);
+    \node[anchor=south, text=mrTeal, font=\scriptsize] at (0.85, 4.12) {$\dPerp{L}$};
+    \node[anchor=south, text=mrTeal, font=\scriptsize] at (5.15, 4.12) {$\dPerp{R}$};
+
+    % Cotas externas da célula (passo 180 mm, espessura 15 mm, vão 165 mm, tolerância +-5 mm)
+    \draw[extline] (0.0, 6.25) -- (0.0, 6.60);
+    \draw[extline] (6.0, 6.25) -- (6.0, 6.60);
+    \draw[cota] (0.0, 6.50) -- (6.0, 6.50)
+      node[midway, fill=white, inner sep=1.5pt, font=\scriptsize] {$\cellStep = \SI{180,0}{\milli\metre}$};
+
+    % Cota vertical da célula à esquerda
+    \draw[extline] (-0.25, 0.0) -- (-0.65, 0.0);
+    \draw[extline] (-0.25, 6.0) -- (-0.65, 6.0);
+    \draw[cota] (-0.52, 0.0) -- (-0.52, 6.0)
+      node[midway, rotate=90, fill=white, inner sep=1.5pt, font=\scriptsize] {$\SI{180,0}{\milli\metre}$};
+
+    % Cota do vão livre nominal (165 mm) na base e tolerância (+-5 mm) no topo direito
+    \draw[extline] (0.25, -0.25) -- (0.25, -0.98);
+    \draw[extline] (5.75, -0.25) -- (5.75, -0.98);
+    \draw[cota] (0.25, -0.84) -- (5.75, -0.84)
+      node[midway, fill=white, inner sep=1.5pt, font=\scriptsize] {$\freeGap^{\mathrm{nom}} = \SI{165,0}{\milli\metre}$};
+    \draw[<-, thin, mrAmber] (5.58, 5.15) -- (4.95, 5.15)
+      node[left, fill=mrBgSoft!60, inner sep=0.8pt, text=mrAmber, font=\tiny] {$\pm\SI{5}{\milli\metre}$};
+
+    % Cota da largura e comprimento CAD (136,2 x 103,1 mm)
+    \draw[cota, draw=mrNavy] (3.00 - 2.27, 0.90) -- (3.00 + 2.27, 0.90)
+      node[midway, fill=mrBgSoft!60, inner sep=1pt, text=mrNavy, font=\scriptsize]
+      {$\SI{136,2}{\milli\metre}\times\SI{103,1}{\milli\metre}$};
+
+    % Rótulo do poste de rede no canto inferior direito
+    \node[anchor=north, font=\scriptsize, text=mrNavy] at (6.05, -0.36) {Poste $15\times 15\,\si{\milli\metre}$};
+    \draw[<-, very thin, mrNavy] (6.05, -0.25) -- (6.05, -0.36);
+  \end{scope}
+
+  % ----------------------------------------------------------------------------
+  % PAINEL (b): CORTE TRANSVERSAL A-A E REFERENCIAL GLOBAL DA ARENA N x N
+  % ----------------------------------------------------------------------------
+  \begin{scope}[shift={(7.85, 0.0)}]
+    % Subpainel superior: Seção transversal A-A das paredes
+    \node[anchor=south west, font=\small\bfseries, text=mrNavy] at (-0.1, 6.95)
+      {(b) Seção A--A e grade global};
+
+    % Piso preto fosco do labirinto (y = 4.20)
+    \draw[line width=1.4pt, black] (0.2, 4.20) -- (6.1, 4.20);
+    \pattern[pattern=north east lines, pattern color=mrSlate!55] (0.2, 3.95) rectangle (6.1, 4.20);
+    \node[anchor=north, font=\scriptsize] at (4.15, 3.92) {Piso preto fosco (madeira)};
+
+    % Parede esquerda e direita: altura regulamentar = firmware = 60 mm -> 1,80 cm
+    % Espessura 15 mm -> 0,45 cm; vão livre 165 mm -> 4,50 cm
+    \filldraw[fill=white, draw=mrNavy, line width=0.8pt] (0.65, 4.20) rectangle (1.10, 6.00);
+    \filldraw[fill=white, draw=mrNavy, line width=0.8pt] (5.20, 4.20) rectangle (5.65, 6.00);
+    % Topo vermelho das paredes (conforme regulamento X TUR)
+    \fill[mrCrimson] (0.65, 5.92) rectangle (1.10, 6.00);
+    \fill[mrCrimson] (5.20, 5.92) rectangle (5.65, 6.00);
+
+    % Linha tracejada de referência unificada (MAZE_WALL_HEIGHT_MM = 60 mm)
+    \node[anchor=south, text=mrSteel, font=\scriptsize] at (3.15, 5.96)
+      {Reg.\ X~TUR / firmware: $\SI{60}{\milli\metre}$};
+
+    % Feixe óptico dos sensores de cronometragem do torneio (10 mm acima do piso = 0,30 cm)
+    \draw[mrAmber, thick, densely dotted] (0.20, 4.50) -- (6.10, 4.50);
+    \node[anchor=south, text=mrAmber, font=\tiny, fill=white, inner sep=0.8pt] at (3.15, 4.53)
+      {Feixe IR cronometragem ($h = \SI{10}{\milli\metre}$)};
+
+    % Cotas da Seção A-A
+    \draw[cota] (0.35, 4.20) -- (0.35, 6.00)
+      node[midway, left=1pt, font=\scriptsize] {$\SI{60}{\milli\metre}$};
+    \draw[cota] (0.65, 6.28) -- (1.10, 6.28)
+      node[midway, above=1pt, font=\scriptsize] {$\SI{15}{\milli\metre}$};
+    \draw[cota] (1.10, 5.15) -- (5.20, 5.15)
+      node[midway, fill=white, inner sep=1.5pt, font=\scriptsize] {$\SI{165,0}{\milli\metre}$};
+    \node[anchor=west, text=mrCrimson, font=\scriptsize] at (5.72, 5.96) {Topo};
+    \node[anchor=west, text=mrCrimson, font=\scriptsize] at (5.72, 5.70) {vermelho};
+
+    % Subpainel inferior: Grade global N x N e zonas Início/Meta
+    \begin{scope}[shift={(0.75, 0.0)}]
+      % Contorno da grade 6x6 ilustrativa (lado 3,00 cm; célula 0,50 cm)
+      \draw[step=0.50cm, mrSlate!35, very thin] (0.0, 0.0) grid (3.00, 3.00);
+      % Parede externa perimetral
+      \draw[mrNavy, line width=1.2pt] (0.0, 0.0) rectangle (3.00, 3.00);
+
+      % Célula inicial (0,0) delimitada em 3 lados (saída para Norte)
+      \fill[mrSteel!20] (0.0, 0.0) rectangle (0.50, 0.50);
+      \draw[mrNavy, line width=1.2pt] (0.50, 0.0) -- (0.50, 0.50);
+      \draw[mrCrimson, line width=1.1pt] (0.02, 0.50) -- (0.48, 0.50);
+      \node[font=\scriptsize\bfseries, text=mrNavy] at (0.25, 0.25) {$S$};
+      \node[anchor=west, text=mrCrimson, font=\scriptsize] at (0.56, 0.50) {Linha de partida};
+
+      % Zona objetivo central 2x2 (para 6x6 ou 16x16)
+      \fill[mrTeal!22] (1.00, 1.00) rectangle (2.00, 2.00);
+      \draw[mrTeal, line width=0.9pt] (1.00, 1.00) rectangle (2.00, 2.00);
+      \node[font=\scriptsize\bfseries, text=mrTeal] at (1.50, 1.50) {$\Omega_{\mathrm{meta}}$};
+
+      % Algumas paredes internas ilustrativas (labirinto com múltiplos caminhos)
+      \draw[mrNavy, line width=1.0pt] (1.00, 0.0) -- (1.00, 1.00);
+      \draw[mrNavy, line width=1.0pt] (0.0, 1.50) -- (1.00, 1.50);
+      \draw[mrNavy, line width=1.0pt] (2.00, 0.50) -- (2.00, 2.50);
+      \draw[mrNavy, line width=1.0pt] (1.00, 2.50) -- (2.50, 2.50);
+
+      % Eixos globais X (Leste) e Y (Norte)
+      \fill[mrNavy] (0.0, 0.0) circle (1.6pt);
+      \draw[->, thick, mrNavy] (0.0, 0.0) -- (3.45, 0.0)
+        node[right, font=\scriptsize] {$+X$ (Leste)};
+      \draw[->, thick, mrNavy] (0.0, 0.0) -- (0.0, 3.25)
+        node[above, font=\scriptsize] {$+Y$ (Norte)};
+      \node[anchor=north east, font=\scriptsize, text=mrNavy] at (0.05, -0.02) {$(0,0)$};
+      \node[anchor=west, font=\scriptsize, text=mrSlate] at (3.12, 2.75) {Grade};
+      \node[anchor=west, font=\scriptsize, text=mrSlate] at (3.12, 2.45) {$N\times N$};
+      \node[anchor=west, font=\scriptsize, text=mrSlate] at (3.12, 2.15) {$N\in\{6,16\}$};
+    \end{scope}
+  \end{scope}
+
+\end{tikzpicture}

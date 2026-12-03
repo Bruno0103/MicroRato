@@ -1,0 +1,135 @@
+% ==============================================================================
+% fig_fuzzy_pertinencias.tex — Funções de Pertinência Fuzzy-PID (Takagi-Sugeno)
+% ==============================================================================
+% Descrição : Painel 2x2 gerado nativamente em PGFPlots (sem gnuplot e sem
+%             groupplots) exibindo as funções de pertinência triangulares exatas
+%             (prv_tri) das quatro variáveis normalizadas de entrada do módulo
+%             ml_fuzzy_pid_compute() em ml_adaptive.c:
+%             (a) e_n = clip(|e_lat|/14,4, 0, 1)
+%             (b) de_n = clip(|de_lat/dt|/80, 0, 1)
+%             (c) v_n = clip(|v|/v_max, 0, 1)
+%             (d) kappa_n = clip(|kappa|/0,025, 0, 1)
+% Restrições: Ambiente tikzpicture puro (sem figure). Usa vírgula decimal.
+% ==============================================================================
+
+\begin{tikzpicture}
+
+% Estilo compartilhado pelos quatro eixos PGFPlots
+\pgfplotsset{
+  mrFuzzyAxis/.style={
+    width=7.10cm,
+    height=4.35cm,
+    xmin=0, xmax=1,
+    ymin=0, ymax=1.32,
+    xtick={0, 0.25, 0.5, 0.75, 1.0},
+    ytick={0, 0.5, 1.0},
+    xticklabel style={/pgf/number format/fixed, /pgf/number format/use comma, font=\scriptsize},
+    yticklabel style={/pgf/number format/fixed, /pgf/number format/use comma, font=\scriptsize},
+    ylabel style={font=\scriptsize},
+    xlabel style={font=\scriptsize},
+    title style={font=\footnotesize\bfseries, yshift=-3pt},
+    grid=major,
+    major grid style={color=mrBorder, dotted, line width=0.5pt},
+    axis line style={color=mrSlate},
+    legend style={
+      font=\tiny,
+      at={(0.50,0.97)},
+      anchor=north,
+      legend columns=3,
+      draw=mrBorder,
+      fill=white,
+      fill opacity=0.95,
+      cells={anchor=west},
+      inner sep=1.5pt,
+      /tikz/every even column/.append style={column sep=2pt}
+    }
+  }
+}
+
+% Nota: Dentro de ambientes TikZ/PGFPlots, \clip é o comando gráfico nativo
+% de recorte; por isso os rótulos usam \operatorname{clip}(...) explicitamente.
+
+% ------------------------------------------------------------------------------
+% Painel (a): Erro lateral normalizado e_n = clip(|e_lat| / 14,4 mm, 0, 1)
+% ------------------------------------------------------------------------------
+\begin{axis}[
+  mrFuzzyAxis,
+  name=axE,
+  at={(0cm, 5.2cm)},
+  title={(a) Erro lateral normalizado $e_n$},
+  xlabel={$e_n = \operatorname{clip}(\absval{e_{\mathrm{lat}}}/14{,}4,\, 0,\, 1)$},
+  ylabel={Pertinência $\mu(e_n)$}
+]
+  % e_S = tri(e_n; 0,0; 0,0; 0,5)
+  \addplot[color=mrSteel, line width=1.1pt] coordinates {(0,1) (0.5,0) (1,0)};
+  \addlegendentry{$e_S$ (Pequeno)}
+  % e_M = tri(e_n; 0,0; 0,5; 1,0)
+  \addplot[color=mrTeal, line width=1.1pt, dashed] coordinates {(0,0) (0.5,1) (1,0)};
+  \addlegendentry{$e_M$ (Médio)}
+  % e_L = tri(e_n; 0,5; 1,0; 1,0)
+  \addplot[color=mrCrimson, line width=1.1pt, densely dotted] coordinates {(0,0) (0.5,0) (1,1)};
+  \addlegendentry{$e_L$ (Grande)}
+\end{axis}
+
+% ------------------------------------------------------------------------------
+% Painel (b): Taxa do erro lateral normalizada de_n = clip(|de_lat/dt|/80, 0, 1)
+% ------------------------------------------------------------------------------
+\begin{axis}[
+  mrFuzzyAxis,
+  name=axDE,
+  at={(7.65cm, 5.2cm)},
+  title={(b) Taxa de variação normalizada $\dot{e}_n$},
+  xlabel={$\dot{e}_n = \operatorname{clip}(\absval{\dot{e}_{\mathrm{lat},\mathrm{lpf}}}/80{,}0,\, 0,\, 1)$},
+  ylabel={Pertinência $\mu(\dot{e}_n)$}
+]
+  % de_L = tri(de_n; 0,0; 0,0; 0,5)
+  \addplot[color=mrSteel, line width=1.1pt] coordinates {(0,1) (0.5,0) (1,0)};
+  \addlegendentry{$\dot{e}_L$ (Baixa)}
+  % de_M = tri(de_n; 0,0; 0,5; 1,0)
+  \addplot[color=mrTeal, line width=1.1pt, dashed] coordinates {(0,0) (0.5,1) (1,0)};
+  \addlegendentry{$\dot{e}_M$ (Média)}
+  % de_H = tri(de_n; 0,5; 1,0; 1,0)
+  \addplot[color=mrCrimson, line width=1.1pt, densely dotted] coordinates {(0,0) (0.5,0) (1,1)};
+  \addlegendentry{$\dot{e}_H$ (Alta)}
+\end{axis}
+
+% ------------------------------------------------------------------------------
+% Painel (c): Velocidade normalizada v_n = clip(|v| / v_max, 0, 1)
+% ------------------------------------------------------------------------------
+\begin{axis}[
+  mrFuzzyAxis,
+  name=axV,
+  at={(0cm, 0cm)},
+  title={(c) Velocidade normalizada $v_n$},
+  xlabel={$v_n = \operatorname{clip}(\absval{v}/\max(v_{\max}, 50{,}0),\, 0,\, 1)$},
+  ylabel={Pertinência $\mu(v_n)$}
+]
+  % v_F = tri(v_n; 0,5; 1,0; 1,0)
+  \addplot[color=mrNavy, line width=1.2pt, fill=mrNavy!10] coordinates {(0,0) (0.5,0) (1,1)} \closedcycle;
+  \addplot[color=mrNavy, line width=1.2pt] coordinates {(0,0) (0.5,0) (1,1)};
+  \addlegendentry{$v_F$ (Alta velocidade)}
+\end{axis}
+
+% ------------------------------------------------------------------------------
+% Painel (d): Curvatura normalizada kappa_n = clip(|kappa| / 0,025, 0, 1)
+% ------------------------------------------------------------------------------
+\begin{axis}[
+  mrFuzzyAxis,
+  name=axK,
+  at={(7.65cm, 0cm)},
+  title={(d) Curvatura normalizada $\kappa_n$},
+  xlabel={$\kappa_n = \operatorname{clip}(\absval{\curvatura}/0{,}025,\, 0,\, 1)$},
+  ylabel={Pertinência $\mu(\kappa_n)$}
+]
+  % k_S = tri(k_n; 0,0; 0,0; 0,5)
+  \addplot[color=mrSteel, line width=1.1pt] coordinates {(0,1) (0.5,0) (1,0)};
+  \addlegendentry{$\kappa_S$ (Reta)}
+  % k_C = tri(k_n; 0,25; 1,0; 1,0)
+  \addplot[color=mrAmber!90!black, line width=1.1pt, dashed] coordinates {(0,0) (0.25,0) (1,1)};
+  \addlegendentry{$\kappa_C$ (Curva)}
+  % Linha indicativa do piso 0,35 aplicado na regra R1: max(k_S, 0,35)
+  \addplot[color=mrSlate, line width=0.8pt, densely dotted] coordinates {(0,0.35) (1,0.35)};
+  \addlegendentry{Piso $\num{0,35}$ ($R_1$)}
+\end{axis}
+
+\end{tikzpicture}

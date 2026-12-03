@@ -1,0 +1,108 @@
+% ==============================================================================
+% fig_forward_backward_vel.tex — Perfil Ótimo Forward--Backward (v3 Ortogonal)
+% ==============================================================================
+% Projeto   : Micromouse MicroRato (X TUR — UFU 2026)
+% Conteúdo  : Ambiente tikzpicture puro (sem figure) apresentando o perfil
+%             ótimo v*(s) calculado por prv_run_forward_backward_pass() em
+%             PROFILE_FAST_RUN sobre sequência de 5 segmentos ortogonais:
+%             Seg 0 (SEG_STRAIGHT 360 mm) -> Seg 1 (SEG_PIVOT +/-90 deg) ->
+%             Seg 2 (SEG_STRAIGHT curto 180 mm, teto 200 mm/s) ->
+%             Seg 3 (SEG_PIVOT +/-90 deg) -> Seg 4 (SEG_STOP_GOAL 270 mm).
+% Dependências: tikz, pgfplots, cores mr*, siunitx.
+% ==============================================================================
+
+\begin{tikzpicture}[font=\footnotesize]
+\begin{axis}[
+  width=14.3cm,
+  height=6.2cm,
+  xmin=0, xmax=810,
+  ymin=0, ymax=535,
+  xtick={0, 90, 180, 270, 360, 450, 540, 630, 720, 810},
+  ytick={0, 100, 200, 300, 400, 440, 500},
+  xticklabel style={/pgf/number format/fixed, font=\scriptsize},
+  yticklabel style={/pgf/number format/fixed, font=\scriptsize},
+  xlabel style={font=\scriptsize},
+  ylabel style={font=\scriptsize},
+  xlabel={Distância linear acumulada $\arcLen$ (\si{\milli\metre})},
+  ylabel={Velocidade longitudinal $v(\arcLen)$ (\si{\milli\metre\per\second})},
+  grid=major,
+  major grid style={color=mrBorder, dotted, line width=0.5pt},
+  axis line style={color=mrSlate},
+  legend style={font=\tiny, at={(0.985, 0.96)}, anchor=north east, draw=mrBorder, fill=white, inner sep=2pt}
+]
+
+  % Faixas de fundo dos segmentos lineares e marcações dos pivôs estacionários
+  \addplot[fill=mrAmber!12, draw=none, forget plot]
+    coordinates {(270, 0) (360, 0) (360, 535) (270, 535)} \closedcycle;
+  \addplot[fill=mrSteel!10, draw=none, forget plot]
+    coordinates {(360, 0) (540, 0) (540, 535) (360, 535)} \closedcycle;
+
+  % Divisórias dos pivôs (s = 360 mm e s = 540 mm) e parada terminal (s = 810 mm)
+  \addplot[color=mrCrimson!80, densely dashed, line width=0.9pt, forget plot]
+    coordinates {(360, 0) (360, 470)};
+  \addplot[color=mrCrimson!80, densely dashed, line width=0.9pt, forget plot]
+    coordinates {(540, 0) (540, 470)};
+  \addplot[color=mrBorder, densely dotted, line width=0.6pt, forget plot]
+    coordinates {(270, 0) (270, 440)};
+
+  % Teto de perfil e teto reduzido pós-pivô
+  \addplot[color=mrSlate!55, densely dotted, thin, forget plot]
+    coordinates {(0, 440) (810, 440)};
+  \addplot[color=mrAmber!80!black, densely dotted, thin, forget plot]
+    coordinates {(360, 200) (540, 200)};
+
+  % Envelope puramente cinemático (Forward-Backward com 0,72 a_dec antes do 1o pivô)
+  \addplot[color=mrSlate, dashed, line width=1.0pt, mark=none] coordinates {
+    (270.00, 440.0) (285.31, 440.0) (295.00, 410.5) (305.00, 377.6)
+    (315.00, 341.5) (325.00, 301.2) (335.00, 254.6) (344.57, 200.0)
+    (352.00, 144.0) (357.00, 88.2) (360.00, 0.0)
+  };
+  \addlegendentry{Envelope cinemático puro (\texttt{Forward--Backward})}
+
+  % Curva composta executada em malha fechada (rampa cossenoidal D_app=90 mm no Seg 0)
+  % Seg 0 [0, 360] -> Seg 1 pivô em 360 -> Seg 2 [360, 540] -> Seg 3 pivô em 540 -> Seg 4 [540, 810]
+  \addplot[color=mrTeal, line width=1.45pt, mark=none] coordinates {
+    (0.00, 0.0) (8.00, 154.9) (16.00, 219.1) (24.00, 268.3) (32.00, 309.8)
+    (48.00, 379.5) (64.53, 440.0) (180.00, 440.0) (270.00, 440.0)
+    (285.31, 423.3) (295.00, 397.1) (305.00, 361.0) (315.00, 320.0)
+    (325.00, 279.0) (335.00, 242.9) (344.57, 200.0) (352.00, 144.0)
+    (357.00, 88.2) (360.00, 0.0)
+    (364.00, 98.0) (368.00, 138.6) (372.00, 169.7) (376.67, 200.0)
+    (450.00, 200.0) (524.57, 200.0) (528.00, 176.4) (532.00, 144.0)
+    (536.00, 101.8) (540.00, 0.0)
+    (548.00, 138.6) (556.00, 196.0) (570.00, 268.3) (590.00, 346.4)
+    (620.67, 440.0) (690.00, 440.0) (756.22, 440.0) (770.00, 379.5)
+    (785.00, 300.0) (798.00, 207.8) (806.00, 120.0) (810.00, 0.0)
+  };
+  \addlegendentry{Perfil v3 completo $v^{\star}(\arcLen)$ (\texttt{PROFILE\_FAST\_RUN})}
+
+  % Marcadores dos nós de transição nula (pivôs + meta)
+  \addplot[only marks, mark=*, mark size=2.0pt, color=mrCrimson] coordinates {
+    (0.0, 0.0) (360.0, 0.0) (540.0, 0.0) (810.0, 0.0)
+  };
+  \addlegendentry{Paradas exatas ($v = 0$ em \texttt{SEG\_PIVOT} e \texttt{SEG\_STOP\_GOAL})}
+
+  % Rótulos dos segmentos na faixa superior do gráfico
+  \node[anchor=north, font=\tiny\bfseries, text=mrNavy] at (axis cs:135, 520)
+    {$\mathcal{S}_0$: \texttt{SEG\_STRAIGHT} ($2\,\cellStep$)};
+  \node[anchor=north, font=\tiny\bfseries, text=mrAmber!85!black, align=center] at (axis cs:315, 520)
+    {Cosseno\\$\SI{90}{\milli\metre}$};
+  \node[anchor=north, font=\tiny\bfseries, text=mrNavy, align=center] at (axis cs:450, 520)
+    {$\mathcal{S}_2$: curto ($L \le \SI{225}{\milli\metre}$)\\[-1pt]{\normalfont teto $\SI{200}{\milli\metre\per\second}$}};
+  \node[anchor=north, font=\tiny\bfseries, text=mrNavy] at (axis cs:675, 520)
+    {$\mathcal{S}_4$: \texttt{SEG\_STOP\_GOAL}};
+
+  % Anotações físicas locais
+  \node[anchor=south, font=\tiny\bfseries, text=mrCrimson, fill=white, inner sep=1pt]
+    at (axis cs:360, 290) {$\mathcal{S}_1$: \texttt{SEG\_PIVOT} $\SI{90}{\deg}$};
+  \node[anchor=south, font=\tiny\bfseries, text=mrCrimson, fill=white, inner sep=1pt]
+    at (axis cs:540, 290) {$\mathcal{S}_3$: \texttt{SEG\_PIVOT} $\SI{90}{\deg}$};
+  \node[anchor=south east, font=\tiny, text=mrNavy]
+    at (axis cs:260, 395) {$v_{\max}=\SI{440}{\milli\metre\per\second}$};
+  \node[anchor=south, font=\tiny, text=mrSlate]
+    at (axis cs:450, 206) {$\num{0,80}\,a_{\mathrm{acc}}\;|\;\num{0,72}\,a_{\mathrm{dec}}$};
+  \node[anchor=east, font=\tiny, text=mrNavy, align=right]
+    at (axis cs:748, 360) {$a_{\mathrm{dec}} = \SI{1800}{\milli\metre\per\second\squared}$\\[-1pt]Regra 6.3 ($v_{\mathrm{exit}}=0$)};
+
+\end{axis}
+\end{tikzpicture}

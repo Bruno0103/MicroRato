@@ -32,18 +32,33 @@ extern "C" {
 #endif
 
 /**
- * @brief Inicializa e valida os 3 sensores APDS-9960 (`ID 0x92 == 0xAB`).
+ * @brief Inicializa e valida os 3 sensores APDS-9960 (`ID 0x92` em `{0xAB, 0xA8, 0x9C, 0x9E}`).
  *
  * @details
  * Chama `hal_i2c_bus_init()` (idempotente), registra os dispositivos nos barramentos
- * `I2C_NUM_0` e `I2C_NUM_1`, verifica o registrador `ID (0x92)` e aplica a
- * configuração de proximidade (`ENABLE=0x05`, `ATIME=0xFF`, `PPULSE=0x47`,
- * `CONTROL=0x44`, `CONFIG2=0x01`, `CONFIG3=0x00`, `POFFSET_UR/DL=0x00`).
+ * `I2C_NUM_0` e `I2C_NUM_1`, verifica o registrador `ID (0x92)` aceitando o chip
+ * Broadcom/Avago original (`0xAB`) bem como revisões/clones compatíveis conhecidos
+ * (`0xA8`, `0x9C`, `0x9E`), e aplica a configuração de proximidade (`ENABLE=0x05`,
+ * `ATIME=0xFF`, `PPULSE=0x47`, `CONTROL=0x44`, `CONFIG2=0x01`, `CONFIG3=0x00`,
+ * `POFFSET_UR/DL=0x00`).
  *
  * @return `ESP_OK` se todos os 3 canais forem validados e configurados, ou erro do
  *         primeiro canal que falhar (mantendo diagnóstico detalhado por canal no log).
  */
 esp_err_t drv_apds9960_init(void);
+
+/**
+ * @brief Informa se um canal específico de sensor IR foi validado e está operacional.
+ *
+ * @details
+ * Permite ao `main` e ao driver `mm_drv_lsm6ds3` desacoplarem a leitura dos sensores
+ * que responderam corretamente no boot caso outro periférico (ex.: IMU) falhe,
+ * garantindo telemetria e diagnóstico sem afetar o isolamento de falhas críticas.
+ *
+ * @param[in] ch Canal desejado (`IR_CH_FRONT`, `IR_CH_LEFT` ou `IR_CH_RIGHT`).
+ * @return `true` se o canal foi inicializado e configurado com sucesso, `false` caso contrário.
+ */
+bool drv_apds9960_is_channel_online(ir_channel_t ch);
 
 /**
  * @brief Atualiza em runtime as curvas de calibração dos 3 sensores APDS-9960.

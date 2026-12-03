@@ -30,11 +30,15 @@ extern "C" {
 /**
  * @brief Sonda, reinicia, valida e configura a IMU LSM6DS3 no barramento `I2C_NUM_0`.
  *
- * @details Idempotente: retorna `ESP_OK` se já inicializada. Realiza soft reset
- *          (`CTRL3_C = 0x01`), aguarda 20 ms e grava os registradores de 416 Hz.
+ * @details
+ * Idempotente: retorna `ESP_OK` se já inicializada. Evita `i2c_master_probe()`
+ * (suscetível a falso `I2C hardware timeout` no ESP32 com ESP-IDF v6.1) e realiza
+ * leitura direta do registrador `WHO_AM_I (0x0F)` em `0x6B` e `0x6A` (com
+ * recuperação automática do barramento em caso de timeout pontual). Em seguida
+ * executa soft reset (`CTRL3_C = 0x01`), aguarda 20 ms e grava os registradores de 416 Hz.
  *
- * @return `ESP_OK` em sucesso, `ESP_ERR_NOT_FOUND` se nenhum endereço `0x6A`/`0x6B`
- *         responder, ou `ESP_ERR_INVALID_RESPONSE` se `WHO_AM_I` divergir.
+ * @return `ESP_OK` em sucesso, ou código de erro I2C/`ESP_ERR_INVALID_RESPONSE`
+ *         caso nenhum endereço responda com `WHO_AM_I` válido (`0x69` ou `0x6A`).
  */
 esp_err_t drv_lsm6ds3_init(void);
 
@@ -57,10 +61,13 @@ esp_err_t drv_lsm6ds3_read_once(msg_imu_raw_t *out_msg);
  * Um timer de alta resolução (`esp_timer` periódico de `2500 us` = 400 Hz) notifica
  * a tarefa via `vTaskNotifyGiveFromISR` (quando `CONFIG_ESP_TIMER_SUPPORTS_ISR_DISPATCH_METHOD`
  * estiver ativo; caso contrário via `xTaskNotifyGive`) + `ulTaskNotifyTake`:
- * - Em **todo ciclo (400 Hz)**: lê `LSM6DS3` e publica em `TOPIC_IMU_RAW`.
- * - Em **ciclos alternados (200 Hz)**: chama `drv_apds9960_read_front()`.
+ * - Em **todo ciclo (400 Hz)**: se a IMU foi inicializada com sucesso, lê `LSM6DS3`
+ *   e publica em `TOPIC_IMU_RAW`.
+ * - Em **ciclos alternados (200 Hz)**: se o canal `IR_CH_FRONT` estiver online, chama
+ *   `drv_apds9960_read_front()` mesmo em modo degradado sem IMU (diagnóstico/telemetria).
  *
- * @return `ESP_OK` em sucesso ou erro de inicialização/criação de timer/task.
+ * @return `ESP_OK` em sucesso ou erro caso nem a IMU nem o APDS frontal estejam ativos,
+ *         ou se falhar a criação do timer/task.
  */
 esp_err_t drv_lsm6ds3_start_task(void);
 

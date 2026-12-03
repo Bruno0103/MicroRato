@@ -1,0 +1,176 @@
+% ==============================================================================
+% fig_ponte_h_slow_decay.tex — Topologia DRV8833 e Formas de Onda Slow vs Fast
+% ==============================================================================
+% Projeto   : Micromouse MicroRato (X TUR — UFU 2026)
+% Conteúdo  : Ambiente tikzpicture puro (sem figure) contendo:
+%             (a) Circuitos equivalentes da Ponte H nas duas subfases do ciclo
+%                 PWM (Tração vs Recirculação Slow Decay pelos MOSFETs low-side);
+%             (b) Formas de onda de comandos xIN1/xIN2 (MCPWM 25 kHz, 800 ticks),
+%                 tensão na armadura v_a(t) e corrente i_a(t) em Slow vs Fast Decay.
+% Dependências: tikz (arrows.meta, calc, patterns), cores mr*, siunitx.
+% ==============================================================================
+
+\begin{tikzpicture}[
+  font=\footnotesize,
+  >=Stealth,
+  chave/.style={draw=mrNavy, fill=white, thick, minimum width=0.58cm, minimum height=0.42cm, rounded corners=1.5pt},
+  chaveon/.style={draw=mrTeal, fill=mrTeal!18, thick, minimum width=0.58cm, minimum height=0.42cm, rounded corners=1.5pt},
+  chaveoff/.style={draw=mrSlate!55, fill=mrBgSoft, thin, densely dashed, minimum width=0.58cm, minimum height=0.42cm, rounded corners=1.5pt},
+  corrente/.style={->, ultra thick, draw=mrAmber}
+]
+
+  % ============================================================================
+  % PAINEL (a): ESTÁGIOS DA PONTE H DRV8833 (TRAÇÃO vs RECIRCULAÇÃO SLOW DECAY)
+  % ============================================================================
+  \node[anchor=south west, font=\small\bfseries, text=mrNavy] at (0.0, 8.75)
+    {(a) Condução na Ponte H \texttt{DRV8833} em modo \textit{Slow Decay} ($u > 0$)};
+
+  % --- Subdiagrama Esquerdo: Fase de Tração [0, D*T_pwm) ---
+  \begin{scope}[shift={(0.4, 4.9)}]
+    \node[anchor=south, font=\scriptsize\bfseries, text=mrNavy] at (2.8, 3.45)
+      {Fase ativa / Tração: $x\mathrm{IN}1 = 1,\ x\mathrm{IN}2 = 0$};
+
+    % Barramento V_bat superior e GND inferior
+    \draw[thick, mrCrimson] (0.8, 3.10) -- (4.8, 3.10);
+    \node[left, text=mrCrimson, font=\scriptsize\bfseries] at (0.8, 3.10) {$+V_{\mathrm{bat}}$};
+    \draw[thick, mrNavy] (0.8, 0.25) -- (4.8, 0.25);
+    \node[left, text=mrNavy, font=\scriptsize\bfseries] at (0.8, 0.25) {$\mathrm{GND}$};
+
+    % Pernas verticais esquerda (x=1.2) e direita (x=4.4)
+    \draw[thick, mrSlate] (1.2, 3.10) -- (1.2, 0.25);
+    \draw[thick, mrSlate] (4.4, 3.10) -- (4.4, 0.25);
+
+    % MOSFETs: Q1 (HS esq ON), Q2 (LS esq OFF), Q3 (HS dir OFF), Q4 (LS dir ON)
+    \node[chaveon, font=\scriptsize]  (q1) at (1.2, 2.40) {$Q_1$};
+    \node[chaveoff, font=\scriptsize] (q2) at (1.2, 0.95) {$Q_2$};
+    \node[chaveoff, font=\scriptsize] (q3) at (4.4, 2.40) {$Q_3$};
+    \node[chaveon, font=\scriptsize]  (q4) at (4.4, 0.95) {$Q_4$};
+
+    % Ramo central da armadura do motor (R_a, L_a, E_a) entre (1.2, 1.675) e (4.4, 1.675)
+    \draw[thick, mrNavy] (1.2, 1.675) -- (2.05, 1.675);
+    \draw[thick, mrNavy] (3.55, 1.675) -- (4.4, 1.675);
+    \filldraw[fill=mrBgSoft, draw=mrNavy, thick, rounded corners=2pt]
+      (2.05, 1.32) rectangle (3.55, 2.03);
+    \node[font=\scriptsize, text=mrNavy] at (2.80, 1.675) {$R_a,\, L_a,\, E_a$};
+    \node[above, font=\scriptsize, text=mrTeal] at (2.80, 2.05) {$v_a = +V_{\mathrm{bat}}$};
+
+    % Caminho da corrente i_a(t) > 0: V_bat -> Q1 -> Motor -> Q4 -> GND
+    \draw[corrente, rounded corners=3pt]
+      (1.52, 3.00) -- (1.52, 1.85) -- (2.00, 1.85);
+    \draw[corrente, rounded corners=3pt]
+      (3.60, 1.85) -- (4.08, 1.85) -- (4.08, 0.38);
+    \node[below, text=mrAmber, font=\scriptsize\bfseries] at (2.80, 1.30) {$i_a(t) \nearrow$};
+  \end{scope}
+
+  % --- Subdiagrama Direito: Fase de Recirculação Slow Decay [D*T_pwm, T_pwm) ---
+  \begin{scope}[shift={(8.2, 4.9)}]
+    \node[anchor=south, font=\scriptsize\bfseries, text=mrNavy] at (2.8, 3.45)
+      {Recirculação (\textit{Brake}): $x\mathrm{IN}1 = 1,\ x\mathrm{IN}2 = 1$};
+
+    % Barramento V_bat superior e GND inferior
+    \draw[thick, mrCrimson] (0.8, 3.10) -- (4.8, 3.10);
+    \node[left, text=mrCrimson, font=\scriptsize\bfseries] at (0.8, 3.10) {$+V_{\mathrm{bat}}$};
+    \draw[thick, mrNavy] (0.8, 0.25) -- (4.8, 0.25);
+    \node[left, text=mrNavy, font=\scriptsize\bfseries] at (0.8, 0.25) {$\mathrm{GND}$};
+
+    % Pernas verticais
+    \draw[thick, mrSlate] (1.2, 3.10) -- (1.2, 0.25);
+    \draw[thick, mrSlate] (4.4, 3.10) -- (4.4, 0.25);
+
+    % MOSFETs: Q1 OFF, Q3 OFF, Q2 ON, Q4 ON (malha low-side bidirecional)
+    \node[chaveoff, font=\scriptsize] (q1b) at (1.2, 2.40) {$Q_1$};
+    \node[chaveon, font=\scriptsize]  (q2b) at (1.2, 0.95) {$Q_2$};
+    \node[chaveoff, font=\scriptsize] (q3b) at (4.4, 2.40) {$Q_3$};
+    \node[chaveon, font=\scriptsize]  (q4b) at (4.4, 0.95) {$Q_4$};
+
+    % Motor
+    \draw[thick, mrNavy] (1.2, 1.675) -- (2.05, 1.675);
+    \draw[thick, mrNavy] (3.55, 1.675) -- (4.4, 1.675);
+    \filldraw[fill=mrBgSoft, draw=mrNavy, thick, rounded corners=2pt]
+      (2.05, 1.32) rectangle (3.55, 2.03);
+    \node[font=\scriptsize, text=mrNavy] at (2.80, 1.675) {$R_a,\, L_a,\, E_a$};
+    \node[above, font=\scriptsize, text=mrSteel] at (2.80, 2.05) {$v_a \approx \SI{0}{\volt}$};
+
+    % Laço fechado de recirculação pelo plano GND (Q4 -> GND -> Q2 -> Motor)
+    \draw[corrente, rounded corners=4pt]
+      (3.60, 1.50) -- (4.05, 1.50) -- (4.05, 0.44) -- (1.55, 0.44) -- (1.55, 1.50) -- (2.00, 1.50);
+    \node[below, text=mrAmber, font=\scriptsize\bfseries] at (2.80, 1.30) {$i_a(t) \searrow$ (CCM)};
+  \end{scope}
+
+  % ============================================================================
+  % PAINEL (b): FORMAS DE ONDA NO PERÍODO T_PWM = 40 us (25 kHz, 800 TICKS)
+  % Eixo x: 1 período = 4,60 cm (dois períodos: x=2,10 até x=11,30; D = 0,45 -> 2,07 cm)
+  % ============================================================================
+  \node[anchor=south west, font=\small\bfseries, text=mrNavy] at (0.0, 4.35)
+    {(b) Sinais lógicos do \texttt{MCPWM} e comparação \textit{Slow Decay} vs \textit{Fast Decay} ($D = \num{0,45}$)};
+
+  % Linhas verticais guias de temporização (TEZ=0, cmp=D*T, T_pwm, T+cmp, 2*T_pwm)
+  \def\xzero{2.10}
+  \def\xone{6.70}
+  \def\xtwo{11.30}
+  \def\xcmpA{4.17}  % 2.10 + 0.45*4.60
+  \def\xcmpB{8.77}  % 6.70 + 0.45*4.60
+
+  \foreach \xg in {\xzero, \xcmpA, \xone, \xcmpB, \xtwo} {
+    \draw[mrBorder, densely dotted] (\xg, 0.35) -- (\xg, 4.15);
+  }
+
+  % 1. Traço xIN1 = 1 (nível lógico alto fixo em y=3,85)
+  \node[anchor=east, font=\scriptsize, text=mrNavy] at (1.35, 3.85) {$x\mathrm{IN}1$};
+  \draw[thick, mrNavy] (\xzero, 3.98) -- (\xtwo, 3.98);
+  \node[anchor=west, font=\scriptsize, text=mrSlate] at (11.45, 3.95) {\texttt{HIGH (1)}};
+
+  % 2. Traço xIN2 = PWM ativo-LOW (LOW em [0, D*T), HIGH em [D*T, T))
+  \node[anchor=east, font=\scriptsize, text=mrTeal] at (1.35, 3.25) {$x\mathrm{IN}2$};
+  \draw[thick, mrTeal]
+    (\xzero, 3.12) -- (\xcmpA, 3.12) -- (\xcmpA, 3.45) -- (\xone, 3.45) --
+    (\xone, 3.12)  -- (\xcmpB, 3.12) -- (\xcmpB, 3.45) -- (\xtwo, 3.45);
+  \node[anchor=west, font=\scriptsize, text=mrTeal] at (11.45, 3.28) {PWM ativo-\texttt{LOW}};
+
+  % 3. Tensão terminal v_a(t): Slow Decay (0 V na recirculação) vs Fast Decay bipolar (-V_bat)
+  \node[anchor=east, font=\scriptsize, text=mrNavy] at (1.35, 2.25) {$v_a(t)$};
+  \draw[->, thin, mrSlate] (\xzero, 2.15) -- (11.75, 2.15) node[right, font=\scriptsize] {$t$};
+  \node[anchor=east, font=\tiny, text=mrSlate] at (\xzero - 0.05, 2.65) {$+V_{\mathrm{bat}}$};
+  \node[anchor=east, font=\tiny, text=mrSlate] at (\xzero - 0.05, 2.15) {$0$};
+  \node[anchor=east, font=\tiny, text=mrCrimson] at (\xzero - 0.05, 1.65) {$-V_{\mathrm{bat}}$};
+
+  % Fast Decay (bipolar/assíncrono com queda em -V_bat e retorno a E_a em DCM)
+  \draw[thick, mrCrimson, densely dashed]
+    (\xzero, 2.65) -- (\xcmpA, 2.65) -- (\xcmpA, 1.65) -- (5.65, 1.65) -- (5.65, 2.30) -- (\xone, 2.30) --
+    (\xone, 2.65)  -- (\xcmpB, 2.65) -- (\xcmpB, 1.65) -- (10.25, 1.65) -- (10.25, 2.30) -- (\xtwo, 2.30);
+
+  % Slow Decay (contínuo entre +V_bat e 0 V)
+  \draw[very thick, mrNavy]
+    (\xzero, 2.65) -- (\xcmpA, 2.65) -- (\xcmpA, 2.15) -- (\xone, 2.15) --
+    (\xone, 2.65)  -- (\xcmpB, 2.65) -- (\xcmpB, 2.15) -- (\xtwo, 2.15);
+
+  % Valor médio Slow Decay = D * V_bat
+  \draw[mrSteel, thin, densely dashdotted] (\xzero, 2.375) -- (\xtwo, 2.375);
+  \node[anchor=west, font=\scriptsize, text=mrSteel] at (11.45, 2.48) {$\bar{V}_a = u V_{\mathrm{bat}}$};
+
+  % 4. Corrente de armadura i_a(t): CCM contínuo (Slow Decay) vs DCM (Fast Decay)
+  \node[anchor=east, font=\scriptsize, text=mrNavy] at (1.35, 0.85) {$i_a(t)$};
+  \draw[->, thin, mrSlate] (\xzero, 0.45) -- (11.75, 0.45) node[right, font=\scriptsize] {$t$};
+  \node[anchor=east, font=\tiny, text=mrSlate] at (\xzero - 0.05, 0.45) {$0$};
+
+  % Slow Decay (CCM contínuo, baixa ondulação Delta I_slow)
+  \draw[very thick, mrNavy]
+    (\xzero, 0.92) -- (\xcmpA, 1.24) -- (\xone, 0.92) -- (\xcmpB, 1.24) -- (\xtwo, 0.92);
+  % Fast Decay (DCM tocando zero em t=5.65 e t=10.25)
+  \draw[thick, mrCrimson, densely dashed]
+    (\xzero, 0.45) -- (\xcmpA, 1.08) -- (5.65, 0.45) -- (\xone, 0.45) --
+    (\xone, 0.45)  -- (\xcmpB, 1.08) -- (10.25, 0.45) -- (\xtwo, 0.45);
+
+  % Cotas dos pontos de tempo no rodapé
+  \node[anchor=north, font=\scriptsize, text=mrSlate] at (\xzero, 0.35) {$0$ (\texttt{TEZ})};
+  \node[anchor=north, font=\scriptsize, text=mrTeal]  at (\xcmpA, 0.35) {$D T_{\mathrm{PWM}}$};
+  \node[anchor=north, font=\scriptsize, text=mrSlate] at (\xone, 0.35) {$T_{\mathrm{PWM}} = \SI{40}{\micro\second}$};
+  \node[anchor=north, font=\scriptsize, text=mrSlate] at (\xtwo, 0.35) {$2 T_{\mathrm{PWM}}$};
+
+  % Legenda compacta à direita dos gráficos de corrente
+  \draw[very thick, mrNavy] (11.45, 1.15) -- (12.00, 1.15);
+  \node[anchor=west, font=\scriptsize, text=mrNavy] at (12.05, 1.15) {\textit{Slow Decay} (CCM)};
+  \draw[thick, mrCrimson, densely dashed] (11.45, 0.80) -- (12.00, 0.80);
+  \node[anchor=west, font=\scriptsize, text=mrCrimson] at (12.05, 0.80) {\textit{Fast Decay} (DCM)};
+
+\end{tikzpicture}

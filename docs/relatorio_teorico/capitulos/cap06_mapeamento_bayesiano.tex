@@ -1,0 +1,777 @@
+% ==============================================================================
+% cap06_mapeamento_bayesiano.tex — Capítulo 6: Mapeamento Bayesiano, Quiralidade
+%                                  Topológica e Geometria Adaptativa
+% ==============================================================================
+% Projeto   : Micromouse MicroRato — X Torneio Universitário de Robótica (X TUR)
+% Instituição: Universidade Federal de Uberlândia (UFU)
+% Fontes C17: components/mm_maze_map/include/maze_map.h
+%             components/mm_maze_map/src/maze_map.c
+%             components/mm_config/include/maze_types.h
+%             components/mm_config/include/robot_params.h
+%             components/mm_kinematics/src/state_estimator.c
+%             components/mm_supervisor/src/supervisor.c
+% ==============================================================================
+
+\chapter{Mapeamento Probabilístico Bayesiano, Quiralidade Topológica e Geometria Adaptativa}
+\label{cap:mapeamento_bayesiano}
+
+A síntese autônoma de trajetórias rápidas em um labirinto desconhecido exige
+que a percepção contínua no domínio físico, produzida pelo Filtro de Kalman
+Estendido (EKF) e pelos sensores infravermelhos (IR) \texttt{APDS-9960}, seja
+convertida em uma representação estrutural consistente, imune a leituras
+espúrias e capaz de absorver desvios dimensionais de construção. No firmware do
+robô \textit{MicroRato}, essa responsabilidade recai sobre o componente
+\texttt{mm\_maze\_map} (\texttt{maze\_map.c} e \texttt{maze\_map.h}), cuja
+tarefa dedicada \texttt{task\_mapper} executa no Núcleo~0 a \SI{100}{\hertz}
+(\texttt{TASK\_NAV\_PERIOD\_MS = \SI{10}{\milli\second}}, prioridade~6).
+
+O módulo opera diretamente sobre a estrutura centralizada \texttt{maze\_map\_t}
+residente em memória estática BSS no barramento \texttt{mm\_topic\_bus}
+(\cite{espressif_espidf_2026}), de modo a evitar alocações ou cópias de
+aproximadamente \SI{15}{\kilo\byte} nas pilhas das tarefas \texttt{FreeRTOS}.
+Cada célula da matriz ativa \texttt{grid[x][y]} ($0 \le x, y \le N - 1$, com
+$N \in \{2,\dots,16\}$) combina dois níveis acoplados de informação: uma camada
+topológica probabilística em \textit{log-odds} (\cite{moravec_1988,
+elfes_1989, thrun_2005}) e uma camada métrica adaptativa que estima o passo
+real, o vão livre útil e a posição do centro físico dentro da tolerância
+construtiva de $\pm\SI{5,0}{\milli\metre}$ exigida pela revisão atual da arena.
+Adicionalmente, o módulo publica snapshots atômicos da estrutura celular local em
+\texttt{TOPIC\_CELL\_TRUTH} para realimentação estrutural do EKF no Núcleo~1 e
+suporta navegação completa em ambiente aberto (\texttt{[OPEN]}) ou na ausência de
+sensores infravermelhos (\texttt{[NO-IR]}).
+
+% ==============================================================================
+\section{Grade de Ocupação Bayesiana por Arestas em \textit{Log-Odds}}
+\label{sec:cap06_bayes_logodds}
+% ==============================================================================
+
+Diferentemente de grades de ocupação celulares tradicionais que discretizam o
+espaço plano em pixels quadrados independentes (\cite{elfes_1989}), um
+labirinto Micromouse regulamentado pelo torneio X~TUR (\cite{xtur_ufu_2026})
+possui estrutura ortogonal estrita: as paredes ocupam exclusivamente as
+fronteiras entre células adjacentes de passo nominal $\cellStep =
+\SI{180,0}{\milli\metre}$ e espessura nominal $e_{\mathrm{par}} =
+\SI{15,0}{\milli\metre}$. Modela-se a arena de dimensão $N\times N$ sobre um
+grafo planar em reticulado $G_{\mathrm{grade}} = (V, E_{\mathrm{total}})$, cujo
+conjunto de vértices é $V = \{0, 1, \dots, N - 1\}^2$ e cujo conjunto de faces
+ou arestas potenciais é indexado pelas quádruplas $(x, y, d)$, em que $d \in
+\{\mathrm{N}, \mathrm{E}, \mathrm{S}, \mathrm{W}\} \cong \{0, 1, 2, 3\}$
+designa a direção cardeal absoluta conforme \texttt{maze\_dir\_t} em
+\texttt{maze\_types.h}.
+
+Para cada aresta $e \in E_{\mathrm{total}}$, associa-se uma variável aleatória
+binária latente $m(e) \in \{0, 1\}$, na qual $m(e) = 1$ representa a presença de
+parede sólida e $m(e) = 0$ representa passagem livre. Dada a sequência de
+observações sensoriais $z_{1:t} = \{z_1, z_2, \dots, z_t\}$ coletadas até o
+instante discreto $t$, o filtro recursivo de Bayes calcula a probabilidade a
+posteriori $\prob{m(e) = 1 \mid z_{1:t}}$ por meio da representação logarítmica
+aditiva da razão de chances (\textit{log-odds}) (\cite{moravec_1988,
+thrun_2005}).
+
+% ------------------------------------------------------------------------------
+\subsection{Dedução da Recorrência Bayesiana a partir da Regra de Bayes}
+\label{subsec:cap06_deducao_bayes}
+% ------------------------------------------------------------------------------
+
+Sob a hipótese de mapa estático durante a tentativa e independência condicional
+das leituras sensoriais dado o estado verdadeiro da aresta — formalmente,
+$\prob{z_t \mid m(e), z_{1:t-1}} = \prob{z_t \mid m(e)}$ —, a aplicação direta
+da regra de Bayes ao evento $m(e) = 1$ condicionado a $z_{1:t} = (z_t, z_{1:t-1})$
+fornece:
+\begin{equation}
+  \label{eq:cap06_bayes_m1}
+  \begin{split}
+    \prob{m(e) = 1 \mid z_{1:t}}
+    &= \frac{\prob{z_t \mid m(e) = 1,\, z_{1:t-1}}\,\prob{m(e) = 1 \mid z_{1:t-1}}}
+            {\prob{z_t \mid z_{1:t-1}}} \\
+    &= \frac{\prob{z_t \mid m(e) = 1}\,\prob{m(e) = 1 \mid z_{1:t-1}}}
+            {\prob{z_t \mid z_{1:t-1}}}.
+  \end{split}
+\end{equation}
+De maneira inteiramente simétrica para o evento complementar $m(e) = 0$, obtém-se:
+\begin{equation}
+  \label{eq:cap06_bayes_m0}
+  \prob{m(e) = 0 \mid z_{1:t}}
+  = \frac{\prob{z_t \mid m(e) = 0}\,\prob{m(e) = 0 \mid z_{1:t-1}}}
+         {\prob{z_t \mid z_{1:t-1}}}.
+\end{equation}
+Ao dividir \eqref{eq:cap06_bayes_m1} por \eqref{eq:cap06_bayes_m0}, o denominador
+comum de normalização $\prob{z_t \mid z_{1:t-1}}$ cancela-se exatamente,
+o que resulta na forma multiplicativa da razão de chances (\textit{odds}):
+\begin{equation}
+  \label{eq:cap06_odds_direto}
+  \frac{\prob{m(e) = 1 \mid z_{1:t}}}{\prob{m(e) = 0 \mid z_{1:t}}}
+  = \frac{\prob{z_t \mid m(e) = 1}}{\prob{z_t \mid m(e) = 0}} \cdot
+    \frac{\prob{m(e) = 1 \mid z_{1:t-1}}}{\prob{m(e) = 0 \mid z_{1:t-1}}}.
+\end{equation}
+
+Nos sistemas embarcados de percepção por proximidade, o modelo do sensor
+fornece diretamente a probabilidade inversa $\prob{m(e) = 1 \mid z_t}$ dada
+uma observação isolada $z_t$ (\cite{thrun_2005}). Ao aplicar novamente a regra
+de Bayes ao fator de verossimilhança para uma única medição $z_t$ frente à
+probabilidade a priori $\prob{m(e)}$, escreve-se:
+\begin{equation}
+  \label{eq:cap06_modelo_inverso}
+  \begin{aligned}
+    \prob{z_t \mid m(e) = 1} &= \frac{\prob{m(e) = 1 \mid z_t}\,\prob{z_t}}{\prob{m(e) = 1}}, \\
+    \prob{z_t \mid m(e) = 0} &= \frac{\prob{m(e) = 0 \mid z_t}\,\prob{z_t}}{\prob{m(e) = 0}}.
+  \end{aligned}
+\end{equation}
+A razão entre as duas igualdades de \eqref{eq:cap06_modelo_inverso} elimina
+$\prob{z_t}$ e substitui o termo de verossimilhança direta em
+\eqref{eq:cap06_odds_direto}:
+\begin{equation}
+  \label{eq:cap06_odds_inverso}
+  \frac{\prob{m(e) = 1 \mid z_{1:t}}}{\prob{m(e) = 0 \mid z_{1:t}}}
+  = \frac{\prob{m(e) = 1 \mid z_t}}{\prob{m(e) = 0 \mid z_t}} \cdot
+    \frac{\prob{m(e) = 0}}{\prob{m(e) = 1}} \cdot
+    \frac{\prob{m(e) = 1 \mid z_{1:t-1}}}{\prob{m(e) = 0 \mid z_{1:t-1}}}.
+\end{equation}
+
+Ao tomar o logaritmo natural de ambos os membros de \eqref{eq:cap06_odds_inverso}
+e definir a variável \textit{log-odds} a posteriori $\logodds_t(e)$, o termo
+a priori $\logodds_0$ e o incremento de evidência $\Delta\logodds(z_t)$ por:
+\begin{equation}
+  \label{eq:cap06_def_logodds}
+  \logodds_t(e) \triangleq \ln\frac{\prob{m(e) = 1 \mid z_{1:t}}}{\prob{m(e) = 0 \mid z_{1:t}}},
+  \qquad
+  \Delta\logodds(z_t) \triangleq \ln\frac{\prob{m(e) = 1 \mid z_t}}{\prob{m(e) = 0 \mid z_t}},
+  \qquad
+  \logodds_0 \triangleq \ln\frac{\prob{m(e) = 1}}{\prob{m(e) = 0}},
+\end{equation}
+obtém-se a equação de atualização aditiva recursiva do filtro binário de Bayes:
+\begin{equation}
+  \label{eq:cap06_recorrencia_logodds}
+  \logodds_t(e) = \logodds_{t-1}(e) + \Delta\logodds(z_t) - \logodds_0.
+\end{equation}
+A inversão de \eqref{eq:cap06_def_logodds}, com uso da identidade
+$\prob{m(e) = 0 \mid z_{1:t}} = 1 - \prob{m(e) = 1 \mid z_{1:t}}$, recupera
+univocamente a probabilidade posterior de ocupação pela função logística
+sigmoidal:
+\begin{equation}
+  \label{eq:cap06_sigmoide}
+  \prob{m(e) = 1 \mid z_{1:t}}
+  = \frac{\exp(\logodds_t(e))}{1 + \exp(\logodds_t(e))}
+  = \frac{1}{1 + \exp(-\logodds_t(e))}.
+\end{equation}
+
+Para arestas internas inicialmente desconhecidas, o firmware adota priori não
+informativa simétrica $\prob{m(e) = 1} = \prob{m(e) = 0} = \num{0,5}$, o que
+implica $\logodds_0 = \ln(1) = 0$. Em cada observação classificada pelo módulo
+\texttt{maze\_map\_update\_wall\_bayes}, aplica-se um modelo inverso binário de
+confiança simétrica, com peso de evidência positivo $\eta_t > 0$ ajustado à
+origem temporal da amostra:
+\begin{equation}
+  \label{eq:cap06_delta_firmware}
+  \begin{gathered}
+    \Delta\logodds(z_t) =
+    \begin{cases}
+      +\eta_t, & \text{se o sensor indicar parede na aresta } e, \\
+      -\eta_t, & \text{se o sensor indicar passagem livre na aresta } e,
+    \end{cases} \\
+    \eta_t \in \bigl\{\Delta_{\mathrm{evt}} = \num{2,0};\; \Delta_{\mathrm{cont}} = \num{0,7}\bigr\}.
+  \end{gathered}
+\end{equation}
+A constante $\Delta_{\mathrm{evt}} = \num{2,0}$ (\texttt{MAZE\_LOGODDS\_OBS\_EVENT})
+incide sobre eventos discretos síncronos na fila \texttt{CELL\_EVENT} (gerados
+em cruzamentos de fronteira ou passagens pelo centro da célula), o que equivale
+a uma confiança isolada de $(1 + e^{-2{,}0})^{-1} \approx \SI{88,08}{\percent}$;
+por sua vez, $\Delta_{\mathrm{cont}} = \num{0,7}$ (\texttt{MAZE\_LOGODDS\_OBS\_CONT})
+atua no refinamento contínuo a \SI{100}{\hertz} a partir das caixas postais
+\texttt{ROBOT\_POSE} e \texttt{IR\_DIST}, o que corresponde a $(1 + e^{-0{,}7})^{-1}
+\approx \SI{66,82}{\percent}$ por amostra individual.
+
+% ------------------------------------------------------------------------------
+\subsection{Estabilidade Numérica em \texttt{float32}, Saturação e Limiares}
+\label{subsec:cap06_estabilidade_float32}
+% ------------------------------------------------------------------------------
+
+Na aritmética em ponto flutuante IEEE~754 de precisão simples (\texttt{float32})
+adotada no processador Xtensa~LX6 do ESP32, a multiplicação iterada da razão de
+chances ou de probabilidades sofre rápido colapso numérico sob longas sequências
+de observações concordantes. Para preservar condicionamento numérico e garantir
+reversibilidade ante falhas transitórias de percepção, \texttt{maze\_map.c}
+aplica saturação simétrica e consolidação por histerese de decisão em
+\texttt{prv\_consolidate\_cell\_flags}.
+
+\begin{proposicao}{Comutatividade, Prevenção de \textit{Underflow} e Saturação do Filtro \textit{Log-Odds}}{cap06_logodds_propriedades}
+Considere a sequência de atualizações \eqref{eq:cap06_recorrencia_logodds} com
+priori uniforme ($\logodds_0 = 0$) e saturação simétrica aplicada a cada passo:
+\begin{equation}
+  \label{eq:cap06_sat_logodds}
+  \logodds_t(e) = \sat{\logodds_{t-1}(e) + \Delta\logodds(z_t)}{-\logodds_{\max}}{+\logodds_{\max}},
+\end{equation}
+com $\logodds_{\max} = \num{12,0}$ (\texttt{MAZE\_LOGODDS\_MAX}) e limiares
+simétricos de consolidação $\pm\logodds_{\mathrm{conf}} = \pm\num{1,2}$
+(\texttt{MAZE\_LOGODDS\_CONF\_THRESH}). Verificam-se três propriedades:
+\begin{enumerate}
+  \item \textbf{Comutatividade em regime não saturado:} para toda sequência
+    $z_{1:t}$ cuja soma parcial nunca viola o intervalo $[-\logodds_{\max},\,
+    +\logodds_{\max}]$, o estado $\logodds_t(e)$ é invariante a qualquer
+    permutação das observações.
+  \item \textbf{Prevenção de \textit{underflow} em \texttt{float32}:} o estado
+    e a probabilidade implícita mantêm-se estritamente dentro da faixa
+    normalizada IEEE~754 de precisão simples, com
+    $\prob{m(e)=1 \mid z_{1:t}} \in [\num{6,144e-6};\, \num{0,99999386}]$.
+  \item \textbf{Tempo finito de reversão:} a partir do extremo saturado
+    $+\logodds_{\max}$ (ou $-\logodds_{\max}$), a inversão de estado para
+    passagem livre (ou parede) exige no máximo $\lceil (\logodds_{\max} +
+    \logodds_{\mathrm{conf}}) / \eta_{\min} \rceil$ observações contrárias.
+\end{enumerate}
+\end{proposicao}
+
+\begin{demonstracao}
+\textbf{Parte 1 (Comutatividade).} Na ausência de saturação ativa em passos
+intermediários, a iteração de \eqref{eq:cap06_sat_logodds} expande-se por
+indução em soma telescópica sobre $\R$:
+\[
+  \logodds_t(e) = \logodds_{\mathrm{init}}(e) + \sum_{k=1}^{t} \Delta\logodds(z_k).
+\]
+Pela comutatividade e associatividade da adição real, para qualquer permutação
+$\sigma$ de $\{1, \dots, t\}$, $\sum_{k=1}^{t} \Delta\logodds(z_{\sigma(k)}) =
+\sum_{k=1}^{t} \Delta\logodds(z_k)$. Sob saturação ativa, a operação de corte
+torna a ordem relevante somente após atingir a fronteira $\pm\logodds_{\max}$,
+o que constitui exatamente o mecanismo de esquecimento limitado exigido para
+evitar bloqueio permanente.
+
+\textbf{Parte 2 (Prevenção de \textit{underflow} em \texttt{float32}).} Em
+precisão simples IEEE~754 ($1$ bit de sinal, $8$ bits de expoente e $23$ bits
+de fração), o menor número positivo normalizado vale $2^{-126} \approx
+\num{1,17549e-38}$, e o menor número subnormal vale $2^{-149} \approx
+\num{1,40130e-45}$. Na formulação probabilística direta multiplicativa
+\eqref{eq:cap06_odds_direto}, $n$ leituras sucessivas de espaço livre com
+$\eta = \num{0,7}$ multiplicam a razão de chances por $e^{-0{,}7n}$; para
+$n \ge 126\ln(2)/0{,}7 \approx 125$ amostras contínuas (\SI{1,25}{\second} em
+um corredor longo a \SI{100}{\hertz}), a razão de chances cai abaixo de
+$2^{-126}$, e para $n \ge 148$ sofre \textit{underflow} completo para zero
+exato em \texttt{float32}, o que torna irrecuperável qualquer probabilidade
+posterior porque $0 \cdot \lambda = 0$ para todo fator multiplicativo finito.
+Em contraste, na formulação \textit{log-odds} saturada \eqref{eq:cap06_sat_logodds},
+o valor armazenado permanece confinado a $[-\num{12,0};\, +\num{12,0}]$, cujos
+incrementos $\num{0,7}$ e $\num{2,0}$ são representados com precisão de épsilon
+de máquina $\varepsilon_{\mathrm{mach}} = 2^{-23} \approx \num{1,192e-7}$
+(erro absoluto por soma menor que $12\,\varepsilon_{\mathrm{mach}} \approx
+\num{1,43e-6}$). Ao aplicar \eqref{eq:cap06_sigmoide} nos extremos de saturação:
+\[
+  \frac{1}{1 + e^{12}} \approx \num{6,14417e-6} \le \prob{m(e)=1 \mid z_{1:t}}
+  \le \frac{1}{1 + e^{-12}} \approx \num{0,99999386},
+\]
+ambos distantes mais de $30$ ordens de grandeza do limiar de \textit{underflow}
+de precisão simples. Note-se que mesmo sob limiares escalados por fator decimal
+(como saturação em $\pm 64$ e limiar $\pm 12$ em representações em décimos de
+nat, onde $e^{-64} \approx \num{1,60e-28} > 2^{-126}$), o firmware opta
+diretamente pela escala natural em nats com razão idêntica $10{:}1$ entre teto e
+decisão ($\logodds_{\max} = \num{12,0}$, $\logodds_{\mathrm{conf}} = \num{1,2}$),
+os quais correspondem aos limiares probabilísticos simétricos:
+\begin{align*}
+  \prob{m(e)=1 \mid z_{1:t}} &\ge \frac{1}{1 + e^{-1{,}2}} \approx \SI{76,85}{\percent}
+  \quad\text{(parede confirmada)}, \\
+  \prob{m(e)=1 \mid z_{1:t}} &\le \frac{1}{1 + e^{1{,}2}} \approx \SI{23,15}{\percent}
+  \quad\text{(abertura confirmada)}.
+\end{align*}
+
+\textbf{Parte 3 (Tempo finito de reversão).} Seja $\logodds_0(e) \le
++\logodds_{\max} = \num{12,0}$. Após $k$ observações contrárias consecutivas de
+peso $\eta_{\min} > 0$, enquanto não houver nova saturação inferior, vale
+$\logodds_k(e) \le \logodds_{\max} - k\,\eta_{\min}$. A condição
+$\logodds_k(e) \le -\logodds_{\mathrm{conf}} = -\num{1,2}$ é satisfeita para
+todo inteiro $k \ge (\num{12,0} + \num{1,2})/\eta_{\min}$. Logo, para amostras
+contínuas ($\eta = \num{0,7}$), bastam $\lceil \num{13,2}/\num{0,7} \rceil = 19$
+ciclos (\SI{190}{\milli\second} a \SI{100}{\hertz}); para eventos discretos
+($\eta = \num{2,0}$), bastam $\lceil \num{13,2}/\num{2,0} \rceil = 7$ eventos.
+\end{demonstracao}
+
+A consolidação discreta executada por \texttt{prv\_consolidate\_cell\_flags}
+traduz os valores contínuos de \texttt{wall\_logodds[4]} em duas máscaras de
+bits de acesso rápido para os planejadores de caminho: \texttt{known\_mask}
+recebe o bit $2^d$ sempre que $\absval{\logodds(x,y,d)} \ge \num{1,2}$, e
+\texttt{walls\_mask} recebe o bit $2^d$ exclusivamente se
+$\logodds(x,y,d) \ge \num{1,2}$. Na faixa de incerteza $(-1{,}2;\, +1{,}2)$, o
+bit correspondente de \texttt{known\_mask} permanece nulo. Adicionalmente, se
+uma célula acumular três ou mais paredes confirmadas e não pertencer às zonas
+de largada ou objetivo (\texttt{CELL\_FLAG\_START} ou \texttt{CELL\_FLAG\_GOAL}),
+recebe a marcação estrutural \texttt{CELL\_FLAG\_DEAD\_END}, usada para poda de
+desvios no retorno ao início.
+
+% ------------------------------------------------------------------------------
+\subsection{Invariante de Simetria Topológica e Projeção Sensorial}
+\label{subsec:cap06_simetria_topologica}
+% ------------------------------------------------------------------------------
+
+Uma aresta interna do labirinto é compartilhada fisicamente por duas células
+adjacentes. Qualquer divergência entre o estado da face Leste de $(x,y)$ e o da
+face Oeste de $(x+1,y)$ introduziria assimetrias patológicas nos solucionadores
+de grafos, com o risco de o robô admitir passagem em um sentido e bloqueio no
+sentido inverso. O módulo \texttt{mm\_maze\_map} impõe rigorosamente a
+consistência simétrica por construção.
+
+\begin{proposicao}{Invariante de Simetria Topológica das Faces Compartilhadas}{cap06_simetria_aresta}
+Para toda célula $(x, y) \in \{0,\dots,N-1\}^2$ e toda direção cardeal $d \in
+\{0,1,2,3\}$ cujo vizinho $(n_x, n_y) = (x + \Delta x_d,\, y + \Delta y_d)$
+pertence a $\{0,\dots,N-1\}^2$, com $(\Delta x_d, \Delta y_d) \in
+\{(0,1), (1,0), (0,-1), (-1,0)\}$ para $d = 0,1,2,3$, seja $d_{\mathrm{op}} =
+(d + 2) \bmod 4$ a direção oposta. Após qualquer sequência admissível de
+operações das funções \texttt{maze\_map\_reset},
+\texttt{maze\_map\_update\_wall\_bayes} e \texttt{maze\_map\_resolve\_handedness},
+mantêm-se as três invariantes idênticas:
+\begin{equation}
+  \label{eq:cap06_invariante_simetria}
+  \begin{gathered}
+    \logodds(x, y, d) = \logodds(n_x, n_y, d_{\mathrm{op}}), \\
+    \mathrm{known}(x, y, d) = \mathrm{known}(n_x, n_y, d_{\mathrm{op}}),
+    \qquad
+    \mathrm{wall}(x, y, d) = \mathrm{wall}(n_x, n_y, d_{\mathrm{op}}).
+  \end{gathered}
+\end{equation}
+\end{proposicao}
+
+\begin{demonstracao}
+Procede-se por indução sobre o número $k$ de chamadas às funções modificadoras
+da topologia.
+
+\textbf{Caso base ($k = 0$, \texttt{maze\_map\_reset}).} Todas as células são
+zeradas por \texttt{prv\_init\_cell\_nominal}, que atribui $\logodds = 0$,
+$\mathrm{known} = 0$ e $\mathrm{wall} = 0$ a todas as faces internas (as bordas
+aplicadas por \texttt{prv\_apply\_outer\_borders} residem apenas em arestas
+externas sem vizinho dentro de $[0, N-1]^2$). Logo, \eqref{eq:cap06_invariante_simetria}
+verifica-se diretamente pela igualdade a zero em todas as arestas internas.
+
+\textbf{Passo indutivo.} Suponha que \eqref{eq:cap06_invariante_simetria} vale
+antes da $(k+1)$-ésima operação:
+\begin{enumerate}
+  \item Se a operação for \texttt{maze\_map\_update\_wall\_bayes} em $(x,y,d)$,
+    o código atualiza primeiro \texttt{grid[x][y].wall\_logodds[d]} e consolida
+    suas máscaras; em seguida, sempre que $(n_x, n_y) \in [0, N-1]^2$, copia
+    explicitamente o mesmo valor para \texttt{grid[nx][ny].wall\_logodds[opp\_dir]}
+    e executa \texttt{prv\_consolidate\_cell\_flags} sobre o vizinho. Como as
+    bordas externas não possuem vizinho interno, a regra especial de borda
+    visual em $(0,y,\mathrm{W})$ nunca possui face compartilhada no grafo.
+    Portanto, os valores de $\logodds$, $\mathrm{known}$ e $\mathrm{wall}$ na
+    aresta compartilhada tornam-se idênticos nos dois extremos.
+  \item Se a operação for \texttt{maze\_map\_resolve\_handedness}, no ramo
+    \texttt{HANDEDNESS\_RIGHT} apenas são gravadas as bordas externas; no ramo
+    \texttt{HANDEDNESS\_LEFT}, toda a coluna $x=0$ é movida para $x=N-1$,
+    com espelhamento explícito de \texttt{grid[N-2][y].wall\_logodds[DIR\_EAST] =
+    moved.wall\_logodds[DIR\_WEST]} e zeramento simultâneo de
+    \texttt{grid[0][y]} e \texttt{grid[1][y].wall\_logodds[DIR\_WEST]} (enquanto
+    as arestas internas da própria coluna $x=0$, entre $(0,y)$ e $(0,y\pm 1)$,
+    preservam simetria ao serem copiadas em bloco para $x=N-1$ e reinicializadas
+    em bloco para $x=0$). Em ambos os casos, as máscaras são reconsolidadas
+    por \texttt{prv\_consolidate\_cell\_flags}.
+\end{enumerate}
+Por indução finita, a invariante \eqref{eq:cap06_invariante_simetria} persiste
+em todo estado alcançável do mapa.
+\end{demonstracao}
+
+Como consequência imediata da \propref{cap06_simetria_aresta}, a verificação de
+uma sala aberta $2\times 2$ sem paredes internas — necessária para o mecanismo
+de contingência da meta central no regulamento X~TUR — exige inspecionar apenas
+quatro bits em duas células opostas na diagonal do bloco, como formaliza o
+corolário seguinte.
+
+\begin{corolario}{Certificação Mínima de Sala Aberta $2\times 2$}{cap06_sala_2x2}
+Um bloco $2\times 2$ com canto Sudoeste $(b_x, b_y) \in \{0,\dots,N-2\}^2$ forma
+uma sala aberta confirmada se, e somente se, as faces Norte e Leste de
+$(b_x, b_y)$ e as faces Sul e Oeste de $(b_x+1, b_y+1)$ forem simultaneamente
+conhecidas e livres de paredes (\texttt{maze\_map\_is\_open\_2x2}).
+\end{corolario}
+
+\begin{demonstracao}
+As quatro arestas internas do bloco $2\times 2$ são exatamente: $e_1$ entre
+$(b_x, b_y)$ e $(b_x, b_y+1)$; $e_2$ entre $(b_x, b_y)$ e $(b_x+1, b_y)$; $e_3$
+entre $(b_x+1, b_y+1)$ e $(b_x+1, b_y)$; e $e_4$ entre $(b_x+1, b_y+1)$ e
+$(b_x, b_y+1)$. Pela \propref{cap06_simetria_aresta}, $e_1$ e $e_2$ estão
+inteiramente representadas pelas faces $\mathrm{N}$ e $\mathrm{E}$ de
+$(b_x, b_y)$, enquanto $e_3$ e $e_4$ estão inteiramente representadas pelas
+faces $\mathrm{S}$ e $\mathrm{W}$ de $(b_x+1, b_y+1)$.
+\end{demonstracao}
+
+Para evitar contaminação topológica durante giros, postes intercelulares ou
+desincronização temporal entre núcleos, a rotina \texttt{prv\_process\_sensor\_snapshot}
+impõe quatro filtros geométricos e temporais antes de chamar
+\texttt{maze\_map\_update\_wall\_bayes}:
+\begin{enumerate}
+  \item \textbf{Habilitação por estado e bloqueio estrito em curva:} o mapeamento
+    ocorre exclusivamente em \texttt{STATE\_EXPLORING} e \texttt{STATE\_RETURNING\_HOME},
+    sendo toda ingestão IR imediatamente abortada quando \texttt{turn\_gating}
+    estiver ativo ($\absval{\omega} > \SI{0,25}{\radian\per\second}$ ou janela
+    pós-pivô de \SI{60}{\milli\second}).
+  \item \textbf{Sincronização temporal (\SI{50}{\milli\second}):} na via contínua,
+    cada canal IR só é aceito se $\absval{t_{\mathrm{pose}} - t_{\mathrm{IR}}}
+    \le \SI{50000}{\micro\second}$ (\texttt{MAPPER\_POSE\_IR\_MAX\_SKEW\_US}).
+  \item \textbf{Alinhamento angular estrito (\SI{\approx 9,17}{\deg}):} exige erro
+    angular $\absval{\wrappifn{\theta - \theta_d}} \le \SI{0,16}{\radian}$
+    (\texttt{MAPPER\_MAX\_HEADING\_ERR\_RAD}) para qualquer projeção óptica, além
+    de validar a janela frontal exclusivamente antes do centro
+    ($\mathrm{offset\_along} \le \SI{25,0}{\milli\metre}$) e os desvios de face
+    entre $\SI{40,0}{\milli\metre}$ e os limiares de parede.
+  \item \textbf{Rejeição da zona de postes intercelulares:} ao projetar o ponto
+    de impacto global $(h_x, h_y)$ dos feixes com compensação cinemática completa
+    do chassi CAD ($\Lfront = \SI{68,0}{\milli\metre}$, $\Lside = \SI{50,1}{\milli\metre}$
+    e $\Wside = \SI{36,0}{\milli\metre}$), descarta-se toda leitura lateral cujo
+    deslocamento tangencial ao longo do eixo do corredor exceda
+    $\SI{68,0}{\milli\metre}$ (\texttt{MAPPER\_SIDE\_TANG\_MAX\_MM}).
+\end{enumerate}
+As bordas externas consolidadas da arena ($\mathrm{S}$ em $y=0$, $\mathrm{N}$ em
+$y=N-1$, $\mathrm{E}$ em $x=N-1$ e $\mathrm{W}$ em $x=0$ após resolução de
+quiralidade) são marcadas com $\logodds = +\num{12,0}$ (\texttt{MAZE\_LOGODDS\_BORDER})
+e protegidas como imutáveis por \texttt{prv\_is\_immutable\_border}.
+
+\subsection{Verdade Estrutural (\texttt{TOPIC\_CELL\_TRUTH}) e Contingência sem Paredes/IR}
+\label{subsec:cap06_cell_truth_open}
+
+Três mecanismos complementares em \texttt{maze\_map.c} unificam a percepção
+topológica com a operação degradada e em espaços abertos:
+\begin{itemize}
+  \item \textbf{Publicação atômica da verdade local:} a cada ciclo da
+    \texttt{task\_mapper}, \texttt{prv\_publish\_cell\_truth\_snapshot} publica em
+    \texttt{TOPIC\_CELL\_TRUTH} as máscaras consolidadas (\texttt{walls\_mask},
+    \texttt{known\_mask}), a geometria filtrada da célula atual, as máscaras dos
+    quatro vizinhos cardeais e o sinalizador booleano \texttt{has\_any\_walls},
+    permitindo que o EKF do Núcleo~1 realize ancoragem estrutural e distinga
+    imediatamente corredores murados de zonas abertas.
+  \item \textbf{Confirmação topológica por travessia sem IR (\texttt{[NO-IR]}):}
+    sempre que o robô avança fisicamente entre duas células adjacentes pelo
+    estimador de estado, a transição registra evidência negativa de parede com peso
+    dobrado ($2\,\Delta\logodds_{\mathrm{evt}} = \num{4,0}$ nats) na aresta
+    cruzada, permitindo mapear corredores livres mesmo em pane total do
+    barramento \texttt{APDS-9960}.
+  \item \textbf{Ambiente aberto sem paredes (\texttt{[OPEN]}) e proteção da largada:}
+    ao deixar a célula inicial $(0,0)$ sem nenhum canal IR válido nem paredes
+    internas observadas, o mapeador fixa quiralidade direita (\texttt{DIR\_EAST})
+    para manter referencial métrico unívoco. Além disso, \texttt{maze\_map\_find\_open\_2x2}
+    verifica explicitamente \texttt{prv\_map\_has\_observed\_walls} e bloqueia
+    qualquer bloco $2\times 2$ adjacente à largada (\texttt{touches\_start}),
+    evitando falsos positivos de chegada em pistas abertas ou sem paredes.
+\end{itemize}
+
+% ==============================================================================
+\section{Teorema da Resolução Unívoca de Quiralidade Topológica}
+\label{sec:cap06_quiralidade}
+% ==============================================================================
+
+No torneio X~TUR (\cite{xtur_ufu_2026}), a orientação global absoluta é definida
+pela saída inicial do robô: adota-se o eixo $+Y$ ($\theta_0 = +\pi/2$,
+\texttt{DIR\_NORTH}) alinhado ao sentido inicial de avanço do chassi na célula de
+largada. Entretanto, a célula de largada pode situar-se tanto no canto Sudoeste
+$(0,0)$ quanto no canto Sudeste $(N-1, 0)$ da arena, fenômeno que gera
+ambiguidade quiral (lateralidade direita ou esquerda, representada por
+\texttt{maze\_handedness\_t}). Ao reiniciar o mapa com \texttt{maze\_map\_reset},
+o firmware assume provisoriamente a coordenada de largada $(0, 0)$ com
+\texttt{handedness = HANDEDNESS\_UNKNOWN}, onde as bordas Sul, Norte e Leste
+permanecem travadas como imutáveis, mas a borda Oeste da coluna $x=0$ fica
+provisória e sensível às evidências negativas do sensor lateral esquerdo.
+
+\begin{teorema}{Resolução Unívoca da Quiralidade Topológica e Isometria de Translação}{cap06_quiralidade}
+Seja $G_{\mathrm{arena}}$ um labirinto em grade planar $N \times N$ ($N \ge 2$)
+cercado por fronteira externa fechada contínua, com célula inicial de grau
+topológico~$1$ situada em um dos dois cantos da borda Sul,
+$\mathrm{start} \in \{(0,0),\, (N-1, 0)\}$, e robô inicialmente alinhado ao
+Norte ($\theta_0 = +\pi/2$). Suponha que o robô avança ao longo da coluna
+inicial provisória $x_{\mathrm{prov}} = 0$ até a confirmação da primeira
+abertura lateral ($\logodds_{0,y,d} \le -\logodds_{\mathrm{conf}}$, com
+$d \in \{\mathrm{E}, \mathrm{W}\}$). Nessas condições:
+\begin{enumerate}
+  \item A abertura lateral observada identifica univocamente a quiralidade física
+    da arena: $d = \mathrm{E}$ implica $\mathrm{start} = (0,0)$
+    (\texttt{HANDEDNESS\_RIGHT}), enquanto $d = \mathrm{W}$ implica
+    $\mathrm{start} = (N-1, 0)$ (\texttt{HANDEDNESS\_LEFT}).
+  \item A transformação executada por \texttt{maze\_map\_resolve\_handedness} no
+    caso $d = \mathrm{W}$, composta pela translação discreta da coluna
+    $T_{\mathrm{col}}(0, y) = (N-1, y)$ e pelo deslocamento contínuo da pose
+    $\stateEKF \mapsto \stateEKF + [(N-1)\cellStep,\, 0,\, 0,\, 0,\, 0,\, 0]\transp$,
+    define uma isometria euclidiana que preserva todas as distâncias métricas,
+    a invariante de simetria topológica e todas as evidências \textit{log-odds}
+    acumuladas.
+  \item Para todo $N$ par, o subconjunto objetivo central
+    $C_N = \{N/2 - 1,\, N/2\} \times \{N/2 - 1,\, N/2\}$ permanece estritamente
+    invariante à resolução de quiralidade.
+  \item No modo de meta diagonalmente oposta (\texttt{GOAL\_MODE\_OPPOSITE\_CORNER}),
+    a célula objetivo única é determinada exatamente por $(N-1,\, N-1)$ sob
+    \texttt{HANDEDNESS\_RIGHT} e por $(0,\, N-1)$ sob \texttt{HANDEDNESS\_LEFT}.
+\end{enumerate}
+\end{teorema}
+
+\begin{demonstracao}
+\textbf{Parte 1 (Unicidade por planaridade da fronteira externa).} O labirinto
+físico inscreve-se no retângulo fechado $[0, N\cellStep] \times [0, N\cellStep]$,
+cujo perímetro externo é uma fronteira fechada sem aberturas. Em uma célula de
+largada situada na borda Sul ($y = 0$) com saída única para o Norte ($+Y$,
+grau topológico~$1$), as três demais faces estão fechadas: Sul ($y=0$ externa),
+Oeste e Leste. Ao avançar exclusivamente sobre a coluna inicial $x_{\mathrm{fis}}
+\in \{0, N-1\}$ para valores crescentes de $y \in \{0, 1, \dots, k\}$, uma das
+duas faces laterais de cada célula $(x_{\mathrm{fis}}, y)$ pertence
+necessariamente à fronteira externa impermeável da arena:
+\begin{itemize}
+  \item Se $\mathrm{start} = (0, 0)$, então para todo $y \in \{0,\dots,N-1\}$ a
+    face Oeste ($\mathrm{W}$, sentido $-X$) pertence à fronteira externa fechada,
+    fato que impede qualquer abertura física para Oeste ($\prob{m(0,y,\mathrm{W})=1}=1$).
+    Logo, qualquer abertura lateral fisicamente existente na coluna inicial
+    ocorre necessariamente na face Leste ($\mathrm{E}$, sentido $+X$).
+  \item Se $\mathrm{start} = (N-1, 0)$, então para todo $y \in \{0,\dots,N-1\}$
+    a face Leste ($\mathrm{E}$, sentido $+X$) pertence à fronteira externa
+    fechada, fato que impede qualquer abertura para Leste ($\prob{m(N-1,y,\mathrm{E})=1}=1$).
+    Logo, qualquer abertura lateral fisicamente existente na coluna inicial
+    ocorre necessariamente na face Oeste ($\mathrm{W}$, sentido $-X$).
+\end{itemize}
+Como os conjuntos de possíveis primeiras aberturas laterais são estritamente
+disjuntos ($\{\mathrm{E}\} \cap \{\mathrm{W}\} = \varnothing$), a confirmação de
+$\logodds_{0,y,\mathrm{E}} \le -\num{1,2}$ determina $\mathrm{start} = (0,0)$
+com translação nula ($\Delta x = \SI{0}{\milli\metre}$), ao passo que
+$\logodds_{0,y,\mathrm{W}} \le -\num{1,2}$ determina $\mathrm{start} = (N-1,0)$.
+
+\textbf{Parte 2 (Isometria euclidiana e preservação da invariante topológica).}
+Se a primeira abertura ocorre em $d = \mathrm{W}$, todo o movimento prévio
+do robô desde $t = 0$ deu-se no sistema provisório deslocado de $-(N-1)\cellStep$
+em relação à abscissa real da coluna Leste. Ao definir a translação pura
+$T(\vet{p}) = \vet{p} + \vet{t}$, com $\vet{t} = [(N-1)\cellStep,\, 0]\transp \in \R^2$,
+para quaisquer dois pontos $\vet{p}_1, \vet{p}_2 \in \R^2$ tem-se:
+\[
+  \norma{T(\vet{p}_1) - T(\vet{p}_2)}_2
+  = \norma{(\vet{p}_1 + \vet{t}) - (\vet{p}_2 + \vet{t})}_2
+  = \norma{\vet{p}_1 - \vet{p}_2}_2,
+\]
+e a jacobiana espacial de $T$ é a matriz identidade $\identidade{2} \in \mathrm{SO}(2)$
+($\detmat{\identidade{2}} = +1$), com preservação integral de orientações,
+ângulos $\theta$, velocidades $(v, \omega)$ e matrizes de covariância $\covEKF$
+do EKF sem rotação de eixos. No plano discreto, \texttt{maze\_map\_resolve\_handedness}
+executa para todo $y \in \{0,\dots,N-1\}$:
+\begin{enumerate}
+  \item Cópia integral do registro \texttt{grid[0][y]} para \texttt{grid[N-1][y]},
+    com adição de $\Delta x = (N-1)\cellStep$ a \texttt{center\_x\_mm};
+  \item Fixação da nova borda externa Leste $\logodds(N-1, y, \mathrm{E}) = +\num{12,0}$;
+  \item Preservação da evidência real da face Oeste de $(N-1, y)$ (com
+    zeramento apenas das entradas provisórias não observadas positivamente) e
+    espelhamento imediato para \texttt{grid[N-2][y].wall\_logodds[DIR\_EAST]};
+  \item Reinicialização nominal da coluna desocupada \texttt{grid[0][y]} e
+    zeramento da face compartilhada \texttt{grid[1][y].wall\_logodds[DIR\_WEST]},
+    seguida pelo travamento da borda externa Oeste em $x=0$ e pela atualização
+    do rastreador de última visita \texttt{s\_last\_visit\_x}.
+\end{enumerate}
+A fim de eliminar qualquer inversão de bloqueio (\textit{deadlock} ABBA) entre
+o Núcleo~0 (\texttt{task\_mapper}) e o Núcleo~1 (\texttt{task\_state\_est}), o
+deslocamento $\Delta x$ é notificado fora do mutex do mapa via
+\texttt{s\_pose\_shift\_cb}, com acumulação atômica em \texttt{state\_estimator\_apply\_pose\_offset}
+para transladar tanto $\stateEKF_0 = x$ quanto todo o \textit{ring buffer}
+espacial (\texttt{s\_spatial.bins}). Adicionalmente, mensagens \texttt{CELL\_EVENT}
+ou \texttt{ROBOT\_POSE} com carimbo temporal $t_{\mathrm{msg}} \le
+t_{\mathrm{resolve}}$ ainda situadas em $x_{\mathrm{cel}} = 0$ são remapeadas
+determinísticamente para $x_{\mathrm{cel}} = N-1$ em \texttt{prv\_task\_mapper}.
+
+\textbf{Parte 3 (Invariância do subconjunto central $2\times 2$).} Para $N$ par,
+as coordenadas das quatro células centrais dependem exclusivamente de $N$:
+\[
+  C_N = \left\{ \left(\frac{N}{2} - 1,\, \frac{N}{2} - 1\right),\;
+                \left(\frac{N}{2},\, \frac{N}{2} - 1\right),\;
+                \left(\frac{N}{2} - 1,\, \frac{N}{2}\right),\;
+                \left(\frac{N}{2},\, \frac{N}{2}\right) \right\}.
+\]
+Por serem invariantes sob translação de coordenadas de largada em
+\texttt{prv\_recompute\_start\_and\_goals} — e igualmente invariantes sob
+reflexão horizontal $(x,y) \mapsto (N-1-x, y)$, pois $(N-1) - (N/2-1) = N/2$ —,
+o conjunto $C_N$ não sofre nenhuma alteração de índices ou coordenadas físicas.
+O caso ímpar análogo preserva a célula única $((N-1)/2,\, (N-1)/2)$.
+
+\textbf{Parte 4 (Especificação exata da quina oposta).} No modo
+\texttt{GOAL\_MODE\_OPPOSITE\_CORNER}, a meta localiza-se no vértice
+diagonalmente oposto à largada $(x_{\mathrm{start}}, 0)$, dado por
+$(x_{\mathrm{goal}}, y_{\mathrm{goal}}) = (N - 1 - x_{\mathrm{start}},\, N - 1)$.
+A substituição $x_{\mathrm{start}} = 0$ (\texttt{HANDEDNESS\_RIGHT}) fornece
+$(N-1,\, N-1)$; a substituição $x_{\mathrm{start}} = N - 1$ (\texttt{HANDEDNESS\_LEFT})
+fornece $(0,\, N-1)$.
+\end{demonstracao}
+
+A \figref{quiralidade_mapa} sintetiza visualmente o estado provisório de borda
+Oeste aberta e as duas ramificações topológicas após a primeira abertura
+lateral confirmada.
+
+\begin{figure}[htbp]
+  \centering
+  \input{figuras/fig_quiralidade_mapa}
+  \caption{Resolução unívoca de quiralidade topológica em grade $N\times N$
+  (\texttt{maze\_map\_resolve\_handedness}): (a) estado provisório com borda
+  Oeste flexível durante a subida inicial; (b) confirmação de
+  \texttt{HANDEDNESS\_RIGHT} com $\Delta x = \SI{0}{\milli\metre}$ e quina
+  $(N-1, N-1)$; (c) confirmação de \texttt{HANDEDNESS\_LEFT} mediante
+  translação atômica da coluna $x=0$ para $x=N-1$, quina $(0, N-1)$ e
+  preservação invariante do centro $2\times 2$.}
+  \label{fig:quiralidade_mapa}
+  \fonte{Elaboração própria (2026), com base em \texttt{maze\_map.c}.}
+\end{figure}
+
+% ==============================================================================
+\section{Mapeamento Geométrico Real Tolerante a Desvios Construtivos}
+\label{sec:cap06_geometria_adaptativa}
+% ==============================================================================
+
+Embora as dimensões nominais de fabricação fixem o passo em $\cellStep =
+\SI{180,0}{\milli\metre}$ e o vão livre interno em $\freeGap^{\mathrm{nom}} =
+\cellStep - e_{\mathrm{par}} = \SI{165,0}{\milli\metre}$, labirintos reais
+montados por encaixe modular exibem empenamentos, folgas de junta e
+deslocamentos locais de parede. Considerando a especificação atual de tolerância
+construtiva por parede $\Delta_{\mathrm{tol}} = \pm\SI{5,0}{\milli\metre}$
+(\texttt{MAZE\_CONSTRUCT\_TOL\_MM}, o que gera vão livre físico entre faces
+opostas na faixa de $\SI{155,0}{\milli\metre}$ a $\SI{175,0}{\milli\metre}$),
+cada célula armazena e regula sua geometria estimada individualmente por
+filtragem por média móvel exponencial (EMA) em \texttt{maze\_map\_update\_geometry}.
+
+% ------------------------------------------------------------------------------
+\subsection{Filtragem Exponencial EMA das Dimensões e Centros Reais}
+\label{subsec:cap06_ema_geometria}
+% ------------------------------------------------------------------------------
+
+Cada variável geométrica $q \in \{W_x,\, L_y,\, g_x,\, g_y,\, c_x,\, c_y\}$ de
+uma célula $(x,y)$ é inicializada com seu valor nominal ($W_x = L_y =
+\SI{180,0}{\milli\metre}$, $g_x = g_y = \SI{165,0}{\milli\metre}$,
+$c_x^{\mathrm{nom}} = (x + 0{,}5)\cellStep$, $c_y^{\mathrm{nom}} = (y +
+0{,}5)\cellStep$) e atualizada por observações saturadas na banda regulada pelo
+parâmetro \texttt{MAZE\_CONSTRUCT\_TOL\_MM} ($\pm\SI{5,0}{\milli\metre}$):
+\begin{equation}
+  \label{eq:cap06_limites_geom}
+  W_x^{\mathrm{meas}}, L_y^{\mathrm{meas}} \in [\num{175,0};\, \num{185,0}]\,\si{\milli\metre},
+  \qquad
+  g_x^{\mathrm{meas}}, g_y^{\mathrm{meas}} \in [\num{160,0};\, \num{170,0}]\,\si{\milli\metre}.
+\end{equation}
+
+Se ambas as paredes opostas de um mesmo eixo são confirmadas e observadas por
+um canal IR — por exemplo, $\mathrm{W}$ e $\mathrm{E}$ no eixo $X$ com
+coordenadas globais estimadas das faces internas $x_{\mathrm{W}}$ e
+$x_{\mathrm{E}}$ —, obtêm-se diretamente o vão livre e o centro medidos:
+\begin{equation}
+  \label{eq:cap06_geom_bilateral}
+  g_x^{\mathrm{meas}} = \sat{x_{\mathrm{E}} - x_{\mathrm{W}}}{\num{160,0}}{\num{170,0}},
+  \qquad
+  c_x^{\mathrm{meas}} = \sat{\frac{x_{\mathrm{W}} + x_{\mathrm{E}}}{2}}
+    {c_x^{\mathrm{nom}} - \num{5,0}}{c_x^{\mathrm{nom}} + \num{5,0}}.
+\end{equation}
+Caso nenhuma medida direta de passo longitudinal por borda espacial
+(\texttt{has\_step\_x}) esteja disponível, o passo efetivo é inferido pela
+soma do vão livre filtrado com a espessura nominal da parede: $W_x = \sat{g_x +
+\num{15,0}}{\num{175,0}}{\num{185,0}}\,\si{\milli\metre}$. Caso apenas uma das
+faces opostas seja observada (por exemplo, somente $\mathrm{W}$ ou somente
+$\mathrm{E}$), a rotina estima o desvio unilateral da parede em relação à
+meia-largura nominal $\frac{1}{2}\freeGap^{\mathrm{nom}} = \SI{82,5}{\milli\metre}$:
+\begin{equation}
+  \label{eq:cap06_geom_unilateral}
+  \begin{aligned}
+    \delta_{\mathrm{W}} &= \sat{x_{\mathrm{W}} - (c_x^{\mathrm{nom}} - \num{82,5})}{-\num{5,0}}{+\num{5,0}}, \\
+    g_x^{\mathrm{est}} &= \sat{\freeGap^{\mathrm{nom}} - \delta_{\mathrm{W}}}{\num{160,0}}{\num{170,0}},
+    \qquad
+    c_x^{\mathrm{est}} = c_x^{\mathrm{nom}} + \frac{\delta_{\mathrm{W}}}{2},
+  \end{aligned}
+\end{equation}
+e analogamente para a face $\mathrm{E}$ com $\delta_{\mathrm{E}} = \sat{x_{\mathrm{E}} -
+(c_x^{\mathrm{nom}} + \num{82,5})}{-\num{5,0}}{+\num{5,0}}$, $g_x^{\mathrm{est}} =
+\sat{\freeGap^{\mathrm{nom}} + \delta_{\mathrm{E}}}{\num{160,0}}{\num{170,0}}$ e
+$c_x^{\mathrm{est}} = c_x^{\mathrm{nom}} + \frac{1}{2}\delta_{\mathrm{E}}$. O
+fator $\frac{1}{2}$ em $c_x^{\mathrm{est}}$ decorre diretamente da média entre
+a face medida deslocada de $\delta$ e a face oposta assumida em sua posição
+nominal. Equações inteiramente análogas aplicam-se ao eixo $Y$ sobre as faces
+$\mathrm{S}$ e $\mathrm{N}$.
+
+A consolidação temporal de cada grandeza métrica $q \in \{W_x, L_y, g_x, g_y,
+c_x, c_y, d_{\mathrm{ref,L}}, d_{\mathrm{ref,R}}\}$ obedece ao filtro IIR
+exponencial (EMA) de primeira ordem com coeficiente $\alpha_{\mathrm{EMA}} =
+\num{0,35}$ (\texttt{MAPPER\_GEOM\_EMA\_ALPHA}):
+\begin{equation}
+  \label{eq:cap06_ema_filtro}
+  \hat{q}_k = \hat{q}_{k-1} + \alpha_{\mathrm{EMA}}\left(q_k^{\mathrm{meas}} - \hat{q}_{k-1}\right)
+  = (1 - \alpha_{\mathrm{EMA}})\,\hat{q}_{k-1} + \alpha_{\mathrm{EMA}}\,q_k^{\mathrm{meas}}.
+\end{equation}
+Pela transformada-$Z$ de \eqref{eq:cap06_ema_filtro}, obtém-se a função de
+transferência discreta:
+\begin{equation}
+  \label{eq:cap06_ema_z}
+  H_{\mathrm{EMA}}(z) = \frac{\alpha_{\mathrm{EMA}}\,z}{z - (1 - \alpha_{\mathrm{EMA}})}
+  = \frac{\num{0,35}\,z}{z - \num{0,65}}.
+\end{equation}
+Como o polo único reside estritamente no interior do círculo unitário ($z_p =
+\num{0,65} < 1$) e $H_{\mathrm{EMA}}(1) = \frac{\num{0,35}}{1 - \num{0,65}} = 1$,
+o filtro é estritamente estável no sentido BIBO, apresenta ganho estático unitário
+sem viés em regime permanente e atenua ruído de medição com constante de tempo
+discreta $\tau_{\mathrm{EMA}} = -1/\ln(\num{0,65}) \approx \num{2,32}$
+amostras (resposta acima de \SI{95}{\percent} do degrau após $7$ atualizações,
+visto que $\num{0,65}^7 \approx \num{0,049}$).
+
+% ------------------------------------------------------------------------------
+\subsection{Detecção de Anomalias Dimensionais e Teto de Velocidade Segura}
+\label{subsec:cap06_anomalia_velocidade}
+% ------------------------------------------------------------------------------
+
+Após cada atualização geométrica em \texttt{maze\_map\_update\_geometry}, a
+função auxiliar \texttt{prv\_update\_cell\_dynamic\_limits} calcula o desvio
+máximo absoluto em relação à geometria nominal da célula $(x,y)$:
+\begin{equation}
+  \label{eq:cap06_max_dev}
+  \begin{aligned}
+    \Delta_{\max}(x,y) = \max\Bigl(
+      &\absval{W_x - \cellStep},\;
+       \absval{L_y - \cellStep},\;
+       \absval{g_x - \freeGap^{\mathrm{nom}}}, \\
+      &\absval{g_y - \freeGap^{\mathrm{nom}}},\;
+       \absval{c_x - c_x^{\mathrm{nom}}},\;
+       \absval{c_y - c_y^{\mathrm{nom}}}
+    \Bigr).
+  \end{aligned}
+\end{equation}
+Observação: na expressão \eqref{eq:cap06_max_dev}, todas as diferenças são
+avaliadas em milímetros. Sempre que $\Delta_{\max}(x,y) > \SI{5,0}{\milli\metre}$
+(\texttt{MAZE\_DIM\_ANOMALY\_THRESH\_MM}), o firmware aciona o bit semântico
+\texttt{CELL\_FLAG\_DIM\_ANOMALY} em \texttt{cell->flags}; caso contrário, o
+bit é limpo se atualizações subsequentes convergirem para a faixa nominal.
+
+Para proteger o chassi de largura real pelas faces externas dos pneus
+$W_{\mathrm{rob}} = \SI{136,2}{\milli\metre}$ (\texttt{ROBOT\_WIDTH\_MM}) contra
+contatos em trechos estreitados ou desalinhados, o teto local
+\texttt{max\_safe\_v\_mm\_s} combina dois fatores atenuadores: um baseado na
+folga lateral útil restante $g_{\min} - W_{\mathrm{rob}}$, onde
+$g_{\min} = \min(g_x, g_y)$, e outro proporcional à severidade de anomalia
+acima de \SI{5,0}{\milli\metre}. Com folga total nominal $\delta_{\mathrm{nom}} =
+\max(\SI{1,0}{\milli\metre},\, \freeGap^{\mathrm{nom}} - W_{\mathrm{rob}}) =
+\SI{28,8}{\milli\metre}$ ($\SI{14,4}{\milli\metre}$ por lado) e folga medida
+$\delta_{\mathrm{atual}} = \max(\SI{2,0}{\milli\metre},\, g_{\min} - W_{\mathrm{rob}})$,
+definem-se:
+\begin{align}
+  \label{eq:cap06_gap_scale}
+  s_{\mathrm{gap}} &= \sat{\frac{\delta_{\mathrm{atual}}}{\delta_{\mathrm{nom}}}}{\num{0,35}}{\num{1,00}}, \\
+  \label{eq:cap06_dev_scale}
+  s_{\mathrm{dev}} &=
+  \begin{cases}
+    \num{1,00}, & \text{se } \Delta_{\max} \le \SI{5,0}{\milli\metre}, \\[4pt]
+    \num{1,00} - \num{0,35}\,\sat{\dfrac{\Delta_{\max} - \SI{5,0}{\milli\metre}}{\SI{5,0}{\milli\metre}}}{\num{0,00}}{\num{1,00}}, & \text{se } \Delta_{\max} > \SI{5,0}{\milli\metre},
+  \end{cases} \\
+  \label{eq:cap06_vsafe}
+  v_{\mathrm{seguro}}(x,y) &= \sat{v_{\max}^{\mathrm{fast}} \cdot \min\!\bigl(s_{\mathrm{gap}},\, s_{\mathrm{dev}}\bigr)}{v_{\mathrm{curva}}^{\mathrm{expl}}}{v_{\max}^{\mathrm{fast}}},
+\end{align}
+em que $v_{\max}^{\mathrm{fast}} = \SI{440,0}{\milli\metre\per\second}$
+(\texttt{FAST\_V\_MAX\_MM\_S}, caixa N20 $\num{100}{:}1$ / $\SI{150}{RPM}$) e
+$v_{\mathrm{curva}}^{\mathrm{expl}} = \SI{140,0}{\milli\metre\per\second}$
+(\texttt{EXPLORE\_V\_TURN\_MM\_S}). A \tabref{cap06_limites_velocidade} ilustra a
+resposta quantitativa das expressões \eqref{eq:cap06_gap_scale}--\eqref{eq:cap06_vsafe}
+em quatro cenários construtivos representativos e evidencia como a regra reduz a
+velocidade mesmo quando uma célula preserva o vão nominal de \SI{165,0}{\milli\metre},
+porém exibe deslocamento lateral do seu centro real.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Modulação do teto local de velocidade segura \texttt{max\_safe\_v\_mm\_s} sob tolerância construtiva de $\pm\SI{5}{\milli\metre}$}
+  \label{tab:cap06_limites_velocidade}
+  \small
+  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}X c c c c c c}
+    \toprule
+    \textbf{Cenário construtivo da célula} & $g_{\min}$ (\si{\milli\metre}) & $\Delta_{\max}$ (\si{\milli\metre}) & \texttt{DIM\_ANOMALY} & $s_{\mathrm{gap}}$ & $s_{\mathrm{dev}}$ & $v_{\mathrm{seguro}}$ (\si{\milli\metre\per\second}) \\
+    \midrule
+    Nominal X~TUR exato & \num{165,0} & \num{0,0} & Não & \num{1,000} & \num{1,000} & \num{440,0} \\
+    Limiar de tolerância ($-\SI{5,0}{\milli\metre}$) & \num{160,0} & \num{5,0} & Não & \num{0,826} & \num{1,000} & \num{363,6} \\
+    Paredes deslocadas com vão preservado & \num{165,0} & \num{7,5} & Sim & \num{1,000} & \num{0,825} & \num{363,0} \\
+    Estreitamento bilateral ($-\SI{10,0}{\milli\metre}$) & \num{155,0} & \num{10,0} & Sim & \num{0,653} & \num{0,650} & \num{286,0} \\
+    \bottomrule
+  \end{tabularx}
+  \fonte{Elaboração própria (2026), calculado segundo \texttt{prv\_update\_cell\_dynamic\_limits} em \texttt{maze\_map.c} ($W_{\mathrm{rob}}=\SI{136,2}{\milli\metre}$).}
+\end{table}
+
+Os valores atualizados de $c_x$, $c_y$, $W_x$, $L_y$, $g_x$, $g_y$ e
+$v_{\mathrm{seguro}}$ alimentam diretamente o solucionador de caminhos mínimos
+no espaço de estados (\capref{grafos_planejamento}) e o compilador de
+trajetórias ortogonais com pivôs estritos de \SI{90}{\deg} (\capref{trajetorias}),
+para fechar o ciclo entre percepção métrica e execução dinâmica segura.

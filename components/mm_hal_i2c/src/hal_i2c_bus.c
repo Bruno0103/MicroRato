@@ -4,12 +4,13 @@
  *
  * @details
  * Arquitetura anti-travamento e zero alocação dinâmica em runtime:
- * - `I2C_NUM_0` (GPIO21/22 @ 400 kHz, glitch filter = 7 ciclos APB, pull-ups internos off):
+ * - `I2C_NUM_0` (GPIO21/22 @ 400 kHz, glitch filter = 7 ciclos APB, pull-ups internos ativos):
  *   atende LSM6DS3 (400 Hz) e APDS-9960 frontal (200 Hz).
- * - `I2C_NUM_1` (SCL = GPIO23, SDA_LEFT = GPIO5, SDA_RIGHT = GPIO15 @ 400 kHz):
+ * - `I2C_NUM_1` (SCL = GPIO23, SDA_LEFT = GPIO5, SDA_RIGHT = GPIO15 @ 400 kHz, pull-ups internos ativos):
  *   resolve o conflito de endereço fixo `0x39` dos dois APDS-9960 laterais chaveando
  *   apenas os sinais de saída/entrada da GPIO Matrix (`I2CEXT1_SDA_OUT_IDX` e
- *   `I2CEXT1_SDA_IN_IDX`), mantendo o pino inativo em dreno-aberto HIGH (`SIG_GPIO_OUT_IDX`).
+ *   `I2CEXT1_SDA_IN_IDX`), mantendo o pino inativo em dreno-aberto HIGH (`SIG_GPIO_OUT_IDX`)
+ *   e invalidando explicitamente o estado do mux após qualquer falha I2C.
  */
 
 #include "hal_i2c_bus.h"
@@ -71,9 +72,10 @@ static inline gpio_num_t prv_channel_to_gpio(hal_i2c1_channel_t ch)
  *
  * @details
  * Desconecta o pino do sinal periférico I2C (`SIG_GPIO_OUT_IDX`), força o registro
- * de saída GPIO para `1` em dreno-aberto (permitindo que o pull-up externo mantenha
- * o barramento em nível ocioso HIGH sem disputa de barramento) e mantém o buffer de
- * entrada ativo para inspeção de nível na recuperação.
+ * de saída GPIO para `1` em dreno-aberto, mantém o pull-up interno habilitado como
+ * reforço paralelo ao pull-up externo (evitando flutuação ou subida lenta durante o
+ * chaveamento da GPIO Matrix) e conserva o buffer de entrada ativo para diagnóstico
+ * e recuperação de travamento.
  */
 static void prv_set_sda_gpio_idle_od(gpio_num_t pin)
 {
@@ -82,8 +84,31 @@ static void prv_set_sda_gpio_idle_od(gpio_num_t pin)
     (void)gpio_od_enable(pin);
     (void)gpio_output_enable(pin);
     (void)gpio_input_enable(pin);
-    (void)gpio_pullup_dis(pin);
+    (void)gpio_pullup_en(pin);
     (void)gpio_pulldown_dis(pin);
+}
+
+/**
+ * @brief Coloca ambos os pinos SDA do I2C1 em repouso seguro e invalida o cache do mux.
+ *
+ * @pre `s_i2c1_mutex` DEVE estar adquirido pelo chamador.
+ *
+ * @details
+ * No ESP-IDF v6.1 (`i2c_master.c`), após erro ou timeout de transação o driver executa
+ * `s_i2c_hw_fsm_reset(..., true)` -> `i2c_common_set_pins()`, o que reconecta
+ * silenciosamente o `sda_io_num` base configurado em `bus1_cfg` (`GPIO5` / LEFT) ao
+ * periférico `I2C_NUM_1` sem que o cache `s_active_sda` da HAL saiba. Sem esta
+ * invalidação explícita, se o erro tivesse ocorrido no canal direito (`GPIO15`),
+ * `s_active_sda` permaneceria como `GPIO15` e a próxima chamada a
+ * `hal_i2c1_select_sda_locked(HAL_I2C1_CH_RIGHT)` retornaria cedo deixando o barramento
+ * apontado para o sensor errado ou em estado corrompido.
+ */
+static void prv_i2c1_invalidate_mux_locked(void)
+{
+    prv_set_sda_gpio_idle_od(PIN_I2C1_SDA_LEFT);
+    prv_set_sda_gpio_idle_od(PIN_I2C1_SDA_RIGHT);
+    esp_rom_gpio_connect_in_signal(GPIO_MATRIX_CONST_ONE_INPUT, I2CEXT1_SDA_IN_IDX, false);
+    s_active_sda = GPIO_NUM_NC;
 }
 
 /**
@@ -93,13 +118,15 @@ static void prv_set_sda_gpio_idle_od(gpio_num_t pin)
  *
  * @details
  * Sequência determinística sem alocação de memória:
- * 1. Se `s_active_sda == target`, retorna imediatamente sem atraso extra.
- * 2. Desconecta o pino anterior `prev` (se válido), elevando-o para `1` e devolvendo
- *    seu controle de saída para `SIG_GPIO_OUT_IDX` em modo dreno-aberto.
- * 3. Conecta `target` aos sinais de saída e entrada `I2CEXT1_SDA_OUT_IDX` e
- *    `I2CEXT1_SDA_IN_IDX` na GPIO Matrix do ESP32.
- * 4. Aguarda `5 us` (`esp_rom_delay_us(5)`) para estabilização elétrica da linha
- *    SDA pelo resistor de pull-up externo e filtragem de glitch de 7 ciclos.
+ * 1. Se `s_active_sda == target`, retorna imediatamente sem atraso extra (seguro porque
+ *    toda falha I2C invalida `s_active_sda = GPIO_NUM_NC`).
+ * 2. Desconecta sempre de forma explícita o pino SDA oposto (`other`), elevando-o para
+ *    `1` em modo dreno-aberto com `SIG_GPIO_OUT_IDX` (nunca assumindo que `GPIO5` não
+ *    tenha sido reconectado por um reset interno do IDF).
+ * 3. Garante dreno-aberto, pull-up interno e buffer de entrada no pino `target` e conecta
+ *    `I2CEXT1_SDA_OUT_IDX` e `I2CEXT1_SDA_IN_IDX` na GPIO Matrix do ESP32.
+ * 4. Aguarda `10 us` (`esp_rom_delay_us(10)`) para estabilização elétrica da linha SDA
+ *    acima da janela de filtragem de glitch de 7 ciclos APB.
  */
 static esp_err_t hal_i2c1_select_sda_locked(hal_i2c1_channel_t ch)
 {
@@ -112,24 +139,21 @@ static esp_err_t hal_i2c1_select_sda_locked(hal_i2c1_channel_t ch)
         return ESP_OK;
     }
 
-    if (s_active_sda != GPIO_NUM_NC) {
-        const gpio_num_t prev = s_active_sda;
-        (void)gpio_set_level(prev, 1);
-        esp_rom_gpio_connect_out_signal(prev, SIG_GPIO_OUT_IDX, false, false);
-        (void)gpio_od_enable(prev);
-        (void)gpio_output_enable(prev);
-        (void)gpio_input_enable(prev);
-    }
+    /* Desconecta sempre o pino SDA oposto para evitar colisão após eventual i2c_common_set_pins(). */
+    const gpio_num_t other = (target == PIN_I2C1_SDA_LEFT) ? PIN_I2C1_SDA_RIGHT : PIN_I2C1_SDA_LEFT;
+    prv_set_sda_gpio_idle_od(other);
 
-    /* Garante configuração elétrica open-drain no pino destino antes do roteamento I2C. */
+    /* Garante configuração elétrica open-drain + pull-up interno no pino destino antes do roteamento I2C. */
     (void)gpio_set_level(target, 1);
     (void)gpio_od_enable(target);
     (void)gpio_output_enable(target);
     (void)gpio_input_enable(target);
+    (void)gpio_pullup_en(target);
+    (void)gpio_pulldown_dis(target);
 
     esp_rom_gpio_connect_out_signal(target, I2CEXT1_SDA_OUT_IDX, false, false);
     esp_rom_gpio_connect_in_signal(target, I2CEXT1_SDA_IN_IDX, false);
-    esp_rom_delay_us(5);
+    esp_rom_delay_us(10);
 
     s_active_sda = target;
     return ESP_OK;
@@ -224,7 +248,9 @@ esp_err_t hal_i2c_bus_init(void)
         goto fail;
     }
 
-    /* 1. Configuração do barramento I2C_NUM_0 (LSM6DS3 + APDS-9960 frontal @ 400 kHz). */
+    /* 1. Configuração do barramento I2C_NUM_0 (LSM6DS3 + APDS-9960 frontal @ 400 kHz).
+     *    Habilita pull-up interno como reforço paralelo aos resistores externos do módulo
+     *    (compatível com o comportamento do Wire/Arduino usado no diagnóstico). */
     const i2c_master_bus_config_t bus0_cfg = {
         .i2c_port = I2C_NUM_0,
         .sda_io_num = PIN_I2C0_SDA,
@@ -234,7 +260,7 @@ esp_err_t hal_i2c_bus_init(void)
         .intr_priority = 0,
         .trans_queue_depth = 0, /* Modo puramente síncrono */
         .flags = {
-            .enable_internal_pullup = false,
+            .enable_internal_pullup = true,
             .allow_pd = false,
         },
     };
@@ -244,14 +270,18 @@ esp_err_t hal_i2c_bus_init(void)
                  PIN_I2C0_SDA, PIN_I2C0_SCL, esp_err_to_name(ret));
         goto fail;
     }
+    ESP_LOGI(TAG, "I2C0 niveis iniciais: SDA(GPIO%d)=%d, SCL(GPIO%d)=%d",
+             PIN_I2C0_SDA, gpio_get_level(PIN_I2C0_SDA),
+             PIN_I2C0_SCL, gpio_get_level(PIN_I2C0_SCL));
 
     /* 2. Pré-configuração elétrica dos dois pinos SDA do I2C1 (GPIO5 e GPIO15).
-     *    Os módulos APDS-9960 laterais possuem pull-ups externos; os resistores
-     *    internos ficam desabilitados e ambos os pinos permanecem em nível alto OD. */
+     *    Os módulos APDS-9960 laterais possuem pull-ups externos; além disso,
+     *    os pull-ups internos são habilitados como reforço paralelo seguro para
+     *    impedir flutuação durante o chaveamento dinâmico via GPIO Matrix. */
     const gpio_config_t sda_mux_gpio_cfg = {
         .pin_bit_mask = (1ULL << PIN_I2C1_SDA_LEFT) | (1ULL << PIN_I2C1_SDA_RIGHT),
         .mode = GPIO_MODE_INPUT_OUTPUT_OD,
-        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_up_en = GPIO_PULLUP_ENABLE,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
         .intr_type = GPIO_INTR_DISABLE,
     };
@@ -273,7 +303,7 @@ esp_err_t hal_i2c_bus_init(void)
         .intr_priority = 0,
         .trans_queue_depth = 0,
         .flags = {
-            .enable_internal_pullup = false,
+            .enable_internal_pullup = true,
             .allow_pd = false,
         },
     };
@@ -285,10 +315,11 @@ esp_err_t hal_i2c_bus_init(void)
     }
 
     /* Deixa ambos os pinos SDA do mux desconectados em repouso até a 1a seleção. */
-    prv_set_sda_gpio_idle_od(PIN_I2C1_SDA_LEFT);
-    prv_set_sda_gpio_idle_od(PIN_I2C1_SDA_RIGHT);
-    esp_rom_gpio_connect_in_signal(GPIO_MATRIX_CONST_ONE_INPUT, I2CEXT1_SDA_IN_IDX, false);
-    s_active_sda = GPIO_NUM_NC;
+    prv_i2c1_invalidate_mux_locked();
+    ESP_LOGI(TAG, "I2C1 niveis iniciais: SCL(GPIO%d)=%d, SDA_L(GPIO%d)=%d, SDA_R(GPIO%d)=%d",
+             PIN_I2C1_SCL, gpio_get_level(PIN_I2C1_SCL),
+             PIN_I2C1_SDA_LEFT, gpio_get_level(PIN_I2C1_SDA_LEFT),
+             PIN_I2C1_SDA_RIGHT, gpio_get_level(PIN_I2C1_SDA_RIGHT));
 
     portENTER_CRITICAL(&s_init_mux);
     s_init_state = 2;
@@ -328,11 +359,13 @@ esp_err_t hal_i2c0_add_device(uint16_t addr_7bit, uint32_t scl_hz, i2c_master_de
         return ret;
     }
 
+    /* Timeout SCL de 10 ms (abaixo do teto de ~13,1 ms do contador de 20 bits do ESP32 @ 80 MHz)
+     * para tolerar clock stretching sem disparar falso I2C hardware timeout. */
     const i2c_device_config_t dev_cfg = {
         .dev_addr_length = I2C_ADDR_BIT_LEN_7,
         .device_address = addr_7bit,
         .scl_speed_hz = scl_hz,
-        .scl_wait_us = 0,
+        .scl_wait_us = 10000,
         .flags = {
             .disable_ack_check = false,
         },
@@ -354,11 +387,13 @@ esp_err_t hal_i2c1_add_device(hal_i2c1_channel_t ch, uint16_t addr_7bit, uint32_
         return ret;
     }
 
+    /* Timeout SCL de 10 ms (abaixo do teto de ~13,1 ms do contador de 20 bits do ESP32 @ 80 MHz)
+     * para tolerar clock stretching sem disparar falso I2C hardware timeout. */
     const i2c_device_config_t dev_cfg = {
         .dev_addr_length = I2C_ADDR_BIT_LEN_7,
         .device_address = addr_7bit,
         .scl_speed_hz = scl_hz,
-        .scl_wait_us = 0,
+        .scl_wait_us = 10000,
         .flags = {
             .disable_ack_check = false,
         },
@@ -398,6 +433,10 @@ esp_err_t hal_i2c1_probe(hal_i2c1_channel_t ch, uint16_t addr_7bit, int timeout_
     ret = hal_i2c1_select_sda_locked(ch);
     if (ret == ESP_OK) {
         ret = i2c_master_probe(s_i2c1_bus, addr_7bit, timeout_ms);
+        if (ret != ESP_OK) {
+            /* Em erro, i2c_master_probe pode resetar a FSM e religar GPIO5 via i2c_common_set_pins(). */
+            prv_i2c1_invalidate_mux_locked();
+        }
     }
     (void)xSemaphoreGive(s_i2c1_mutex);
     return ret;
@@ -451,6 +490,21 @@ esp_err_t hal_i2c0_read_regs(i2c_master_dev_handle_t dev, uint8_t reg, uint8_t *
     return ret;
 }
 
+esp_err_t hal_i2c0_read_raw(i2c_master_dev_handle_t dev, uint8_t *buf, size_t len, int timeout_ms)
+{
+    ESP_RETURN_ON_FALSE((dev != NULL) && (buf != NULL) && (len > 0U),
+                        ESP_ERR_INVALID_ARG, TAG, "argumentos invalidos");
+
+    esp_err_t ret = prv_lock_bus(s_i2c0_mutex, timeout_ms);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+
+    ret = i2c_master_receive(dev, buf, len, timeout_ms);
+    (void)xSemaphoreGive(s_i2c0_mutex);
+    return ret;
+}
+
 esp_err_t hal_i2c0_burst_read(i2c_master_dev_handle_t dev, uint8_t start_reg, uint8_t *buf, size_t len, int timeout_ms)
 {
     return hal_i2c0_read_regs(dev, start_reg, buf, len, timeout_ms);
@@ -473,6 +527,10 @@ esp_err_t hal_i2c1_write_reg(const hal_i2c1_dev_t *dev, uint8_t reg, uint8_t val
     if (ret == ESP_OK) {
         const uint8_t tx[2] = { reg, val };
         ret = i2c_master_transmit(dev->dev, tx, sizeof(tx), timeout_ms);
+        if (ret != ESP_OK) {
+            /* Invalida o mux pois o reset interno do IDF reconecta GPIO5 via i2c_common_set_pins(). */
+            prv_i2c1_invalidate_mux_locked();
+        }
     }
     (void)xSemaphoreGive(s_i2c1_mutex);
     return ret;
@@ -490,6 +548,9 @@ esp_err_t hal_i2c1_write_cmd(const hal_i2c1_dev_t *dev, uint8_t cmd, int timeout
     ret = hal_i2c1_select_sda_locked(dev->channel);
     if (ret == ESP_OK) {
         ret = i2c_master_transmit(dev->dev, &cmd, 1U, timeout_ms);
+        if (ret != ESP_OK) {
+            prv_i2c1_invalidate_mux_locked();
+        }
     }
     (void)xSemaphoreGive(s_i2c1_mutex);
     return ret;
@@ -508,6 +569,9 @@ esp_err_t hal_i2c1_read_regs(const hal_i2c1_dev_t *dev, uint8_t reg, uint8_t *bu
     ret = hal_i2c1_select_sda_locked(dev->channel);
     if (ret == ESP_OK) {
         ret = i2c_master_transmit_receive(dev->dev, &reg, 1U, buf, len, timeout_ms);
+        if (ret != ESP_OK) {
+            prv_i2c1_invalidate_mux_locked();
+        }
     }
     (void)xSemaphoreGive(s_i2c1_mutex);
     return ret;
@@ -566,10 +630,7 @@ esp_err_t hal_i2c1_recover_bus(void)
 
     /* 4. Restaura ambos GPIO5 e GPIO15 ao estado ocioso dreno-aberto HIGH e invalida
      *    obrigatoriamente s_active_sda para garantir reconexão explícita na próxima leitura. */
-    prv_set_sda_gpio_idle_od(PIN_I2C1_SDA_LEFT);
-    prv_set_sda_gpio_idle_od(PIN_I2C1_SDA_RIGHT);
-    esp_rom_gpio_connect_in_signal(GPIO_MATRIX_CONST_ONE_INPUT, I2CEXT1_SDA_IN_IDX, false);
-    s_active_sda = GPIO_NUM_NC;
+    prv_i2c1_invalidate_mux_locked();
 
     (void)xSemaphoreGive(s_i2c1_mutex);
     return ret;

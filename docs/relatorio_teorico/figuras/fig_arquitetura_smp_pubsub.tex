@@ -1,0 +1,217 @@
+% ==============================================================================
+% fig_arquitetura_smp_pubsub.tex — Arquitetura FreeRTOS SMP, Pub/Sub e I2C1 SDA-Mux
+% ==============================================================================
+% Projeto   : Micromouse MicroRato — X Torneio Universitário de Robótica (X TUR)
+% Capítulo  : Capítulo 9 (cap09_tempo_real_smp_i2c.tex)
+% Restrição : Apenas ambiente tikzpicture puro (sem figure).
+% Descrição : Diagrama sistêmico de tempo real evidenciando a partição dual-core
+%             (Core 1 determinístico vs. Core 0 supervisão/navegação), o barramento
+%             estático zero-allocation mm_topic_bus em DRAM BSS, a alocação de
+%             buffers pesados em PSRAM (.ext_ram.bss) e a multiplexação SDA via
+%             GPIO Matrix no controlador I2C_NUM_1.
+% ==============================================================================
+\begin{tikzpicture}[
+  font=\scriptsize,
+  >=Stealth,
+  corebox/.style={
+    draw=mrNavy,
+    line width=0.9pt,
+    rounded corners=3pt,
+    fill=mrBgSoft,
+    inner sep=5pt
+  },
+  task/.style={
+    draw=mrSteel,
+    line width=0.65pt,
+    rounded corners=2pt,
+    fill=white,
+    text width=6.15cm,
+    align=left,
+    inner sep=3.5pt,
+    font=\tiny
+  },
+  topic/.style={
+    draw=mrTeal,
+    line width=0.6pt,
+    rounded corners=2pt,
+    fill=mrTeal!6,
+    align=center,
+    inner sep=4pt,
+    minimum height=1.75cm,
+    font=\tiny
+  },
+  hwbox/.style={
+    draw=mrSlate,
+    line width=0.7pt,
+    rounded corners=2pt,
+    fill=white,
+    align=center,
+    inner sep=4pt,
+    font=\tiny
+  }
+]
+
+  % ==========================================================================
+  % 1. BLOCO ESQUERDO: CORE 1 (APP_CPU) — MALHA CRÍTICA DETERMINÍSTICA
+  % ==========================================================================
+  \node[task] (t1) at (-3.75, 0) {
+    \textbf{\texttt{task\_odom\_pcnt}} \hfill \textcolor{mrNavy}{Prio 10 \textbar{} \SI{1000}{\hertz} (\SI{1}{\milli\second})}\\
+    Leitura PCNT 4$\times$ (\texttt{xTaskDelayUntil}); stack \SI{3584}{\byte} estática
+  };
+  \node[task, below=4pt of t1] (t2) {
+    \textbf{\texttt{task\_motion\_ctrl}} \hfill \textcolor{mrNavy}{Prio 10 \textbar{} \SI{1000}{\hertz} (\SI{1}{\milli\second})}\\
+    Traj.\ ortogonal (pivô \SI{90}{\deg}), Fuzzy-PID, RLS, MCPWM \SI{25}{\kilo\hertz}; \SI{5120}{\byte}
+  };
+  \node[task, below=4pt of t2] (t3) {
+    \textbf{\texttt{task\_i2c0\_imu\_front}} \hfill \textcolor{mrNavy}{Prio 9 \textbar{} \SI{400}{\hertz} / \SI{200}{\hertz}}\\
+    \texttt{esp\_timer} ISR (\SI{2500}{\micro\second}) $\to$ \texttt{ulTaskNotifyTake}; \SI{4096}{\byte} estática
+  };
+  \node[task, below=4pt of t3] (t4) {
+    \textbf{\texttt{task\_state\_est}} \hfill \textcolor{mrNavy}{Prio 9 \textbar{} \SI{1000}{\hertz} (\SI{1}{\milli\second})}\\
+    EKF 6-DOF + ML anti-tremor + espacial $\dsStep=\SI{2}{\milli\metre}$; \SI{6144}{\byte}
+  };
+  \node[task, below=4pt of t4] (t5) {
+    \textbf{\texttt{task\_i2c1\_ir\_sides}} \hfill \textcolor{mrNavy}{Prio 8 \textbar{} \SI{200}{\hertz} (\SI{5}{\milli\second})}\\
+    Leitura alternada APDS-9960 L/R via SDA-Mux; \SI{4096}{\byte} estática
+  };
+
+  \begin{scope}[on background layer]
+    \node[corebox, fit=(t1)(t5),
+          label={[font=\footnotesize\bfseries, text=mrNavy]above:Core 1 (\texttt{APP\_CPU}) — Tempo Real Crítico}] (core1) {};
+  \end{scope}
+
+  % ==========================================================================
+  % 2. BLOCO DIREITO: CORE 0 (PRO_CPU) — SUPERVISÃO, MAPEAMENTO E PLANEJAMENTO
+  % ==========================================================================
+  \node[task] (t6) at (3.75, 0) {
+    \textbf{\texttt{task\_supervisor}} \hfill \textcolor{mrTeal}{Prio 7 \textbar{} \SI{50}{\hertz} (\SI{20}{\milli\second})}\\
+    FSM global, aceno frontal, orçamento \SI{600}{\second}, recuo stall; \SI{4096}{\byte}
+  };
+  \node[task, below=4pt of t6] (t7) {
+    \textbf{\texttt{task\_mapper}} \hfill \textcolor{mrTeal}{Prio 6 \textbar{} \SI{100}{\hertz} (\SI{10}{\milli\second})}\\
+    Log-odds Bayesiano, quiralidade e geometria $\pm\SI{5}{\milli\metre}$; \SI{4096}{\byte}
+  };
+  \node[task, below=4pt of t7] (t8) {
+    \textbf{\texttt{task\_nav\_planner}} \hfill \textcolor{mrTeal}{Prio 5 \textbar{} \SI{50}{\hertz} (\SI{20}{\milli\second})}\\
+    Autocalibração 3D, Flood Fill, A* \num{1024} e streaming; \SI{6144}{\byte}
+  };
+  \node[task, below=4pt of t8] (t9) {
+    \textbf{\texttt{task\_hmi\_led\_btn}} \hfill \textcolor{mrTeal}{Prio 4 \textbar{} \SI{100}{\hertz} (\SI{10}{\milli\second})}\\
+    Botão Key1 (GPIO0) e LED WS2812B via RMT TX; \SI{3584}{\byte}
+  };
+  \node[task, below=4pt of t9] (t10) {
+    \textbf{\texttt{task\_console\_viz}} \hfill \textcolor{mrTeal}{Prio 2 \textbar{} $\le\SI{10}{\hertz}$ (\SI{100}{\milli\second})}\\
+    \texttt{xTaskNotifyWait} + quadro ANSI VT100 em UART0; \SI{4096}{\byte}
+  };
+
+  \begin{scope}[on background layer]
+    \node[corebox, draw=mrTeal, fit=(t6)(t10),
+          label={[font=\footnotesize\bfseries, text=mrTeal]above:Core 0 (\texttt{PRO\_CPU}) — Supervisão e Planejamento}] (core0) {};
+  \end{scope}
+
+  % Coordenada âncora estritamente abaixo de ambos os contêineres dos núcleos
+  \coordinate (cores_mid_bottom) at ($(core1.south)!0.5!(core0.south)$);
+
+  % ==========================================================================
+  % 3. BARRAMENTO ZERO-ALLOCATION mm_topic_bus E MEMÓRIA PSRAM
+  % ==========================================================================
+  \node[topic, text width=4.3cm, anchor=north] (bus_fifo)
+    at ([yshift=-1.20cm] cores_mid_bottom) {
+    \textbf{3 Filas FIFO + Mapa Central BSS}\\
+    \texttt{HMI\_EVENT} (16), \texttt{CELL\_EVENT} (16),\\
+    \texttt{TRAJECTORY\_CMD} (32 $\times$ \texttt{motion\_segment\_t})\\
+    \texttt{s\_central\_maze} ($\sim\SI{15}{\kbyte}$) + \texttt{s\_maze\_mutex}
+  };
+
+  \node[topic, text width=4.45cm, left=0.35cm of bus_fifo.west, anchor=east] (bus_mb) {
+    \textbf{9 \textit{Mailboxes} Estáticos (\texttt{Overwrite/Peek})}\\
+    \texttt{ODOM\_RAW}, \texttt{IMU\_RAW}, \texttt{ROBOT\_POSE}, \texttt{IR\_DIST},\\
+    \texttt{MOTOR\_TELEM}, \texttt{SYSTEM\_STATE}, \texttt{NAV\_STATUS},\\
+    \texttt{MAZE\_SUMMARY}, \texttt{CELL\_TRUTH} (spinlock)
+  };
+
+  \node[topic, draw=mrAmber, fill=mrAmber!8, text width=3.85cm, right=0.35cm of bus_fifo.east, anchor=west] (psram) {
+    \textbf{PSRAM (\texttt{.ext\_ram.bss}: \SI{58928}{\byte})}\\
+    \texttt{mm\_supervisor}: \SI{27672}{\byte}\\
+    \texttt{mm\_maze\_solver}: \SI{23064}{\byte}\\
+    \texttt{mm\_console\_viz}: \SI{8192}{\byte}
+  };
+
+  \node[above=3pt of bus_fifo.north, font=\scriptsize\bfseries, text=mrTeal!85!black] (bustitle)
+    {Barramento Estático \texttt{mm\_topic\_bus} (DRAM BSS: \SI{20290}{\byte}) e Particionamento PSRAM};
+
+  \begin{scope}[on background layer]
+    \node[draw=mrTeal!80!black, line width=0.8pt, rounded corners=3pt, fill=mrBgSoft,
+          inner sep=5pt, fit=(bus_mb)(bus_fifo)(psram)(bustitle)] (busframe) {};
+  \end{scope}
+
+  % Setas limpas conectando os núcleos ao barramento Pub/Sub sem cruzar rótulos
+  \draw[<->, mrNavy, line width=0.75pt]
+    ($(core1.south)+(-0.8,0)$) -- ($(core1.south |- busframe.north)+(-0.8,0)$);
+  \draw[<->, mrTeal, line width=0.75pt]
+    ($(core0.south)+(-1.0,0)$) -- ($(core0.south |- busframe.north)+(-1.0,0)$);
+  \draw[<->, mrAmber!90!black, line width=0.75pt]
+    ($(core0.south)+(1.4,0)$) -- ($(core0.south |- busframe.north)+(1.4,0)$);
+
+  % ==========================================================================
+  % 4. SUBDIAGRAMA INFERIOR: MULTIPLEXAÇÃO SDA VIA GPIO MATRIX EM I2C_NUM_1
+  % ==========================================================================
+  \node[hwbox, draw=mrAmber, fill=mrAmber!8, text width=3.6cm, anchor=north] (gpiomatrix)
+    at ([xshift=-0.25cm, yshift=-0.90cm] busframe.south) {
+    \textbf{GPIO Matrix (ESP32)}\\
+    \texttt{I2CEXT1\_SCL} $\to$ \texttt{GPIO23} (fixo)\\
+    \texttt{I2CEXT1\_SDA\_OUT/IN\_IDX} $\leftrightarrow$ Mux\\
+    Canal inativo $\to$ \texttt{SIG\_GPIO\_OUT\_IDX}\\
+    (Dreno aberto $= 1$, atraso \SI{5}{\micro\second})
+  };
+
+  \node[hwbox, draw=mrNavy, fill=mrBgSoft, text width=3.10cm,
+        left=0.70cm of gpiomatrix.west, anchor=east] (i2c1_ctrl) {
+    \textbf{Controlador \texttt{I2C\_NUM\_1}}\\
+    Modo mestre @ \SI{400}{\kilo\hertz}\\
+    Filtro \textit{glitch}: \num{7} ciclos APB\\
+    \texttt{s\_i2c1\_mutex} + \texttt{s\_active\_sda}
+  };
+
+  \node[hwbox, text width=3.20cm, anchor=south west] (apds_l)
+    at ([xshift=2.40cm, yshift=0.35cm] gpiomatrix.east) {
+    \textbf{\texttt{APDS9960\_LEFT} (\texttt{0x39})}\\
+    \texttt{SDA\_L}: \texttt{GPIO5} + \textit{pull-up} \SI{3,3}{\volt}
+  };
+
+  \node[hwbox, text width=3.20cm, anchor=north west] (apds_r)
+    at ([xshift=2.40cm, yshift=-0.35cm] gpiomatrix.east) {
+    \textbf{\texttt{APDS9960\_RIGHT} (\texttt{0x39})}\\
+    \texttt{SDA\_R}: \texttt{GPIO15} + \textit{pull-up} \SI{3,3}{\volt}
+  };
+
+  % Conexão entre controlador I2C_NUM_1 e GPIO Matrix
+  \draw[->, mrNavy, line width=0.8pt] (i2c1_ctrl.east) -- (gpiomatrix.west);
+
+  % Linha SCL compartilhada (saída superior do GPIO Matrix para ambos os sensores)
+  \draw[mrSteel, line width=0.8pt]
+    ($(gpiomatrix.east)+(0, 0.50)$) -- ++(0.42, 0) |- ($(apds_l.west)+(0, 0.22)$)
+    node[pos=0.78, above=1.5pt, font=\tiny, text=mrSteel] (lbl_scl) {\texttt{SCL (GPIO23)}};
+  \draw[mrSteel, line width=0.8pt]
+    ($(gpiomatrix.east)+(0.42, 0.50)$) |- ($(apds_r.west)+(0, 0.20)$);
+
+  % Linhas SDA multiplexadas com espaçamento folgado para rótulos sem cruzamento com SCL
+  \draw[<->, mrTeal, line width=0.85pt]
+    ($(gpiomatrix.east)+(0, -0.02)$) -- ++(0.95, 0) |- ($(apds_l.west)+(0, -0.20)$)
+    node[pos=0.80, below=1.5pt, fill=white, inner sep=0.8pt, font=\tiny, text=mrTeal] {\texttt{GPIO5} (ativo)};
+  \draw[mrCrimson, dashed, line width=0.75pt]
+    ($(gpiomatrix.east)+(0, -0.45)$) -- ++(0.95, 0) |- ($(apds_r.west)+(0, -0.20)$)
+    node[pos=0.80, below=1.5pt, fill=white, inner sep=0.8pt, font=\tiny, text=mrCrimson] (lbl_g15) {\texttt{GPIO15} (OD HIGH)};
+
+  % Ligação da task I2C1 ao controlador I2C_NUM_1 pela margem esquerda livre
+  \draw[->, mrSlate, densely dashed, line width=0.75pt]
+    (t5.west) -- ([xshift=-0.42cm] core1.west |- t5.west) |- (i2c1_ctrl.west)
+    node[pos=0.25, rotate=90, above=1.5pt, font=\tiny, text=mrSlate] {\texttt{hal\_i2c1\_burst\_read()}};
+
+  \begin{scope}[on background layer]
+    \node[draw=mrSlate, line width=0.75pt, rounded corners=3pt, fill=white,
+          inner sep=7pt, fit=(i2c1_ctrl)(gpiomatrix)(apds_l)(apds_r)(lbl_scl)(lbl_g15),
+          label={[font=\scriptsize\bfseries, text=mrNavy]below:Hardware \texttt{I2C1} SDA-Mux via GPIO Matrix (\texttt{hal\_i2c\_bus.c}): isolação elétrica de \texttt{START} em escravo inativo}] {};
+  \end{scope}
+
+\end{tikzpicture}

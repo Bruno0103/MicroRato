@@ -76,6 +76,31 @@ esp_err_t solver_flood_fill_to_target(const maze_map_t *map,
                                       maze_dir_t *out_next_dir);
 
 /**
+ * @brief Flood Fill multi-semente direcionado à célula ainda não visitada mais próxima.
+ *
+ * @details
+ * Utilizado no modo `GOAL_MODE_AUTO_2X2` após o robô atingir a semente exploratória
+ * sem localizar a sala aberta 2x2: coleta todas as células `(x, y)` com
+ * `visited_count == 0` (e sem `CELL_FLAG_DEAD_END`) como sementes de distância 0 no
+ * Flood Fill otimista e retorna o próximo passo até a fronteira desconhecida mais próxima.
+ *
+ * @param[in]  map          Ponteiro `const` para o mapa.
+ * @param[in]  cur_x        Coordenada X atual.
+ * @param[in]  cur_y        Coordenada Y atual.
+ * @param[in]  cur_dir      Orientação cardeal atual.
+ * @param[out] out_next_x   Próximo índice X escolhido.
+ * @param[out] out_next_y   Próximo índice Y escolhido.
+ * @param[out] out_next_dir Direção cardeal até a próxima célula.
+ * @return `ESP_OK` em sucesso, `ESP_ERR_NOT_FOUND` se todas as células acessíveis já foram
+ *         visitadas ou `ESP_ERR_INVALID_ARG`.
+ */
+esp_err_t solver_flood_fill_nearest_unvisited(const maze_map_t *map,
+                                              uint8_t cur_x, uint8_t cur_y,
+                                              maze_dir_t cur_dir,
+                                              uint8_t *out_next_x, uint8_t *out_next_y,
+                                              maze_dir_t *out_next_dir);
+
+/**
  * @brief Planejador Dijkstra/A* em espaço de estados `(x, y, dir)` (1024 estados)
  *        com custo físico real em milissegundos.
  *

@@ -1,23 +1,19 @@
 /**
  * @file trajectory_planner.h
- * @brief Compilador de trajetórias contínuas (`motion_segment_t`) com clotoide,
- *        diagonais alternadas, limite de raio por folga real e Forward–Backward Pass.
+ * @brief Compilador de trajetórias ortogonais por retas e pivô estrito de 90° no próprio eixo.
  *
  * @details
  * Responsabilidades:
  * 1. Converter a sequência discreta `maze_path_t` somada aos centros e vãos reais
- *    medidos em `maze_map_t` (`center_x_mm`, `center_y_mm`, `free_gap_x_mm`,
- *    `free_gap_y_mm`, `max_safe_v_mm_s`) em segmentos geométricos contínuos.
- * 2. Fundir retas colineares (`SEG_STRAIGHT`), reconhecer trechos diagonais
- *    alternados `L-R-L-R` (`SEG_DIAG_45` / `SEG_DIAG_135`), suavizar curvas de 90°
- *    (`SEG_ARC_90`) e 180° (`SEG_ARC_180`) com espiral de Euler (clotoide nominal
- *    de `15.0 mm`) e raio limitado pela folga real da célula.
- * 3. Executar **Forward–Backward Velocity Pass** garantindo aceleração lateral
- *    `v_lat <= 0.75 * mu_floor * g` em todas as curvas e parada absoluta no centro
- *    da meta (`SEG_STOP_GOAL`, `v_exit_mm_s = 0.0f`, `stop_at_end = true`) em
- *    `PROFILE_FAST_RUN` conforme Regra 6.3 do torneio X TUR.
- * 4. Fornecer `trajectory_build_explore_step()` para geração incremental de passos
- *    unitários durante `STATE_EXPLORING` e `STATE_RETURNING_HOME`.
+ *    medidos em `maze_map_t` (`center_x_mm`, `center_y_mm`, `max_safe_v_mm_s`)
+ *    em segmentos geométricos determinísticos.
+ * 2. Fundir retas colineares (`SEG_STRAIGHT`) e decompor **todas** as mudanças
+ *    de direção em giros estritos no próprio eixo de `±90°` (`SEG_PIVOT`),
+ *    eliminando curvas em arco (`SEG_ARC_*`) e diagonais (`SEG_DIAG_*`) para
+ *    minimizar erros de medição e deriva de orientação na pista.
+ * 3. Executar **Forward–Backward Velocity Pass** garantindo parada absoluta no
+ *    centro de cada vértice de giro e na zona objetivo (`SEG_STOP_GOAL`,
+ *    `v_exit_mm_s = 0.0f`, Regra 6.3 X TUR).
  */
 
 #pragma once

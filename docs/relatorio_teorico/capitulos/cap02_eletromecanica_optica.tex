@@ -1,0 +1,808 @@
+% ==============================================================================
+% cap02_eletromecanica_optica.tex — Capítulo 2: Modelagem Eletromecânica,
+%                                   Acionamento em Ponte H e Sensoriamento Óptico
+% ==============================================================================
+% Projeto   : Micromouse MicroRato — X Torneio Universitário de Robótica (X TUR)
+% Instituição: Universidade Federal de Uberlândia (UFU)
+% Conteúdo  : 2.1 Dinâmica eletromecânica acoplada do micromotor N20 (100:1 / 150 RPM)
+%                 e redução singular de constantes de tempo;
+%             2.2 Comutação PWM em Ponte H (DRV8833 @ 25 kHz): Slow Decay vs
+%                 Fast Decay com prova formal de linearidade e compensação -1;
+%             2.3 Decodificação em quadratura 4x no hardware PCNT (2800 CPR),
+%                 janela deslizante de 8 ms anti-quantização e filtro de glitches;
+%             2.4 Física radiométrica/lambertiana do sensor APDS-9960, inversão,
+%                 sensibilidade e propriedades não lineares do filtro mediana-3.
+% ==============================================================================
+
+\chapter{Modelagem Eletromecânica, Acionamento em Ponte H e Sensoriamento Óptico}
+\label{cap:eletromecanica}
+
+O desempenho de algoritmos de estimação de estado e controle adaptativo depende
+diretamente da fidelidade dos modelos físicos que governam os atuadores e os
+transdutores primários do robô. Neste capítulo deduzem-se, a partir das leis
+fundamentais da eletromecânica, da eletrônica de potência, do processamento
+digital de sinais e da radiometria óptica, as equações que regem o conjunto
+motopropulsor N20, o driver em dupla ponte~H \texttt{DRV8833}, os contadores de
+pulso em quadratura \texttt{PCNT} e os sensores infravermelhos \texttt{APDS-9960},
+estabelecendo a ponte exata entre o mundo físico e as implementações em C17.
+
+% ------------------------------------------------------------------------------
+% Seção 2.1 — Dinâmica do micromotor CC N20 com redutor 100:1 (150 RPM)
+% ------------------------------------------------------------------------------
+\section{Dinâmica Acoplada do Conjunto Micromotor CC--Redutor N20}
+\label{sec:cap2_motor_n20}
+
+A tração diferencial do \textit{MicroRato} utiliza dois micromotores de corrente
+contínua com ímãs permanentes e caixa de redução N20 para tensão nominal de
+operação de $\SIrange{7,2}{8,4}{\volt}$ CC (\num{150}~RPM sem carga na saída),
+relação de redução $N_g = 100 \pm 1{,}5:1$ (\texttt{N20\_GEAR\_RATIO = 100.0f} em
+\texttt{robot\_params.h}), acoplados a pneus de alta aderência com diâmetro
+nominal $D_{\mathrm{roda}} = \SI{66,5}{\milli\metre}$ (faixa $\varnothing\,\SIrange{65}{68}{\milli\metre}$,
+raio nominal $r_w = D_{\mathrm{roda}}/2 = \SI{33,25}{\milli\metre}$,
+circunferência nominal $C = \pi D_{\mathrm{roda}} \approx \SI{208,916}{\milli\metre}$).
+Em vazio sob tensão nominal de $\SI{7,4}{\volt}$, a velocidade linear limite da
+roda atinge $v_{\mathrm{noload}} = (150 / 60)\,C \approx \SI{522,29}{\milli\metre\per\second}$,
+correspondendo à resistência de armadura $R_a = \SI{6,5}{\ohm}$ e constante linear
+de força contraeletromotriz $K_e^{\mathrm{lin}} = 7{,}4 / 522{,}29 \approx \SI{0,01417}{\volt\second\per\milli\metre}$.
+Denotem-se por $\omega_m(t)$ e $\omega_r(t) = \omega_m(t)/N_g$ as velocidades
+angulares do induzido e da roda motriz, respectivamente, por $i_a(t)$ a corrente
+de armadura e por $V_a(t)$ a tensão instantânea aplicada aos terminais do motor.
+
+Pela lei das malhas de Kirchhoff aplicada ao circuito equivalente de armadura
+\cite{ogata_2011,rashid_2014}, a tensão elétrica obedece à equação diferencial de
+primeira ordem:
+\begin{equation}
+  \label{eq:cap2_motor_eletrica}
+  V_a(t) = R_a\,i_a(t) + L_a\,\frac{\mathrm{d}i_a(t)}{\mathrm{d}t} + K_e\,\omega_m(t),
+\end{equation}
+na qual $R_a$ e $L_a$ representam a resistência e a indutância totais do
+enrolamento de armadura (acrescidas da resistência de contato das escovas) e
+$K_e$ é a constante de força contraeletromotriz (\si{\volt\second\per\radian}).
+No domínio mecânico, reduzindo ao eixo do induzido o momento de inércia próprio
+do rotor ($J_m$), a inércia da roda ($J_r$) e a massa translacional equivalente
+do chassi atribuída a cada roda ($J_{\mathrm{eq}} = J_m + \frac{J_r + \frac{1}{2}m_{\mathrm{rob}} r_w^2}{\eta_g N_g^2}$,
+em que $\eta_g \in (0, 1]$ denota a eficiência da caixa redutora), a segunda lei
+de Newton para rotação fornece:
+\begin{equation}
+  \label{eq:cap2_motor_mecanica}
+  J_{\mathrm{eq}}\,\frac{\mathrm{d}\omega_m(t)}{\mathrm{d}t}
+  + B_{\mathrm{eq}}\,\omega_m(t)
+  = K_t\,i_a(t) - \tau_c\,\sign{\omega_m(t)} - \tau_L(t),
+\end{equation}
+onde $K_t$ designa a constante de conjugado eletromagnético
+(\si{\newton\metre\per\ampere}, numericamente igual a $K_e$ no Sistema
+Internacional em máquina de ímãs permanentes sem saturação magnética),
+$B_{\mathrm{eq}}$ é o coeficiente de amortecimento viscoso equivalente,
+$\tau_c \ge 0$ expressa o torque de atrito seco de Coulomb referido ao eixo do
+motor e $\tau_L(t)$ agrupa perturbações externas de carga (como torques de
+acoplamento dinâmico em curvas de alto raio ou irregularidades do piso).
+
+Em micromotores N20 de alta rotação e baixa massa de rotor, a constante de
+tempo elétrica é ordens de grandeza inferior à constante de tempo mecânica. A
+\propref{cap2-reducao-motor} formaliza a redução de ordem por perturbação
+singular desse sistema acoplado e estabelece sua equivalência direta com o
+modelo regressivo linear nos parâmetros identificado em tempo real pelo
+estimador RLS do firmware.
+
+\begin{proposicao}{Redução Singular de Ordem e Modelo Inverso do Trem de Força}{cap2-reducao-motor}
+Definam-se as constantes de tempo elétrica $\tau_e = L_a / R_a$ e
+eletromecânica $\tau_m = \frac{J_{\mathrm{eq}} R_a}{K_t K_e + R_a B_{\mathrm{eq}}}$,
+e o ganho estático $K_{\mathrm{dc}} = \frac{K_t}{K_t K_e + R_a B_{\mathrm{eq}}}$.
+Se $\varepsilon = \tau_e / \tau_m \ll 1$, então:
+\begin{enumerate}
+  \item No regime linearizado sem atrito seco ($\tau_c = \tau_L = 0$), a função
+    de transferência exata de segunda ordem possui dois polos reais estritamente
+    negativos $s_1 \approx -1/\tau_m$ e $s_2 \approx -1/\tau_e$, reduzindo-se na
+    escala de tempo mecânica ($t \gg \tau_e$) ao modelo de primeira ordem
+    \begin{equation}
+      \label{eq:cap2_ft_reduzida}
+      G_{\mathrm{red}}(s) = \frac{\Omega_m(s)}{V_a(s)} = \frac{K_{\mathrm{dc}}}{\tau_m\,s + 1};
+    \end{equation}
+  \item Sob tensão média de armadura $\bar{V}_a = u\,V_{\mathrm{bat}}$ com
+    comando normalizado $u \in [-1,\, +1]$, a dinâmica inversa expressa em
+    função da velocidade linear da roda $v_r = r_w \omega_m / N_g$ e da
+    aceleração $a_r = \dot{v}_r$ assume a forma linear nos parâmetros:
+    \begin{equation}
+      \label{eq:cap2_modelo_inverso_rls}
+      u = K_s\,\sign{v_r} + K_v\,v_r + K_a\,a_r + \frac{R_a\,\tau_L}{K_t\,V_{\mathrm{bat}}},
+    \end{equation}
+    cujos coeficientes físicos $(K_s, K_v, K_a)$ são dados explicitamente por
+    \begin{equation}
+      \label{eq:cap2_pesos_fisicos_rls}
+      K_s = \frac{R_a\,\tau_c}{K_t\,V_{\mathrm{bat}}}, \qquad
+      K_v = \frac{N_g}{r_w\,V_{\mathrm{bat}}}\left(K_e + \frac{R_a\,B_{\mathrm{eq}}}{K_t}\right), \qquad
+      K_a = \frac{N_g\,J_{\mathrm{eq}}\,R_a}{r_w\,K_t\,V_{\mathrm{bat}}}.
+    \end{equation}
+\end{enumerate}
+\end{proposicao}
+
+\begin{demonstracao}
+Aplicando a transformada de Laplace a \eqref{eq:cap2_motor_eletrica} e
+\eqref{eq:cap2_motor_mecanica} com condições iniciais nulas e $\tau_c = \tau_L = 0$:
+\[
+  (L_a s + R_a)\,I_a(s) = V_a(s) - K_e\,\Omega_m(s), \qquad
+  (J_{\mathrm{eq}} s + B_{\mathrm{eq}})\,\Omega_m(s) = K_t\,I_a(s).
+\]
+Substituindo $I_a(s) = \frac{V_a(s) - K_e \Omega_m(s)}{L_a s + R_a}$ na segunda
+equação e isolando a razão $\Omega_m(s)/V_a(s)$, obtém-se a função de
+transferência completa de segunda ordem:
+\begin{equation}
+  \label{eq:cap2_ft_completa}
+  G(s) = \frac{\Omega_m(s)}{V_a(s)}
+  = \frac{K_t}{(L_a s + R_a)(J_{\mathrm{eq}} s + B_{\mathrm{eq}}) + K_t K_e}.
+\end{equation}
+Dividindo o numerador e o denominador por $(K_t K_e + R_a B_{\mathrm{eq}})$ e
+colocando $\tau_e = L_a/R_a$ em evidência no termo de segunda ordem:
+\[
+  G(s) = \frac{K_{\mathrm{dc}}}{\tau_e\,\dfrac{J_{\mathrm{eq}} R_a}{K_t K_e + R_a B_{\mathrm{eq}}}\,s^2
+  + \left(\dfrac{L_a B_{\mathrm{eq}} + R_a J_{\mathrm{eq}}}{K_t K_e + R_a B_{\mathrm{eq}}}\right)s + 1}
+  = \frac{K_{\mathrm{dc}}}{\varepsilon\,\tau_m^2\,s^2 + (\tau_m + \varepsilon_{\!B}\,\tau_e)\,s + 1},
+\]
+em que $\varepsilon = \tau_e/\tau_m \ll 1$ e $\varepsilon_{\!B} =
+\frac{R_a B_{\mathrm{eq}}}{K_t K_e + R_a B_{\mathrm{eq}}} \in [0, 1)$. No
+limite de perturbação singular $\varepsilon \to 0$ (equivalente a considerar
+$\tau_e \dot{i}_a \approx 0$ na escala temporal de controle $\SI{1}{\milli\second} \gg \tau_e$),
+o termo quadrático $\varepsilon \tau_m^2 s^2$ e o acoplamento $\varepsilon_{\!B}\tau_e s$
+tornam-se desprezíveis em baixas e médias frequências ($|s| \ll 1/\tau_e$),
+fatorando o denominador como $(\tau_m s + 1)(\tau_e s + 1)$ com polos assintóticos
+em $-1/\tau_m$ e $-1/\tau_e$, o que estabelece \eqref{eq:cap2_ft_reduzida}.
+
+Para deduzir o modelo inverso \eqref{eq:cap2_modelo_inverso_rls}, despreza-se
+$L_a \dot{i}_a$ na escala mecânica em \eqref{eq:cap2_motor_eletrica}, obtendo a
+corrente quase-estacionária $i_a \approx \frac{\bar{V}_a - K_e \omega_m}{R_a}$.
+Substituindo essa expressão em \eqref{eq:cap2_motor_mecanica} com
+$\bar{V}_a = u\,V_{\mathrm{bat}}$:
+\[
+  J_{\mathrm{eq}}\,\dot{\omega}_m + B_{\mathrm{eq}}\,\omega_m
+  = \frac{K_t}{R_a}\left(u\,V_{\mathrm{bat}} - K_e\,\omega_m\right)
+  - \tau_c\,\sign{\omega_m} - \tau_L.
+\]
+Multiplicando ambos os membros por $\frac{R_a}{K_t V_{\mathrm{bat}}}$ e
+substituindo as relações cinemáticas $\omega_m = \frac{N_g}{r_w}\,v_r$,
+$\dot{\omega}_m = \frac{N_g}{r_w}\,a_r$ e $\sign{\omega_m} = \sign{v_r}$ (pois
+$N_g > 0$ e $r_w > 0$):
+\[
+  u = \frac{R_a\,\tau_c}{K_t\,V_{\mathrm{bat}}}\,\sign{v_r}
+  + \frac{N_g}{r_w\,V_{\mathrm{bat}}}\left(K_e + \frac{R_a\,B_{\mathrm{eq}}}{K_t}\right)v_r
+  + \frac{N_g\,J_{\mathrm{eq}}\,R_a}{r_w\,K_t\,V_{\mathrm{bat}}}\,a_r
+  + \frac{R_a\,\tau_L}{K_t\,V_{\mathrm{bat}}},
+\]
+concluindo exatamente as identidades \eqref{eq:cap2_modelo_inverso_rls} e
+\eqref{eq:cap2_pesos_fisicos_rls}.
+\end{demonstracao}
+
+A \eqrefform{cap2_pesos_fisicos_rls} revela uma propriedade decisiva para a
+robustez do \textit{MicroRato}: todos os três parâmetros físicos dependem
+inversamente da tensão instantânea da bateria Li-Ion 2S \num{18650} ($V_{\mathrm{bat}}$,
+faixa casada diretamente à operação dos motores entre \SI{8,4}{\volt} plena e
+\SI{7,2}{\volt} nominal mínima, valor médio \SI{7,4}{\volt}). Além disso, a
+elevada razão de redução $N_g = 100{:}1$ amplifica o torque disponível nas rodas
+ao mesmo tempo em que exige limitação preditiva da corrente de armadura no
+\texttt{DRV8833} em $I_{\max} = \SI{1,45}{\ampere}$ (\texttt{DRV8833\_MAX\_SAFE\_CURRENT\_A})
+durante partidas e frenagens. Como o estimador RLS $3\times 3$ de
+\texttt{ml\_adaptive.c} identifica continuamente o vetor
+$\thetaRLS_m = [K_{s,m},\, K_{v,m},\, K_{a,m}]\transp$ a \SI{100}{\hertz}
+substituindo a função descontínua $\sign{v_r}$ pela aproximação suave
+$\tanh(v_r / 30)$, qualquer variação da tensão da bateria ao longo dos
+\SI{10}{\minute} da prova é absorvida automaticamente pela atualização online dos pesos.
+
+% ------------------------------------------------------------------------------
+% Seção 2.2 — Ponte H DRV8833: Fast Decay vs Slow Decay
+% ------------------------------------------------------------------------------
+\section{Teoria de Comutação PWM em Ponte H: Modos \textit{Fast Decay} e \textit{Slow Decay}}
+\label{sec:cap2_ponte_h}
+
+O acionamento bidirecional dos dois motores N20 é realizado pelo circuito
+integrado \texttt{DRV8833} \cite{ti_drv8833_2015}, composto por duas pontes~H
+completas com MOSFETs DMOS de canal~N e protegido por sinal de habilitação
+\texttt{PIN\_DRV\_NSLEEP} (\texttt{GPIO4}). Como a substituição da caixa de
+redução de $20{,}5{:}1$ para $100{:}1$ alterou a paridade do trem interno de
+engrenagens entre o rotor magnético traseiro e o eixo de saída da roda, o
+driver aplica os multiplicadores de inversão lógica
+\texttt{MOTOR\_LEFT\_DIR\_SIGN = -1.0f} e \texttt{MOTOR\_RIGHT\_DIR\_SIGN = -1.0f}
+antes da saturação operacional em $\pm\text{MOTOR\_PWM\_MAX\_DUTY} = \pm\num{0,95}$,
+preservando a convenção global de avanço positivo em $+\hat{\vet{x}}_b$ para
+$u > 0$ sem alterar o chicote físico. No firmware (\texttt{drv\_drv8833.c}),
+o periférico \texttt{MCPWM} Grupo~0 do ESP32 \cite{espressif_trm_2026,espressif_espidf_2026}
+deriva seu relógio da fonte \texttt{PLL\_F160M} ($\SI{160}{\mega\hertz}$) com
+resolução configurada para $f_{\mathrm{res}} = \SI{20}{\mega\hertz}$ (divisor
+inteiro~8) e contagem crescente de período
+\begin{equation}
+  \label{eq:cap2_mcpwm_ticks}
+  N_{\mathrm{per}} = \frac{f_{\mathrm{res}}}{f_{\mathrm{PWM}}}
+  = \frac{\SI{20000000}{\hertz}}{\SI{25000}{\hertz}}
+  = \num{800}\ \si{\tick}, \qquad
+  T_{\mathrm{PWM}} = \frac{1}{f_{\mathrm{PWM}}} = \SI{40,0}{\micro\second}.
+\end{equation}
+A frequência $f_{\mathrm{PWM}} = \SI{25,0}{\kilo\hertz}$ situa-se integralmente
+acima do limiar superior da audição humana ($\SI{20}{\kilo\hertz}$), eliminando
+ruído acústico audível nos enrolamentos, enquanto os registradores de comparação
+recebem atualização síncrona em zero (\texttt{update\_cmp\_on\_tez = 1}) para
+evitar pulsos espúrios no interior de um ciclo quando a malha de controle altera
+$(u_L, u_R)$ a \SI{1000}{\hertz}. A \tabref{cap2_drv8833_verdade} resume a lógica
+de modulação implementada em \texttt{prv\_apply\_channel\_u}.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Tabela verdade de acionamento em modo \textit{Slow Decay} implementada em \texttt{drv\_drv8833.c}.}
+  \label{tab:cap2_drv8833_verdade}
+  \scriptsize
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.3cm}ccc>{\raggedright\arraybackslash}X@{}}
+    \toprule
+    \textbf{Regime / Comando $u$} & \texttt{nSLEEP} & $x\mathrm{IN}1$ & $x\mathrm{IN}2$ & \textbf{Estado Elétrico da Ponte H} \\
+    \midrule
+    Desabilitado (\texttt{enable=false}) & \texttt{0} & \texttt{0} & \texttt{0} & Alta impedância (Hi-Z / roda livre) \\
+    Zona morta ($\absval{u} < 10^{-3}$) & \texttt{1} & \texttt{1} & \texttt{1} & Freio dinâmico \textit{Slow Decay} ($v_a \approx 0$) \\
+    Tração direta ($u_{\mathrm{hw}} \in [10^{-3}, \num{0,9995})$) & \texttt{1} & \texttt{1} & PWM ativo-\texttt{LOW} & Tração em $[0, D T_{\mathrm{PWM}})$, freio em $[D T_{\mathrm{PWM}}, T_{\mathrm{PWM}})$ ($D \le \num{0,95}$) \\
+    Tração reversa ($u_{\mathrm{hw}} \in (-\num{0,9995}, -10^{-3}]$) & \texttt{1} & PWM ativo-\texttt{LOW} & \texttt{1} & Reverso em $[0, D T_{\mathrm{PWM}})$, freio em $[D T_{\mathrm{PWM}}, T_{\mathrm{PWM}})$ ($D \le \num{0,95}$) \\
+    Saturação física ($\absval{u_{\mathrm{hw}}} \ge \num{0,9995}$) & \texttt{1} & \texttt{1} (\texttt{0}) & \texttt{0} (\texttt{1}) & Condução contínua em $\pm V_{\mathrm{bat}}$ (saturação de projeto em $\num{0,95}$) \\
+    \bottomrule
+  \end{tabularx}
+  \fonte{Elaboração própria (2026), com base em \texttt{drv\_drv8833.c} ($u_{\mathrm{hw}} = s_{\mathrm{dir}} u$, com $s_{\mathrm{dir}} = -1$ para caixa $100{:}1$) e \citeonline{ti_drv8833_2015}.}
+\end{table}
+
+Em pontes~H controladas por PWM, a escolha do modo de recirculação da corrente
+indutiva durante o intervalo de desligamento $(1 - D)T_{\mathrm{PWM}}$, em que
+$D = \absval{u} \in [0, 1]$ é a razão cíclica, altera radicalmente a linearidade
+da planta e a ondulação de corrente \cite{ti_slva321a_2021,rashid_2014}.
+Considere-se um comando positivo ($u > 0$) com velocidade mecânica praticamente
+constante dentro de um período $T_{\mathrm{PWM}} = \SI{40}{\micro\second} \ll \tau_m$,
+isto é, força contraeletromotriz constante $E_a = K_e \omega_m$ no ciclo:
+\begin{itemize}
+  \item \textbf{Modo \textit{Fast Decay}:} no subintervalo ativo
+    $t \in [0, D T_{\mathrm{PWM}})$, conduzem o MOSFET \textit{high-side} $Q_1$
+    e o \textit{low-side} $Q_4$, impondo $v_a = +V_{\mathrm{bat}}$ (a menos da
+    queda resistiva $2 R_{\mathrm{DS(on)}} i_a$). No intervalo complementar
+    $[D T_{\mathrm{PWM}}, T_{\mathrm{PWM}})$, a ponte comuta para o modo de
+    decaimento rápido: na variante bipolar/inversora fecham-se $Q_2$ e $Q_3$
+    (ou, na variante assíncrona \textit{coast}, todas as chaves abrem e a
+    corrente positiva $i_a > 0$ força a condução dos diodos intrínsecos de corpo
+    de $Q_2$ e $Q_3$), aplicando $v_a = -V_{\mathrm{bat}}$ aos terminais do
+    motor. A corrente decresce com derivada elevada
+    $\frac{\mathrm{d}i_a}{\mathrm{d}t} = -\frac{V_{\mathrm{bat}} + E_a + R_a i_a}{L_a}$.
+    Se $i_a(t)$ atingir zero em algum instante $t_z < T_{\mathrm{PWM}}$ no modo
+    assíncrono (\textit{coast}), os diodos bloqueiam e a corrente permanece
+    nula em $[t_z, T_{\mathrm{PWM}})$ (Modo de Condução Descontínua — DCM),
+    deixando o terminal do motor flutuante em $v_a = +E_a$. Consequentemente, em
+    DCM a tensão média $\bar{V}_a$ passa a depender de maneira fortemente não
+    linear de $D$, $L_a$ e $\omega_m$; mesmo na variante bipolar síncrona, a
+    tensão média $\bar{V}_a = (2D - 1)V_{\mathrm{bat}}$ submete o indutor ao
+    dobro do salto de tensão ($2 V_{\mathrm{bat}}$), amplificando a ondulação de
+    corrente e as perdas térmicas por efeito Joule.
+  \item \textbf{Modo \textit{Slow Decay} (adotado no \textit{MicroRato}):}
+    mantém-se $x\mathrm{IN}1 = 1$ contínuo e aplica-se PWM ativo-\texttt{LOW} em
+    $x\mathrm{IN}2$ (\texttt{LOW} em $[0, D T_{\mathrm{PWM}})$, \texttt{HIGH} em
+    $[D T_{\mathrm{PWM}}, T_{\mathrm{PWM}})$). Quando $(x\mathrm{IN}1, x\mathrm{IN}2) = (1, 1)$,
+    o \texttt{DRV8833} fecha ambos os MOSFETs \textit{low-side} $Q_2$ e $Q_4$
+    em condução síncrona bidirecional, curto-circuitando o enrolamento contra o
+    plano de referência ($v_a \approx 0$).
+\end{itemize}
+
+O \teoref{cap2-slow-decay} demonstra formalmente por que a estratégia em
+\textit{Slow Decay} elimina o modo de condução descontínua, assegura ganho
+linear invariante e minimiza a ondulação de corrente.
+
+\begin{teorema}{Linearidade Exata e Condução Contínua em Modo \textit{Slow Decay}}{cap2-slow-decay}
+Sob comutação síncrona em modo \textit{Slow Decay} com frequência
+$f_{\mathrm{PWM}} = 1 / T_{\mathrm{PWM}}$ e razão cíclica $D = \absval{u} \in [0, 1]$,
+admitindo resistência interna dos MOSFETs incorporada em $R_a$ e velocidade
+mecânica constante ao longo de um período $T_{\mathrm{PWM}} \ll \tau_m$:
+\begin{enumerate}
+  \item O circuito opera permanentemente em Modo de Condução Contínua (CCM)
+    bidirecional em todo o domínio $u \in [-1, +1]$ e para qualquer $E_a$, com
+    tensão média equivalente nos terminais da armadura estritamente linear:
+    \begin{equation}
+      \label{eq:cap2_vmedia_slow_decay}
+      \bar{V}_a = \frac{1}{T_{\mathrm{PWM}}}\int_{0}^{T_{\mathrm{PWM}}} v_a(t)\,\mathrm{d}t
+      = u\,V_{\mathrm{bat}};
+    \end{equation}
+  \item No regime periódico de alta frequência ($T_{\mathrm{PWM}} \ll \tau_e$),
+    a ondulação pico a pico de corrente em \textit{Slow Decay} satisfaz
+    \begin{equation}
+      \label{eq:cap2_ripple_slow}
+      \Delta I_{\mathrm{slow}}
+      = \frac{V_{\mathrm{bat}}}{L_a f_{\mathrm{PWM}}}\,D(1 - D)
+      \le \frac{V_{\mathrm{bat}}}{4\,L_a f_{\mathrm{PWM}}},
+    \end{equation}
+    atingindo seu máximo em $D = \num{0,5}$ e apresentando amplitude reduzida em
+    relação ao modo \textit{Fast Decay} síncrono bipolar
+    ($\Delta I_{\mathrm{fast}} = \frac{2 V_{\mathrm{bat}}}{L_a f_{\mathrm{PWM}}} D(1 - D) = 2\,\Delta I_{\mathrm{slow}}$).
+\end{enumerate}
+\end{teorema}
+
+\begin{demonstracao}
+Sem perda de generalidade, considere $u > 0$, logo $D = u \in (0, 1)$,
+$x\mathrm{IN}1 = 1$ e $x\mathrm{IN}2$ em PWM ativo-\texttt{LOW}. Como os dois
+MOSFETs \textit{low-side} $Q_2$ e $Q_4$ no intervalo $[D T_{\mathrm{PWM}}, T_{\mathrm{PWM}})$
+conduzem corrente em ambos os sentidos sem bloqueio unidirecional de diodo, a
+tensão nos terminais do motor obedece em todo o ciclo à função por partes:
+\[
+  v_a(t) =
+  \begin{cases}
+    +V_{\mathrm{bat}}, & 0 \le t < D\,T_{\mathrm{PWM}}, \\[3pt]
+    0,                 & D\,T_{\mathrm{PWM}} \le t < T_{\mathrm{PWM}}.
+  \end{cases}
+\]
+Integrando a equação diferencial \eqref{eq:cap2_motor_eletrica} em cada
+subintervalo com condição inicial $i_a(0) = I_0$ e constante de tempo
+$\tau_e = L_a / R_a$:
+\begin{itemize}
+  \item Em $[0, D T_{\mathrm{PWM}})$, $L_a \dot{i}_a + R_a i_a = V_{\mathrm{bat}} - E_a$,
+    cuja solução analítica é
+    \begin{equation}
+      \label{eq:cap2_ia_tracao}
+      i_a(t) = I_{\mathrm{ss},1} + \left(I_0 - I_{\mathrm{ss},1}\right)e^{-t/\tau_e},
+      \qquad I_{\mathrm{ss},1} = \frac{V_{\mathrm{bat}} - E_a}{R_a}.
+    \end{equation}
+    No instante de comutação $t = D T_{\mathrm{PWM}}$, tem-se
+    $I_1 = i_a(D T_{\mathrm{PWM}}) = I_{\mathrm{ss},1} + (I_0 - I_{\mathrm{ss},1})e^{-D T_{\mathrm{PWM}}/\tau_e}$.
+  \item Em $[D T_{\mathrm{PWM}}, T_{\mathrm{PWM}})$, $L_a \dot{i}_a + R_a i_a = -E_a$,
+    conduzindo à solução no intervalo de recirculação de duração $(1-D)T_{\mathrm{PWM}}$:
+    \begin{equation}
+      \label{eq:cap2_ia_recirc}
+      i_a(t) = I_{\mathrm{ss},2} + \left(I_1 - I_{\mathrm{ss},2}\right)e^{-(t - D T_{\mathrm{PWM}})/\tau_e},
+      \qquad I_{\mathrm{ss},2} = -\frac{E_a}{R_a}.
+    \end{equation}
+\end{itemize}
+Em regime permanente periódico, impõe-se $i_a(T_{\mathrm{PWM}}) = I_0$.
+Substituindo $I_1$ em \eqref{eq:cap2_ia_recirc} avaliada em $t = T_{\mathrm{PWM}}$:
+\[
+  I_0 = I_{\mathrm{ss},2} + \left[I_{\mathrm{ss},1} - I_{\mathrm{ss},2} + \left(I_0 - I_{\mathrm{ss},1}\right)e^{-D T_{\mathrm{PWM}}/\tau_e}\right] e^{-(1-D)T_{\mathrm{PWM}}/\tau_e}.
+\]
+Notando que $I_{\mathrm{ss},1} - I_{\mathrm{ss},2} = \frac{V_{\mathrm{bat}}}{R_a}$
+e isolando $I_0$, obtém-se a expressão fechada exata da corrente no início do ciclo:
+\begin{equation}
+  \label{eq:cap2_i0_exato}
+  I_0 = \frac{V_{\mathrm{bat}}}{R_a} \cdot
+  \frac{e^{-(1-D)T_{\mathrm{PWM}}/\tau_e} - e^{-T_{\mathrm{PWM}}/\tau_e}}{1 - e^{-T_{\mathrm{PWM}}/\tau_e}}
+  - \frac{E_a}{R_a}.
+\end{equation}
+Integrando \eqref{eq:cap2_motor_eletrica} ao longo de um período completo $[0, T_{\mathrm{PWM}}]$:
+\[
+  \int_{0}^{T_{\mathrm{PWM}}} v_a(t)\,\mathrm{d}t
+  = R_a\int_{0}^{T_{\mathrm{PWM}}} i_a(t)\,\mathrm{d}t
+  + L_a\bigl[i_a(T_{\mathrm{PWM}}) - i_a(0)\bigr]
+  + E_a\,T_{\mathrm{PWM}}.
+\]
+Como $i_a(T_{\mathrm{PWM}}) = i_a(0) = I_0$ pela periodicidade garantida por
+\eqref{eq:cap2_i0_exato} — independentemente de $I_0$ ser positivo, nulo ou
+negativo, pois os MOSFETs conduzem em ambos os quadrantes — o termo indutivo
+anula-se identicamente, resultando em $\bar{V}_a = \frac{1}{T_{\mathrm{PWM}}}\int_0^{D T_{\mathrm{PWM}}} V_{\mathrm{bat}}\,\mathrm{d}t = D V_{\mathrm{bat}}$.
+Para comandos negativos $u < 0$, a simetria de $x\mathrm{IN}1$ e $x\mathrm{IN}2$
+inverte $v_a(t) \mapsto -v_a(t)$ com $D = -u$, dando $\bar{V}_a = -(-u)V_{\mathrm{bat}} = u V_{\mathrm{bat}}$,
+o que prova \eqref{eq:cap2_vmedia_slow_decay}.
+
+Para provar o item~2, expande-se a diferença $\Delta I_{\mathrm{slow}} = I_1 - I_0$
+em série de Taylor de primeira ordem para $x = T_{\mathrm{PWM}}/\tau_e \ll 1$,
+usando $e^{-\alpha x} = 1 - \alpha x + \mathcal{O}(x^2)$ em \eqref{eq:cap2_i0_exato}:
+\[
+  I_0 = \frac{V_{\mathrm{bat}}}{R_a}\cdot
+  \frac{1 - (1-D)x - (1 - x) + \mathcal{O}(x^2)}{x + \mathcal{O}(x^2)} - \frac{E_a}{R_a}
+  = \frac{D\,V_{\mathrm{bat}} - E_a}{R_a} + \mathcal{O}(x),
+\]
+isto é, $\bar{i}_a \approx \frac{D V_{\mathrm{bat}} - E_a}{R_a}$, consistente
+com \eqref{eq:cap2_vmedia_slow_decay}. Aplicando o mesmo truncamento de primeira
+ordem em \eqref{eq:cap2_ia_tracao} no intervalo $t \in [0, D T_{\mathrm{PWM}}]$,
+tem-se
+\begin{align*}
+  \Delta I_{\mathrm{slow}} = I_1 - I_0
+  &\approx \left(\frac{V_{\mathrm{bat}} - E_a}{R_a} - \frac{D V_{\mathrm{bat}} - E_a}{R_a}\right)
+  \frac{D T_{\mathrm{PWM}}}{\tau_e} \\
+  &= \frac{V_{\mathrm{bat}}(1 - D)}{R_a} \cdot \frac{D T_{\mathrm{PWM}}}{L_a / R_a}
+  = \frac{V_{\mathrm{bat}}}{L_a f_{\mathrm{PWM}}}\,D(1 - D).
+\end{align*}
+Como o máximo da parábola $D(1-D)$ em $[0, 1]$ ocorre em $D = \frac{1}{2}$ com
+valor $\frac{1}{4}$, segue imediatamente o limitante \eqref{eq:cap2_ripple_slow}.
+No modo \textit{Fast Decay} bipolar síncrono, $v_a \in \{+V_{\mathrm{bat}}, -V_{\mathrm{bat}}\}$
+e $\bar{V}_a = (2D - 1)V_{\mathrm{bat}}$, de modo que na subida da corrente a
+tensão líquida sobre o indutor vale $V_{\mathrm{bat}} - \bar{V}_a = 2(1 - D)V_{\mathrm{bat}}$,
+produzindo ondulação exatamente igual a $2\,\Delta I_{\mathrm{slow}}$ (e perdas
+por corrente eficaz $I_{\mathrm{rms}}^2 = \bar{i}_a^2 + \frac{\Delta I^2}{12}$
+quatro vezes superiores na componente alternada).
+\end{demonstracao}
+
+A \figref{ponte_h_slow_decay} ilustra as malhas de condução dos MOSFETs do
+\texttt{DRV8833} nas subfases de tração e recirculação, juntamente com as formas
+de onda temporais comparadas entre os modos \textit{Slow Decay} e \textit{Fast Decay}.
+
+\begin{figure}[htbp]
+  \centering
+  \input{figuras/fig_ponte_h_slow_decay}
+  \caption{Acionamento da Ponte H \texttt{DRV8833} a \SI{25}{\kilo\hertz}: (a) malhas de corrente na fase de tração e na recirculação síncrona \textit{low-side}; (b) comparação temporal das formas de onda de comando, tensão terminal $v_a(t)$ e corrente de armadura $i_a(t)$.}
+  \label{fig:ponte_h_slow_decay}
+  \fonte{Elaboração própria (2026), com base em \texttt{drv\_drv8833.c}, \citeonline{ti_drv8833_2015} e \citeonline{ti_slva321a_2021}.}
+\end{figure}
+
+% ------------------------------------------------------------------------------
+% Seção 2.3 — Decodificação em quadratura 4x via PCNT
+% ------------------------------------------------------------------------------
+\section{Decodificação em Quadratura \texorpdfstring{$4\times$}{4x} no Hardware \texorpdfstring{\texttt{PCNT}}{PCNT}}
+\label{sec:cap2_pcnt}
+
+Os eixos traseiros dos motores N20 integram sensores magnéticos de efeito Hall
+em quadratura com $P_{\mathrm{motor}} = \num{7}$ pulsos por rotação (PPR) por
+canal antes da redução $N_g = 100{:}1$. No driver \texttt{drv\_encoder\_pcnt.c},
+duas unidades dedicadas do periférico contador de pulsos por hardware
+(\texttt{PCNT} Unidade~0 para a roda esquerda em \texttt{GPIO13/14} e Unidade~1
+para a direita em \texttt{GPIO18/19}) executam decodificação em quadratura
+completa ($F_{\mathrm{quad}} = 4$), capturando todas as quatro bordas elétricas
+por ciclo mecânico do disco magnético sem sobrecarga de interrupções de CPU, e
+aplicando os multiplicadores lógicos \texttt{ENC\_LEFT\_DIR\_SIGN = -1} e
+\texttt{ENC\_RIGHT\_DIR\_SIGN = -1} para garantir contagem positiva em avanço
+frontal após a inversão cinemática da nova caixa de engrenagens.
+
+Combinando os parâmetros de \texttt{robot\_params.h}, o número de contagens por
+revolução completa da roda motriz, o passo linear unitário por \si{\tick} e o
+número nominal de voltas do induzido por célula de $\cellStep = \SI{180,0}{\milli\metre}$ valem:
+\begin{align}
+  \label{eq:cap2_cpr_roda}
+  C_{\mathrm{roda}} &= P_{\mathrm{motor}} \cdot F_{\mathrm{quad}} \cdot N_g
+  = 7 \times 4 \times 100 = \num{2800}\ \si{\tick}/\text{volta}, \\
+  \label{eq:cap2_ds_tick}
+  \Delta s_{\mathrm{tick}} &= \frac{\pi\,D_{\mathrm{roda}}}{C_{\mathrm{roda}}}
+  = \frac{\pi \cdot \SI{66,5}{\milli\metre}}{2800}
+  \approx \SI{0,074613}{\milli\metre\per\tick},
+\end{align}
+resultando em aproximadamente $\num{2412,45}\ \si{\tick}$ e $\num{86,16}$ voltas
+do eixo do motor N20 por bloco nominal percorrido (\texttt{TICKS\_PER\_CELL\_DEFAULT}
+e \texttt{MOTOR\_REVS\_PER\_CELL\_DEFAULT}, subsequentemente refinados para cada
+roda esquerda e direita pela calibração metrológica longa de $\SI{2880,0}{\milli\metre}$).
+
+Em cada unidade \texttt{PCNT}, dois canais cruzados monitoram simultaneamente
+os sinais $A$ e $B$. Conforme implementado em \texttt{prv\_setup\_quadrature\_unit}
+(\texttt{drv\_encoder\_pcnt.c}):
+\begin{itemize}
+  \item \textbf{Canal~0 (\texttt{edge=A, level=B}):} borda de subida em $A$
+    executa \texttt{DECREASE} e borda de descida em $A$ executa \texttt{INCREASE};
+    nível alto em $B$ mantém a ação (\texttt{KEEP}) e nível baixo inverte o
+    sinal (\texttt{INVERSE}).
+  \item \textbf{Canal~1 (\texttt{edge=B, level=A}):} borda de subida em $B$
+    executa \texttt{INCREASE} e borda de descida em $B$ executa \texttt{DECREASE};
+    nível alto em $A$ mantém a ação (\texttt{KEEP}) e nível baixo inverte o
+    sinal (\texttt{INVERSE}).
+\end{itemize}
+A \tabref{cap2_pcnt_estados} comprova exaustivamente as oito transições válidas
+da máquina de estados resultante, demonstrando que o avanço com $A$ adiantado em
+$\SI{90}{\deg}$ sobre $B$ gera exatamente $+4$ contagens por ciclo completo e o
+sentido oposto gera $-4$ contagens.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Tabela de transições da máquina de estados \texttt{PCNT} em quadratura $4\times$ (\texttt{drv\_encoder\_pcnt.c}).}
+  \label{tab:cap2_pcnt_estados}
+  \scriptsize
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabularx}{\textwidth}{@{}>{\centering\arraybackslash}p{2.25cm}>{\raggedright\arraybackslash}Xcccc@{}}
+    \toprule
+    \textbf{Transição $(A, B)$} & \textbf{Borda Ativa} & \textbf{Nível Controle} & \textbf{Ação Base} & \textbf{Modificador} & \textbf{$\Delta N$} \\
+    \midrule
+    $(0,0) \to (1,0)$ & $A \uparrow$ (Canal~0)   & $B = 0$ (\texttt{LOW})  & \texttt{DECREASE} ($-1$) & \texttt{INVERSE} & $+1$ \\
+    $(1,0) \to (1,1)$ & $B \uparrow$ (Canal~1)   & $A = 1$ (\texttt{HIGH}) & \texttt{INCREASE} ($+1$) & \texttt{KEEP}    & $+1$ \\
+    $(1,1) \to (0,1)$ & $A \downarrow$ (Canal~0) & $B = 1$ (\texttt{HIGH}) & \texttt{INCREASE} ($+1$) & \texttt{KEEP}    & $+1$ \\
+    $(0,1) \to (0,0)$ & $B \downarrow$ (Canal~1) & $A = 0$ (\texttt{LOW})  & \texttt{DECREASE} ($-1$) & \texttt{INVERSE} & $+1$ \\
+    \midrule
+    $(0,0) \to (0,1)$ & $B \uparrow$ (Canal~1)   & $A = 0$ (\texttt{LOW})  & \texttt{INCREASE} ($+1$) & \texttt{INVERSE} & $-1$ \\
+    $(0,1) \to (1,1)$ & $A \uparrow$ (Canal~0)   & $B = 1$ (\texttt{HIGH}) & \texttt{DECREASE} ($-1$) & \texttt{KEEP}    & $-1$ \\
+    $(1,1) \to (1,0)$ & $B \downarrow$ (Canal~1) & $A = 1$ (\texttt{HIGH}) & \texttt{DECREASE} ($-1$) & \texttt{KEEP}    & $-1$ \\
+    $(1,0) \to (0,0)$ & $A \downarrow$ (Canal~0) & $B = 0$ (\texttt{LOW})  & \texttt{INCREASE} ($+1$) & \texttt{INVERSE} & $-1$ \\
+    \bottomrule
+  \end{tabularx}
+  \fonte{Elaboração própria (2026), verificada sobre \texttt{drv\_encoder\_pcnt.c}.}
+\end{table}
+
+Para impedir transbordamentos espúrios do registrador interno de \num{16} bits
+com sinal do hardware \texttt{PCNT}, configuram-se os limites simétricos em
+$\pm \num{30000}$ com registro prévio de \textit{watch points} antes de
+\texttt{pcnt\_unit\_enable()} e acumulação automática estendida
+(\texttt{accum\_count = 1}). A tarefa periódica \texttt{task\_odom\_pcnt}
+(\SI{1000}{\hertz}) extrai a variação incremental por aritmética modular sem
+sinal e aplica o ajuste de polaridade mecânica $s_{\mathrm{lado}} \in \{+1, -1\}$,
+publicando \texttt{ODOM\_RAW}. A \propref{cap2-quantizacao-pcnt} quantifica com
+exatidão o erro de quantização inerente à derivação numérica a \SI{1000}{\hertz} e
+a margem do filtro digital de rejeição de interferência eletromagnética (EMI).
+
+\begin{proposicao}{Erro de Quantização de Velocidade e Janela Deslizante Anti-Quantização}{cap2-quantizacao-pcnt}
+Para o encoder com redução $100{:}1$ e pneu $\varnothing\,\SI{66,5}{\milli\metre}$
+de passo $\Delta s_{\mathrm{tick}} \approx \SI{0,074613}{\milli\metre\per\tick}$,
+amostrado com período nominal $T_s = \SI{1,0}{\milli\second}$ (\SI{1000}{\hertz}),
+janela deslizante de $W_{\mathrm{enc}} = \num{8}$ amostras
+(\texttt{ENC\_VEL\_WIN\_LEN = 8U}) e filtro digital de \textit{glitch} em
+$\tau_g = \SI{1000}{\nano\second}$:
+\begin{enumerate}
+  \item A velocidade diferencial em janela unitária ($T_s = \SI{1,0}{\milli\second}$)
+    exibe degrau de quantização $\Delta v_{q,1} = \Delta s_{\mathrm{tick}} / T_s
+    \approx \SI{74,61}{\milli\metre\per\second}$ ($\sigma_{v,1} \approx \SI{30,46}{\milli\metre\per\second}$),
+    ao passo que o \textit{ring buffer} de janela deslizante de \num{8} amostras
+    ($W_{\mathrm{enc}} T_s = \SI{8,0}{\milli\second}$) implementado em
+    \texttt{drv\_encoder\_pcnt.c} atenua a granularidade por fator exato de $8\times$:
+    \begin{equation}
+      \label{eq:cap2_dv_quant}
+      \Delta v_{q,8} = \frac{\Delta s_{\mathrm{tick}}}{W_{\mathrm{enc}}\,T_s}
+      \approx \SI{9,33}{\milli\metre\per\second}, \qquad
+      \sigma_{v,8} = \frac{\Delta v_{q,8}}{\sqrt{6}} \approx \SI{3,81}{\milli\metre\per\second},
+    \end{equation}
+    preservando simultaneamente o deslocamento incremental instantâneo de \SI{1}{\milli\second}
+    sem atraso na integração do EKF;
+  \item O filtro de \textit{glitch} suprime pulsos espúrios de duração inferior a
+    $80$ ciclos do relógio APB ($\SI{80}{\mega\hertz}$), preservando integralmente
+    o sinal de quadratura até a velocidade máxima de corrida rápida
+    (\texttt{FAST\_V\_MAX\_MM\_S} $= \SI{440}{\milli\metre\per\second}$), na
+    qual a razão entre o menor semiperíodo por canal e $\tau_g$ excede um fator
+    de \num{339}.
+\end{enumerate}
+\end{proposicao}
+
+\begin{demonstracao}
+Durante o intervalo contínuo $[t_{k-W}, t_k]$ de duração $\Delta T_W = W_{\mathrm{enc}} T_s$,
+o deslocamento verdadeiro da roda vale $\Delta s_W = \int_{t_{k-W}}^{t_k} v(t)\,\mathrm{d}t = \bar{v}_W \Delta T_W$.
+Como as bordas de quadratura são espaçadas uniformemente a cada $\Delta s_{\mathrm{tick}}$,
+o número inteiro $\Delta N_W \in \Z$ de transições registradas entre $t_{k-W}$ e
+$t_k$ satisfaz $\Delta N_W = \lfloor s_k/\Delta s_{\mathrm{tick}} \rfloor - \lfloor s_{k-W}/\Delta s_{\mathrm{tick}} \rfloor$.
+Escrevendo $s_k = (n_k + \phi_k)\Delta s_{\mathrm{tick}}$ com $n_k \in \Z$ e
+resíduo fracionário de fase $\phi_k \in [0, 1)$, tem-se
+\[
+  \Delta N_W\,\Delta s_{\mathrm{tick}} - \Delta s_W
+  = \left(\phi_{k-W} - \phi_k\right)\Delta s_{\mathrm{tick}}.
+\]
+Como $\phi_k, \phi_{k-W} \in [0, 1)$, a diferença pertence ao intervalo aberto
+$(-1, +1)$, donde $\absval{\Delta N_W \Delta s_{\mathrm{tick}} - \Delta s_W} < \Delta s_{\mathrm{tick}}$.
+Dividindo por $T_s = \SI{0,001}{\second}$ no caso unitário ($W_{\mathrm{enc}} = 1$)
+resulta $\Delta v_{q,1} = \SI{74,61}{\milli\metre\per\second}$ e variância
+$\Delta v_{q,1}^2 / 6 \approx \SI{927,8}{(\milli\metre\per\second)^2}$ ($\sigma_{v,1} \approx \SI{30,46}{\milli\metre\per\second}$).
+Dividindo por $\Delta T_W = \SI{0,008}{\second}$ no algoritmo implementado em
+\texttt{drv\_encoder\_pcnt.c} ($W_{\mathrm{enc}} = 8$), obtém-se exatamente
+$\Delta v_{q,8} = \Delta v_{q,1} / 8 \approx \SI{9,33}{\milli\metre\per\second}$
+e desvio-padrão $\sigma_{v,8} \approx \SI{3,81}{\milli\metre\per\second}$
+(redução de $64\times$ na variância do ruído de quantização de velocidade).
+
+Quanto ao filtro digital de hardware \cite{espressif_trm_2026}, o periférico
+\texttt{PCNT} rejeita qualquer transição cuja largura estável permaneça inferior
+a $\tau_g = \SI{1000}{\nano\second}$. A \SI{80}{\mega\hertz} (período de relógio
+APB $T_{\mathrm{APB}} = \SI{12,5}{\nano\second}$), isso equivale a exigir
+estabilidade mínima durante $N_{\mathrm{apb}} = \SI{1000}{\nano\second} / \SI{12,5}{\nano\second} = 80$
+ciclos consecutivos, eliminando picos indutivos de comutação da ponte~H. Na
+velocidade máxima de projeto $v_{\max} = \SI{440}{\milli\metre\per\second}$, a
+taxa total de bordas de quadratura atinge
+$f_{\mathrm{tick},\max} = v_{\max} / \Delta s_{\mathrm{tick}} \approx \SI{5,90}{\kilo\hertz}$,
+correspondendo a $f_{\mathrm{ch},\max} = f_{\mathrm{tick},\max} / 4 \approx \SI{1,47}{\kilo\hertz}$
+em cada canal $A$ ou $B$. O semiperíodo mínimo de um nível lógico em onda
+quadrada ideal vale $T_{\mathrm{semi},\min} = \frac{1}{2 f_{\mathrm{ch},\max}} \approx \SI{339,15}{\micro\second}$,
+mantendo uma margem segura de $\SI{339,15}{\micro\second} / \SI{1,0}{\micro\second} \approx \num{339,1}\times$
+acima do limiar do filtro de \textit{glitch}.
+\end{demonstracao}
+
+A \propref{cap2-quantizacao-pcnt} explica quantitativamente por que a combinação
+da caixa $100{:}1$ (\num{2800}~CPR) com o \textit{ring buffer} deslizante de
+$\SI{8}{\milli\second}$ reduz a granularidade de velocidade para apenas
+$\SI{9,33}{\milli\metre\per\second}$ mesmo em baixas velocidades exploratórias,
+trabalhando em sinergia com a fusão inercial no EKF (Capítulo~4) e com a
+filtragem do regressor RLS (Capítulo~5).
+
+% ------------------------------------------------------------------------------
+% Seção 2.4 — Modelagem radiométrica e filtragem dos sensores APDS-9960
+% ------------------------------------------------------------------------------
+\section{Modelagem Radiométrica e Filtragem Não Linear dos Sensores IR \texorpdfstring{\texttt{APDS-9960}}{APDS-9960}}
+\label{sec:cap2_apds}
+
+A percepção local das paredes baseia-se em três módulos integrados
+\texttt{APDS-9960} \cite{broadcom_apds9960_2015} (frontal no barramento
+\texttt{I2C0} a \SI{200}{\hertz}; esquerdo e direito no barramento \texttt{I2C1}
+com multiplexação SDA a \SI{200}{\hertz}). Cada dispositivo combina um LED
+emissor infravermelho integrado e quatro fotodiodos direcionais com detecção
+síncrona de proximidade (\texttt{PDATA}, \num{8} bits) e canal claro de luz
+ambiente (\texttt{CDATA}, \num{16} bits). A \tabref{cap2_apds_regs} documenta a
+parametrização exata aplicada em \texttt{prv\_config\_sensor} (\texttt{drv\_apds9960.c}).
+
+\begin{table}[htbp]
+  \centering
+  \caption{Configuração de registradores do \texttt{APDS-9960} em \texttt{drv\_apds9960.c}.}
+  \label{tab:cap2_apds_regs}
+  \scriptsize
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabularx}{\textwidth}{@{}lll>{\raggedright\arraybackslash}X@{}}
+    \toprule
+    \textbf{Registrador} & \textbf{End.} & \textbf{Valor} & \textbf{Função e Impacto Físico} \\
+    \midrule
+    \texttt{ID}       & \texttt{0x92} & \texttt{0xAB/A8/9C/9E} & Identificadores de silício aceitos no boot e pós-recuperação \\
+    \texttt{ENABLE}   & \texttt{0x80} & \texttt{0x05} / \texttt{0x07} & \texttt{PON|PEN} contínuo; \texttt{AEN} ativado a \SI{5}{\hertz} para ler \texttt{CDATA} \\
+    \texttt{ATIME}    & \texttt{0x81} & \texttt{0xFF} & Tempo de integração ALS de 1 ciclo (\SI{2,78}{\milli\second}) \\
+    \texttt{PPULSE}   & \texttt{0x8E} & \texttt{0x47} & \num{8} pulsos IR de \SI{8}{\micro\second} (\texttt{PPLEN=8 us}, \texttt{PPULSE=7}) \\
+    \texttt{CONTROL}  & \texttt{0x8F} & \texttt{0x44} & Corrente \texttt{LDRIVE=50 mA}, ganho \texttt{PGAIN=2x}, \texttt{AGAIN=1x} \\
+    \texttt{CONFIG2}  & \texttt{0x90} & \texttt{0x01} & Sem \textit{boost} de LED; leitura explícita de \texttt{PGSAT} via \texttt{STATUS} \\
+    \texttt{CONFIG3}  & \texttt{0x9F} & \texttt{0x00} & Todos os \num{4} fotodiodos ativos sem mascaramento \\
+    \texttt{STATUS}   & \texttt{0x93} & Leitura & \texttt{AVALID} (bit~0), \texttt{PVALID} (bit~1), \texttt{PGSAT} (bit~6) \\
+    \bottomrule
+  \end{tabularx}
+  \fonte{Elaboração própria (2026), com base em \texttt{drv\_apds9960.c} e \citeonline{broadcom_apds9960_2015}.}
+\end{table}
+
+\subsection{Lei Radiométrica, Inversão Analítica e Sensibilidade Diferencial}
+\label{sec:cap2_ir_fisica}
+
+Sob incidência perpendicular aproximada sobre uma parede branca com acabamento
+fosco (esmalte sintético), a superfície comporta-se como refletor difuso quase
+lambertiano de refletância $\rho_w$. Modelando o conjunto emissor--parede--fotodiodo
+por uma fonte pontual equivalente recuada $d_0$ milímetros além da referência
+mecânica do sensor (deslocamento do plano óptico do encapsulamento e da
+carenagem), a irradiância modulada que retorna ao receptor após caminho óptico
+de ida e volta decai segundo uma lei de potência inversa de expoente $\beta$
+($\beta \approx 2$ no campo distante livre de reflexões múltiplas). Somando o
+offset escuro eletrônico $c_{\mathrm{offset}}$, o acoplamento óptico direto
+interno pela janela ou chassi ($\Pxtalk$) e o resíduo linear induzido pela
+radiação infravermelha ambiente medida no canal claro $\Craw$ (como lâmpadas ou
+feixes de autofoco previstos na nota de rodapé da Seção~6.3 de
+\citeonline{xtur_ufu_2026}), obtém-se o modelo direto de \texttt{calib\_ir\_curve\_t}
+(\texttt{calib\_types.h}):
+\begin{equation}
+  \label{eq:cap2_ir_direto}
+  P_{\mathrm{est}}(d)
+  = \frac{\alpha}{(d + d_0)^{\beta}} + c_{\mathrm{offset}} + k_{\mathrm{amb}}\,\Craw + \Pxtalk.
+\end{equation}
+
+Na execução em tempo real (\texttt{prv\_raw\_to\_dist\_mm} em \texttt{drv\_apds9960.c}),
+a contagem mediana $\Praw$ é invertida após subtração das parcelas espúrias e
+proteção contra subfluxo abaixo de $\epsilon_P = \num{0,5}$ contagens, recortando
+o resultado na faixa fisicamente calibrada $[d_{\min},\, d_{\max}] = [\SI{6,0}{\milli\metre},\, \SI{220,0}{\milli\metre}]$:
+\begin{align}
+  \label{eq:cap2_ir_peff}
+  \Peff &= \max\!\left(\Praw - c_{\mathrm{offset}} - k_{\mathrm{amb}}\,\Craw - \Pxtalk,\; \num{0,5}\right), \\
+  \label{eq:cap2_ir_inverso}
+  d_{\mathrm{cal}} &= \clip{\left(\frac{\alpha}{\Peff}\right)^{1/\beta} - d_0}{\SI{6,0}{\milli\metre}}{\SI{220,0}{\milli\metre}}.
+\end{align}
+
+Diferenciando a relação inversa $d(\Peff) = \alpha^{1/\beta} \Peff^{-1/\beta} - d_0$
+em relação à contagem $\Peff$, obtém-se a sensibilidade diferencial exata por
+bit menos significativo (\si{\lsb}):
+\begin{equation}
+  \label{eq:cap2_ir_sensibilidade}
+  \frac{\partial d}{\partial \Peff}
+  = -\frac{1}{\beta}\,\alpha^{1/\beta}\,\Peff^{-\left(1 + \frac{1}{\beta}\right)}
+  = -\frac{(d + d_0)^{\beta + 1}}{\alpha\,\beta}
+  \quad\Longrightarrow\quad
+  \absval{\frac{\partial d}{\partial \Peff}}
+  = \frac{(d + d_0)^{\beta + 1}}{\alpha\,\beta}.
+\end{equation}
+A \eqrefform{cap2_ir_sensibilidade} demonstra que o erro de distância por
+quantização ou ruído de \SI{1}{\lsb} cresce com a potência $(\beta + 1) \approx \num{2,90}$
+da distância efetiva $(d + d_0)$. Para os parâmetros conservadores iniciais de
+\texttt{imu\_auto\_calib\_init\_defaults()} ($\alpha = \num{160000}$,
+$\beta = \num{1,90}$, $d_0 = \SI{12,0}{\milli\metre}$, $c_{\mathrm{offset}} = \num{2,0}$,
+$k_{\mathrm{amb}} = \num{0,002}$, $\Pxtalk = \num{3,0}$), a distância lateral
+nominal com o robô centrado no corredor ($\frac{1}{2}\freeGap^{\mathrm{nom}} - \Wside = \SI{82,5}{\milli\metre} - \SI{36,0}{\milli\metre} = \SI{46,5}{\milli\metre}$)
+produz $\Praw \approx \num{75,2}$ \si{\lsb} em ambiente escuro e sensibilidade
+fina de $\SI{0,438}{\milli\metre\per\lsb}$. A distância aumenta rapidamente a
+incerteza: no limiar de detecção lateral ($\SI{89,0}{\milli\metre}$) atinge
+$\SI{2,136}{\milli\metre\per\lsb}$, em $\SI{150,0}{\milli\metre}$ eleva-se a
+$\SI{8,409}{\milli\metre\per\lsb}$ e no extremo $\SI{220,0}{\milli\metre}$
+alcança $\SI{23,825}{\milli\metre\per\lsb}$. Por outro lado, para distâncias
+muito curtas ($d \le \SI{18,0}{\milli\metre}$ nessa curva inicial), o conversor
+de \num{8} bits atinge o teto de \num{255} contagens e dispara a bandeira de
+saturação \texttt{PGSAT}, razão pela qual o ajuste robusto por IRLS
+Huber--Cauchy Levenberg--Marquardt (\texttt{imu\_math\_fit\_ir\_curve\_lm})
+adapta $(\alpha, \beta, c_{\mathrm{offset}})$ a cada sensor e pista sob a margem
+construtiva de $\pm\SI{5,0}{\milli\metre}$.
+
+\subsection{Pipeline Anti-\textit{Outliers} em Seis Estágios e Filtro Mediana-3}
+\label{sec:cap2_ir_pipeline}
+
+Para impedir que reflexões especulares em arestas, interferência luminosa
+externa ou erros transitórios no barramento I\textsuperscript{2}C corrompam o
+EKF ou o mapeamento Bayesiano, a rotina
+\texttt{prv\_read\_\allowbreak and\_\allowbreak filter\_\allowbreak channel}
+(\texttt{drv\_apds9960.c}) processa cada leitura em seis estágios sequenciais:
+\begin{enumerate}
+  \item \textbf{Descarte por saturação (\texttt{PGSAT}):} se o bit~6 de
+    \texttt{STATUS} estiver ativo, o driver limpa a flag via \texttt{PICLEAR}
+    (\texttt{0xE5}), descarta a amostra e sinaliza \texttt{valid = false}.
+  \item \textbf{Verificação de conversão (\texttt{PVALID}):} se o bit~1 estiver
+    nulo, mantém a última leitura válida por até \num{4} ciclos consecutivos antes
+    de invalidar o canal.
+  \item \textbf{Filtro anti-\textit{glitch} extremo (\texttt{0x00}/\texttt{0xFF}):}
+    leituras iguais a \texttt{0x00} ou \texttt{0xFF} cujo salto relativo à
+    amostra anterior exceda $\Delta P_{\min} = \num{20}$ \si{\lsb} são retidas
+    como suspeitas, exigindo confirmação idêntica em duas amostras consecutivas
+    antes de ingressar no filtro seguinte.
+  \item \textbf{Filtro não linear de mediana de 3 amostras ($\medtres{\cdot}$):}
+    calcula a mediana da janela móvel circular de três valores válidos de
+    \texttt{PDATA} em \texttt{prv\_med3\_u8}.
+  \item \textbf{Linearização física e compensação \texttt{CDATA}:} aplica
+    \eqref{eq:cap2_ir_peff} e \eqref{eq:cap2_ir_inverso}.
+  \item \textbf{\textit{Gate} de inovação cinemática em 2 amostras:} utilizando
+    a velocidade corrente $(v, \omega)$ publicada em \texttt{ROBOT\_POSE},
+    define-se o deslocamento máximo fisicamente admissível entre amostras
+    sucessivas por
+    \begin{equation}
+      \label{eq:cap2_gate_ir}
+      \begin{aligned}
+        \Delta d_{\max} &= \left(v_{\mathrm{chan}} + \SI{300,0}{\milli\metre\per\second}\right)\Delta t + \SI{15,0}{\milli\metre}, \\
+        v_{\mathrm{chan}} &=
+        \begin{cases}
+          \absval{v} + 40\absval{\omega}, & \text{canal frontal}, \\
+          \num{0,4}\absval{v} + (\Lside + 40)\absval{\omega}, & \text{canais laterais}.
+        \end{cases}
+      \end{aligned}
+    \end{equation}
+    Inovações $\absval{d_{\mathrm{cal}}[k] - \hat{d}[k-1]} > \Delta d_{\max}$ —
+    típicas ao cruzar uma abertura de corredor ou durante o aceno manual de
+    largada — só são aceitas quando confirmadas na amostra seguinte dentro da
+    banda de tolerância $\max(\Delta d_{\max}, \SI{25,0}{\milli\metre})$.
+\end{enumerate}
+
+A escolha do operador $\medtres{\cdot}$ em substituição a filtros lineares de
+média móvel ou IIR de primeira ordem fundamenta-se na \propref{cap2-mediana3},
+essencial para a detecção espacial precisa das bordas dos postes de
+$\SI{15,0}{\milli\metre}$ discutida no Capítulo~4.
+
+\begin{proposicao}{Rejeição Impulsiva e Preservação de Degraus pelo Filtro Mediana-3}{cap2-mediana3}
+Seja $y[k] = \medtres{x[k-2],\, x[k-1],\, x[k]}$ o operador causal de mediana de
+comprimento \num{3} aplicado a uma sequência discreta $\{x[k]\}$ \cite{tukey_1977}.
+Então:
+\begin{enumerate}
+  \item \textbf{Sinais raiz e preservação exata de degraus:} todo sinal
+    localmente monótono (constante por trechos com patamares de duração $\ge 2$
+    amostras, como a transição parede--abertura ou a travessia de um poste) é um
+    ponto fixo deslocado de $\medtres{\cdot}$ com atraso unitário exato de
+    \num{1} amostra, preservando integralmente a inclinação infinita da borda;
+  \item \textbf{Rejeição total de impulsos isolados:} qualquer \textit{outlier}
+    único de amplitude arbitrária $\Delta A \in \R$ sobreposto a um patamar
+    local é suprimido com erro identicamente nulo ($y[k] = x_0$), ao passo que
+    a média móvel linear $\bar{y}_3[k] = \frac{1}{3}\sum_{i=0}^{2} x[k-i]$
+    propaga um erro de $\Delta A / 3$ durante três amostras e atenua bordas em
+    rampa de três estágios.
+\end{enumerate}
+\end{proposicao}
+
+\begin{demonstracao}
+Considere inicialmente uma sequência em degrau ideal com transição no índice
+$k = k_0$ entre dois patamares constantes $A$ e $B$ ($A \neq B$), ou seja,
+$x[k] = A$ para $k < k_0$ e $x[k] = B$ para $k \ge k_0$ com permanência mínima
+de duas amostras em cada nível ($k_0$ e $k_0 + 1$). Avaliando a janela causal de
+três pontos $(x[k-2],\, x[k-1],\, x[k])$ para todo $k$:
+\begin{itemize}
+  \item Para $k \le k_0 - 1$: todos os três elementos valem $A$, portanto
+    $y[k] = \medtres{A, A, A} = A$;
+  \item Para $k = k_0$: a janela contém $(A, A, B)$, cujo valor mediano é
+    exatamente $A$, independentemente da ordem relativa entre $A$ e $B$;
+  \item Para $k = k_0 + 1$: a janela contém $(A, B, B)$, cuja mediana é
+    exatamente $B$;
+  \item Para $k \ge k_0 + 2$: a janela contém $(B, B, B)$ até o próximo degrau,
+    retornando $B$.
+\end{itemize}
+Logo, $y[k] = x[k - 1]$ para todo $k \in \Z$: a borda do degrau não sofre
+qualquer arredondamento ou suavização de transição, experimentando unicamente um
+atraso determinístico de $1$ amostra ($\SI{5,0}{\milli\second}$ a \SI{200}{\hertz}).
+Para um poste quadrado de $\SI{15,0}{\milli\metre}$ percorrido à velocidade de
+exploração $v = \SI{260}{\milli\metre\per\second}$, o tempo de trânsito diante do
+sensor vale $\SI{15,0}{\milli\metre} / \SI{260}{\milli\metre\per\second} \approx \SI{57,7}{\milli\second}$
+($\approx 11{,}5$ amostras a \SI{200}{\hertz}), satisfazendo com folga superior
+a $5\times$ a condição de permanência $\ge 2$ amostras. Em contraste, a média móvel de
+comprimento \num{3} gera nos instantes $k_0$ e $k_0 + 1$ os valores intermediários
+$\frac{2A + B}{3}$ e $\frac{A + 2B}{3}$, diluindo o salto espacial ao longo de
+três intervalos de amostragem.
+
+Para provar o item~2, suponha um patamar local $x_0$ corrompido no instante
+$k = k_p$ por um impulso isolado $x[k_p] = x_0 + \Delta A$, enquanto as demais
+amostras adjacentes valem $x_0$. Nas três janelas que contêm $x[k_p]$, isto é,
+$k \in \{k_p,\, k_p + 1,\, k_p + 2\}$, a tripla ordenada da janela possui sempre
+dois elementos iguais a $x_0$ e um elemento igual a $x_0 + \Delta A$. Seja
+$\Delta A > 0$ (tripla ordenada $(x_0, x_0, x_0 + \Delta A)$) ou $\Delta A < 0$
+(tripla ordenada $(x_0 + \Delta A, x_0, x_0)$), o elemento central da ordenação
+é invariavelmente $x_0$. Consequentemente, $y[k] - x_0 = 0$ para todo $k$,
+enquanto a média móvel linear produz $y_{\mathrm{MA}}[k] - x_0 = \Delta A / 3$
+em todas as três amostras $k \in \{k_p, k_p + 1, k_p + 2\}$.
+\end{demonstracao}
+
+A \figref{modelo_ir_apds} sintetiza em três painéis o comportamento físico e
+numérico completo dos sensores \texttt{APDS-9960}: a curva radiométrica não
+linear com compensação de luz ambiente, a lei cúbica aproximada de sensibilidade
+diferencial e a superioridade do pipeline de filtragem na rejeição de
+\textit{glitches} e preservação de degraus frente à média móvel.
+
+\begin{figure}[htbp]
+  \centering
+  \input{figuras/fig_modelo_ir_apds}
+  \caption{Modelagem óptica e filtragem não linear do sensor \texttt{APDS-9960}: (a) curva radiométrica direta sob variação de \texttt{CDATA}; (b) crescimento não linear da sensibilidade inversa com a distância; (c) comparação temporal da resposta ao degrau de um poste na presença de \textit{glitch} \texttt{0xFF}.}
+  \label{fig:modelo_ir_apds}
+  \fonte{Elaboração própria (2026), com base nos parâmetros de \texttt{imu\_auto\_calib.c} e \texttt{drv\_apds9960.c}.}
+\end{figure}

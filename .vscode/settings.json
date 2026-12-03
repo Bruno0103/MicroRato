@@ -32,5 +32,6 @@
     "--background-index",
     "--query-driver=**",
     "--compile-commands-dir=a:\\BackupDesktopFileBruno\\Estudos\\ESP\\ESP32\\MicroRato\\build"
-  ]
+  ],
+  "idf.flashType": "UART"
 }

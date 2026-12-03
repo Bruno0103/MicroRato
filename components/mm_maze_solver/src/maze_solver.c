@@ -28,13 +28,16 @@
 #define SOLVER_STRAIGHT_F2      0.78f
 #define SOLVER_STRAIGHT_F3      1.00f
 
-/** @brief Overhead temporal (ms) de desaceleração/transição em curvas de 90° e meia-volta 180°. */
-#define SOLVER_TURN90_OVERHEAD_MS   85.0f
-#define SOLVER_UTURN180_PENALTY_MS  650.0f
+/** @brief Overhead temporal (ms) de desaceleração pré-curva + pivô suave S-curve 90° (+60 ms settle) e 180° (2x90°). */
+#define SOLVER_TURN90_OVERHEAD_MS   680.0f
+#define SOLVER_UTURN180_PENALTY_MS  1400.0f
 
-/** @brief Custo mínimo admissível por passo Manhattan (ms) para heurística A* estritamente segura:
- *         `1000 * 0.7071 * (180 - 30) / 1400 = 75.76 ms` -> usa 74.0 ms para folga numérica. */
-#define SOLVER_A_STAR_MIN_STEP_MS   74.0f
+/** @brief Custo mínimo admissível por passo Manhattan (ms) calculado dinamicamente para heurística A*.
+ *  @note  Como toda trajetória utiliza apenas retas ortogonais e pivôs de 90° (zero diagonais),
+ *         o passo mínimo físico é `(180 - MAZE_CONSTRUCT_TOL_MM = 175 mm) / FAST_V_MAX_MM_S`,
+ *         multiplicado por `0,95` para garantir admissibilidade rigorosa do A*. */
+#define SOLVER_MIN_STEP_LEN_MM      (MAZE_CELL_SIZE_MM - MAZE_CONSTRUCT_TOL_MM)
+#define SOLVER_A_STAR_MIN_STEP_MS   (0.95f * ((1000.0f * SOLVER_MIN_STEP_LEN_MM) / FAST_V_MAX_MM_S))
 
 /* ============================================================================
  * Buffers Estáticos em PSRAM (.ext_ram.bss) Protegidos por Mutex em DRAM
@@ -50,6 +53,7 @@ static StaticSemaphore_t s_solver_mutex_buf;
 static EXT_RAM_BSS_ATTR uint16_t s_ff_dist[MAZE_MAX_SIZE][MAZE_MAX_SIZE];
 static EXT_RAM_BSS_ATTR uint16_t s_ff_dist_aux[MAZE_MAX_SIZE][MAZE_MAX_SIZE];
 static EXT_RAM_BSS_ATTR uint8_t s_ff_queue[SOLVER_CELL_COUNT][2];
+static EXT_RAM_BSS_ATTR uint8_t s_unvis_seeds[SOLVER_CELL_COUNT][2];
 
 /* Buffers estáticos do Dijkstra/A* em 1024 estados (x, y, dir) */
 typedef struct {
@@ -176,7 +180,7 @@ static bool prv_can_traverse(const maze_map_t *map, uint8_t x, uint8_t y,
  * @brief Preenche matriz de distâncias `dist_grid[16][16]` via BFS com fila circular de 256 posições.
  */
 static void prv_compute_flood_field(const maze_map_t *map,
-                                    const uint8_t seeds[][2], uint8_t seed_count,
+                                    const uint8_t seeds[][2], uint16_t seed_count,
                                     uint16_t dist_grid[MAZE_MAX_SIZE][MAZE_MAX_SIZE])
 {
     const uint8_t sz = map->size;
@@ -190,7 +194,7 @@ static void prv_compute_flood_field(const maze_map_t *map,
     uint16_t tail = 0U;
     uint16_t count = 0U;
 
-    for (uint8_t i = 0U; i < seed_count; i++) {
+    for (uint16_t i = 0U; i < seed_count; i++) {
         const uint8_t sx = seeds[i][0];
         const uint8_t sy = seeds[i][1];
         if ((sx < sz) && (sy < sz) && (dist_grid[sx][sy] == SOLVER_INF_DIST)) {
@@ -392,6 +396,49 @@ esp_err_t solver_flood_fill_to_target(const maze_map_t *map,
     return err;
 }
 
+esp_err_t solver_flood_fill_nearest_unvisited(const maze_map_t *map,
+                                              uint8_t cur_x, uint8_t cur_y,
+                                              maze_dir_t cur_dir,
+                                              uint8_t *out_next_x, uint8_t *out_next_y,
+                                              maze_dir_t *out_next_dir)
+{
+    esp_err_t err = prv_validate_ff_args(map, cur_x, cur_y, cur_dir,
+                                         out_next_x, out_next_y, out_next_dir);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    err = prv_acquire_solver_lock();
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    /* Coleta em PSRAM todas as células não visitadas fora de becos fechados como sementes 0 */
+    uint16_t seed_count = 0U;
+    for (uint8_t x = 0U; x < map->size; x++) {
+        for (uint8_t y = 0U; y < map->size; y++) {
+            const maze_cell_t *c = &map->grid[x][y];
+            if ((c->visited_count == 0U) && ((c->flags & CELL_FLAG_DEAD_END) == 0U)) {
+                s_unvis_seeds[seed_count][0] = x;
+                s_unvis_seeds[seed_count][1] = y;
+                seed_count++;
+            }
+        }
+    }
+
+    if (seed_count == 0U) {
+        prv_release_solver_lock();
+        return ESP_ERR_NOT_FOUND;
+    }
+
+    prv_compute_flood_field(map, (const uint8_t (*)[2])s_unvis_seeds, seed_count, s_ff_dist);
+    err = prv_pick_flood_neighbor(map, s_ff_dist, cur_x, cur_y, cur_dir,
+                                  out_next_x, out_next_y, out_next_dir);
+
+    prv_release_solver_lock();
+    return err;
+}
+
 /* ============================================================================
  * Min-Heap Binário Estático (1024 estados) e Modelo de Custos Dijkstra/A*
  * ========================================================================== */
@@ -483,17 +530,15 @@ static float prv_heuristic_ms(uint8_t x, uint8_t y,
 }
 
 /**
- * @brief Calcula o custo físico em milissegundos da transição `(x, y, cur_dir) -> (nx, ny, next_dir)`.
+ * @brief Calcula o custo físico em milissegundos da transição ortogonal `(x, y, cur_dir) -> (nx, ny, next_dir)`.
  *
  * @details
  * Considera:
  * - Comprimentos reais `width_x_mm` / `length_y_mm` e `max_safe_v_mm_s`;
  * - Aceleração progressiva em retas consecutivas (`c1 > c2 > c_cruise`) lendo a
  *   sequência de ancestrais em `s_parent_state`;
- * - Detecção de zigue-zague alternado (`L-R` ou `R-L`) para modelar velocidade
- *   diagonal de 45°;
- * - Penalidade por curva 90° ajustada à redução do vão livre `free_gap`;
- * - Penalidade severa para meia-volta de 180°.
+ * - Curvas por pivô estrito de 90° no próprio eixo (`SOLVER_TURN90_OVERHEAD_MS`);
+ * - Meia-volta de 180° via dois pivôs consecutivos de 90° (`SOLVER_UTURN180_PENALTY_MS`).
  */
 static float prv_edge_cost_ms(const maze_map_t *map,
                               uint16_t u_state,
@@ -507,10 +552,6 @@ static float prv_edge_cost_ms(const maze_map_t *map,
     const float step_a = along_x ? ca->width_x_mm : ca->length_y_mm;
     const float step_b = along_x ? cb->width_x_mm : cb->length_y_mm;
     const float step_mm = 0.5f * (step_a + step_b);
-
-    const float gap_a = along_x ? ca->free_gap_y_mm : ca->free_gap_x_mm;
-    const float gap_b = along_x ? cb->free_gap_y_mm : cb->free_gap_x_mm;
-    const float min_gap = fminf(gap_a, gap_b);
 
     const float v_cap = fminf(FAST_V_MAX_MM_S, fminf(ca->max_safe_v_mm_s, cb->max_safe_v_mm_s));
     const uint8_t turn_delta = (uint8_t)(((uint8_t)next_dir - (uint8_t)cur_dir) & 0x03U);
@@ -540,36 +581,13 @@ static float prv_edge_cost_ms(const maze_map_t *map,
     }
 
     if (turn_delta == 2U) {
-        /* Meia-volta de 180°: desaceleração até parada, pivô/arco largo e retomada */
-        const float v_rev = fmaxf(120.0f, fminf(v_cap, FAST_V_TURN_180_MM_S));
-        return SOLVER_UTURN180_PENALTY_MS + (1000.0f * step_mm) / v_rev;
+        /* Meia-volta de 180° via dois pivôs estritos de 90° no próprio eixo */
+        return SOLVER_UTURN180_PENALTY_MS + ((1000.0f * step_mm) / fmaxf(120.0f, v_cap * 0.8f));
     }
 
-    /* Curva de 90° (turn_delta == 1 direita ou 3 esquerda):
-     * Verifica se o passo anterior girou no sentido oposto -> padrão diagonal L-R-L-R */
-    bool is_alt_diag = false;
-    const uint16_t prev = s_parent_state[u_state];
-    if (prev != SOLVER_INVALID_STATE) {
-        const maze_dir_t prev_dir = (maze_dir_t)(prev & 0x03U);
-        const uint8_t prev_turn = (uint8_t)(((uint8_t)cur_dir - (uint8_t)prev_dir) & 0x03U);
-        if (((turn_delta == 1U) && (prev_turn == 3U)) ||
-            ((turn_delta == 3U) && (prev_turn == 1U))) {
-            is_alt_diag = true;
-        }
-    }
-
-    const float gap_ratio = fmaxf(0.55f, fminf(1.1f, min_gap / MAZE_FREE_GAP_NOMINAL_MM));
-
-    if (is_alt_diag && (min_gap >= 152.0f)) {
-        /* Trecho diagonal 45°: encurta caminho efetivo por sqrt(2)/2 e mantém alta velocidade */
-        const float v_diag = fmaxf(150.0f, fminf(v_cap, FAST_V_DIAG_MM_S * gap_ratio));
-        return (1000.0f * (0.70710678f * step_mm)) / v_diag;
-    }
-
-    /* Curva suave ortogonal de 90° limitada pelo vão real */
-    const float v_turn = fmaxf(120.0f, fminf(v_cap, FAST_V_TURN_90_MM_S * gap_ratio));
-    const float overhead = SOLVER_TURN90_OVERHEAD_MS * (MAZE_FREE_GAP_NOMINAL_MM / fmaxf(min_gap, 110.0f));
-    return overhead + (1000.0f * step_mm) / v_turn;
+    /* Curva por pivô estrito de 90° no próprio eixo (zero arcos, minimiza erros de orientação) */
+    const float v_after_pivot = fmaxf(120.0f, fminf(v_cap, FAST_V_MAX_MM_S * SOLVER_STRAIGHT_F1));
+    return SOLVER_TURN90_OVERHEAD_MS + ((1000.0f * step_mm) / v_after_pivot);
 }
 
 /**

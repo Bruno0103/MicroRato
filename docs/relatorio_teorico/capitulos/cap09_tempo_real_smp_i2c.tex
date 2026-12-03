@@ -1,0 +1,525 @@
+% ==============================================================================
+% cap09_tempo_real_smp_i2c.tex — Tempo Real SMP, Pub/Sub Lock-Free e Multiplexação I2C
+% ==============================================================================
+% Projeto   : Micromouse MicroRato — X Torneio Universitário de Robótica (X TUR)
+% Instituição: Universidade Federal de Uberlândia (UFU)
+% Fontes C17: PROJECT_MAP.md, sdkconfig.defaults
+%             components/mm_topic_bus/src/topic_bus.c (.h)
+%             components/mm_hal_i2c/src/hal_i2c_bus.c (.h)
+%             components/mm_drv_lsm6ds3/src/drv_lsm6ds3.c
+%             components/mm_drv_apds9960/src/drv_apds9960.c
+% ==============================================================================
+
+\chapter{Sistemas de Tempo Real Multinúcleo, Comunicação Lock-Free e Multiplexação \texorpdfstring{I\textsuperscript{2}C}{I2C}}
+\label{cap:tempo_real}
+
+A consistência dos algoritmos de estimação, controle adaptativo e planejamento
+geométrico deduzidos nos capítulos precedentes depende diretamente da
+previsibilidade temporal e do isolamento espacial do software embarcado. Em um
+microcontrolador \texttt{ESP32-WROVER-E} de dois núcleos Xtensa LX6 a
+\SI{240}{\mega\hertz} executando o \texttt{ESP-IDF v6.1.0} sobre o kernel
+\texttt{FreeRTOS} em multiprocessamento simétrico (SMP)
+\cite{espressif_wrover_e_2026,espressif_espidf_2026,freertos_smp_2024}, a
+ausência de particionamento rigoroso entre malhas rápidas de controle e rotinas
+pesadas de planejamento em grafo introduziria atrasos variáveis
+(\textit{jitter}), inversão de prioridade ou colisões de barramento. Este
+capítulo formaliza o escalonamento preemptivo por prioridades fixas das dez
+tarefas do firmware mediante Análise de Tempo de Resposta (RTA), demonstra as
+propriedades de segurança concorrente do barramento \texttt{mm\_topic\_bus} e
+prova a isolação elétrica e o orçamento temporal da multiplexação SDA em
+\texttt{I2C1}.
+
+% ==============================================================================
+\section{Escalonamento Preemptivo FreeRTOS SMP Dual-Core e Análise RTA}
+\label{sec:cap9_escalonamento_smp}
+% ==============================================================================
+
+O kernel \texttt{FreeRTOS} é configurado com \textit{tick} de sistema de
+\SI{1}{\milli\second} (\texttt{CONFIG\_FREERTOS\_HZ=1000}), suporte SMP ativado
+(\texttt{CONFIG\_FREERTOS\_UNICORE=n}) e detecção de estouro de pilha por
+canário (\texttt{CONFIG\_FREERTOS\_CHECK\_STACKOVERFLOW\_CANARY=y}). Cada
+tarefa operacional possui afinidade estática fixada por núcleo
+(\texttt{xTaskCreateStaticPinnedToCore} ou \texttt{xTaskCreatePinnedToCore}) e
+cadência garantida por \texttt{xTaskDelayUntil()} ou notificação direta por
+interrupção (\texttt{ESP\_TIMER\_ISR} $\to$ \texttt{ulTaskNotifyTake})
+\cite{barry_freertos_2024}.
+
+A divisão funcional entre núcleos segrega deterministicamente os domínios de
+tempo real crítico (\textit{hard real-time}) e de deliberação tática:
+\begin{itemize}
+  \item \textbf{Core 1 (\texttt{APP\_CPU}):} concentra exclusivamente as cinco
+    tarefas de aquisição sensorial rápida, estimação de estado EKF e controle em
+    malha fechada (\SI{200}{\hertz} a \SI{1000}{\hertz}), isoladas de operações
+    em memória Flash NVS, escrita em UART e travessias de grafo.
+  \item \textbf{Core 0 (\texttt{PRO\_CPU}):} executa as cinco tarefas de
+    supervisão (FSM a \SI{50}{\hertz}), mapeamento Bayesiano (\SI{100}{\hertz}),
+    planejamento em grafo/trajetória (\SI{50}{\hertz}), interface homem-máquina
+    (\SI{100}{\hertz}) e telemetria ANSI VT100 ($\le \SI{10}{\hertz}$).
+\end{itemize}
+A \tabref{tasks_freertos} consolida os parâmetros exatos das dez tarefas
+extraídos das fontes C17 e do mapa técnico do projeto.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Arquitetura completa das \num{10} tarefas FreeRTOS SMP do firmware MicroRato.}
+  \label{tab:tasks_freertos}
+  \scriptsize
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabular}{@{}llccccc@{}}
+    \toprule
+    \textbf{Tarefa} & \textbf{Módulo} & \textbf{Core} & \textbf{Prio} & \textbf{Stack (\si{\byte})} & \textbf{Período $\periodRT_i$ (Freq.)} & \textbf{Primitiva Temporal} \\
+    \midrule
+    \texttt{task\_odom\_pcnt}      & \texttt{drv\_encoder\_pcnt.c} & 1 & 10 & \num{3584} (est.) & \SI{1,0}{\milli\second} (\SI{1000}{\hertz}) & \texttt{xTaskDelayUntil} \\
+    \texttt{task\_motion\_ctrl}    & \texttt{motion\_ctrl.c}       & 1 & 10 & \num{5120} (pin.) & \SI{1,0}{\milli\second} (\SI{1000}{\hertz}) & \texttt{xTaskDelayUntil} \\
+    \texttt{task\_i2c0\_imu\_front}& \texttt{drv\_lsm6ds3.c}       & 1 &  9 & \num{4096} (est.) & \SI{2,5}{\milli\second} (\SI{400}{\hertz}\textsuperscript{a}) & \texttt{esp\_timer} + Notify \\
+    \texttt{task\_state\_est}      & \texttt{state\_estimator.c}   & 1 &  9 & \num{6144} (pin.) & \SI{1,0}{\milli\second} (\SI{1000}{\hertz}) & \texttt{xTaskDelayUntil} \\
+    \texttt{task\_i2c1\_ir\_sides} & \texttt{drv\_apds9960.c}      & 1 &  8 & \num{4096} (est.) & \SI{5,0}{\milli\second} (\SI{200}{\hertz})  & \texttt{xTaskDelayUntil} \\
+    \midrule
+    \texttt{task\_supervisor}      & \texttt{supervisor.c}         & 0 &  7 & \num{4096} (est.) & \SI{20,0}{\milli\second} (\SI{50}{\hertz})  & \texttt{xTaskDelayUntil} \\
+    \texttt{task\_mapper}          & \texttt{maze\_map.c}          & 0 &  6 & \num{4096} (est.) & \SI{10,0}{\milli\second} (\SI{100}{\hertz}) & \texttt{xTaskDelayUntil} \\
+    \texttt{task\_nav\_planner}    & \texttt{supervisor.c}         & 0 &  5 & \num{6144} (est.) & \SI{20,0}{\milli\second} (\SI{50}{\hertz})  & \texttt{xTaskDelayUntil} \\
+    \texttt{task\_hmi\_led\_btn}   & \texttt{hmi\_manager.c}       & 0 &  4 & \num{3584} (est.) & \SI{10,0}{\milli\second} (\SI{100}{\hertz}) & \texttt{xTaskDelayUntil} \\
+    \texttt{task\_console\_viz}    & \texttt{console\_viz.c}       & 0 &  2 & \num{4096} (est.) & \SI{100,0}{\milli\second} ($\le\SI{10}{\hertz}$) & \texttt{xTaskNotifyWait} \\
+    \bottomrule
+  \end{tabular}
+  \fonte{Extraído diretamente dos fontes C17 e \texttt{PROJECT\_MAP.md} (2026). \textsuperscript{a}Sensor IMU lido a \SI{400}{\hertz} (\texttt{LSM6\_TIMER\_PERIOD\_US = 2500}) e IR frontal em ciclos alternados a \SI{200}{\hertz}; em \texttt{robot\_params.h}, \texttt{TASK\_I2C0\_PERIOD\_MS = 2} atua apenas como referência nominal de macro.}
+\end{table}
+
+\subsection{Fator de Utilização e Teste Exato de Análise de Tempo de Resposta (RTA)}
+\label{sec:cap9_rta}
+
+Considere o conjunto de tarefas periódicas fixadas em um núcleo específico $\Gamma_c =
+\{\tau_i\}$, em que cada tarefa $\tau_i$ caracteriza-se por pior tempo de execução
+$\wcet_i$, período $\periodRT_i$ e prazo limite implícito $\deadlineRT_i = \periodRT_i$.
+Em escalonamento monotônico por taxa (\textit{Rate Monotonic Scheduling}, RMS),
+\citeonline{liu_1973} provam que atribuições estritamente ordenadas por períodos
+crescentes são escalonáveis caso a utilização total $\utilCPU = \sum_{i=1}^{n} \wcet_i / \periodRT_i$
+obedeça à cota suficiente:
+\begin{equation}
+  \label{eq:cap9_liu_layland}
+  \utilCPU_{\mathrm{LL}}(n) = n\left(2^{1/n} - 1\right),
+  \qquad
+  \utilCPU_{\mathrm{LL}}(5) = 5\left(2^{1/5} - 1\right) \approx \num{0,7435}\;(\SI{74,35}{\percent}).
+\end{equation}
+
+Entretanto, como a \tabref{tasks_freertos} apresenta pares de tarefas com mesma
+prioridade numérica no Core~1 (prioridades \num{10} e \num{9}) e uma ordenação
+orientada à criticidade no Core~0 (\texttt{task\_supervisor} de \SI{20}{\milli\second}
+com prioridade superior à \texttt{task\_mapper} de \SI{10}{\milli\second}), a
+cota de Liu--Layland isolada não basta para certificar cada tarefa individualmente.
+Adota-se, portanto, o teste exato necessário e suficiente de \textbf{Análise de
+Tempo de Resposta (RTA)} formulado por \citeonline{joseph_1986} e generalizado
+por \citeonline{buttazzo_2024} para contemplar bloqueio máximo por seções
+críticas $B_i$ e interferência de pares de mesma prioridade $ep(i)$:
+\begin{equation}
+  \label{eq:cap9_rta_rec}
+  \respTime_i^{(k+1)} = \wcet_i + B_i + \sum_{m \in ep(i)} \wcet_m
+  + \sum_{j \in hp(i)} \left\lceil \frac{\respTime_i^{(k)}}{\periodRT_j} \right\rceil \wcet_j,
+  \qquad
+  \respTime_i^{(0)} = \wcet_i + B_i + \sum_{m \in ep(i)} \wcet_m,
+\end{equation}
+onde $hp(i)$ denota o conjunto de tarefas com prioridade estritamente superior à
+de $\tau_i$ no mesmo núcleo e $ep(i)$ denota o conjunto de tarefas de igual
+prioridade distintos de $\tau_i$. A iteração monotônica não decrescente
+converge ao menor ponto fixo $\respTime_i^{\star} = \respTime_i^{(k+1)} =
+\respTime_i^{(k)}$; a tarefa $\tau_i$ é certificada como escalonável se e
+somente se $\respTime_i^{\star} \le \deadlineRT_i$.
+
+\begin{proposicao}{Escalonabilidade Analítica do Core~1 sob Orçamentos Alvo de WCET}{rta-core1}
+Adotando para o núcleo em tempo real crítico (Core~1 a \SI{240}{\mega\hertz}
+com FPU de precisão simples \texttt{-O2}) os orçamentos de projeto de pior tempo
+de execução de CPU ($\wcet_i$ alvo) listados na \tabref{rta_core1} e um teto de
+bloqueio por seções críticas/\textit{spinlocks} de $B_i = \SI{15}{\micro\second}$,
+verifica-se que: (i) a utilização total de CPU vale $\utilCPU_{\mathrm{Core1}} =
+\SI{52,8}{\percent} < \utilCPU_{\mathrm{LL}}(5) = \SI{74,35}{\percent}$; e (ii)
+todas as cinco tarefas convergem em ponto fixo exato com folga mínima superior a
+\SI{42}{\percent} do respectivo prazo limite, inclusive sob latência dividida
+(\textit{split-phase}) de transação I\textsuperscript{2}C.
+\end{proposicao}
+
+\begin{demonstracao}
+Ressalta-se explicitamente que os valores $\wcet_i$ empregados nesta análise
+constituem \textbf{orçamentos e limites alvo de projeto} para o código compilado
+em Xtensa LX6 a \SI{240}{\mega\hertz}: enquanto a corretude algorítmica e a
+integração temporal entre tarefas foram verificadas na suíte de testes
+determinísticos em host C17 (\num{9}/\num{9} suítes aprovadas, \num{3868}
+verificações), não se executaram medições em bancada por oscilador lógico ou
+contadores de ciclo (\texttt{CCOUNT}) sobre o silício físico. Calcula-se
+primeiro o fator total de utilização no Core~1:
+\begin{align*}
+  \utilCPU_{\mathrm{Core1}}
+  &= \frac{35}{1000} + \frac{180}{1000} + \frac{260}{1000} + \frac{85}{2500} + \frac{95}{5000} \\
+  &= \num{0,035} + \num{0,180} + \num{0,260} + \num{0,034} + \num{0,019}
+  = \num{0,528}\;(\SI{52,8}{\percent}),
+\end{align*}
+assegurando $\SI{47,2}{\percent}$ de reserva computacional para interrupções de
+temporizador e controlador I\textsuperscript{2}C. Executam-se agora as iterações
+de ponto fixo \eqref{eq:cap9_rta_rec} em microssegundos:
+
+\textbf{1. Prioridade 10 ($\tau_1$: \texttt{task\_odom\_pcnt} e $\tau_2$: \texttt{task\_motion\_ctrl}):}
+Aqui $hp(\tau_1) = hp(\tau_2) = \emptyset$ e cada uma sofre no máximo uma
+interferência de igual prioridade da outra dentro do quadro de \SI{1000}{\micro\second}:
+\[
+  \respTime_1^{(0)} = 35 + 15 + 180 = \SI{230}{\micro\second}, \qquad
+  \respTime_2^{(0)} = 180 + 15 + 35 = \SI{230}{\micro\second}.
+\]
+Sem preempções superiores, ambas convergem na iteração inicial com
+$\respTime_1^{\star} = \respTime_2^{\star} = \SI{230}{\micro\second} \le \SI{1000}{\micro\second}$
+(folga de \SI{770}{\micro\second}).
+
+\textbf{2. Prioridade 9 ($\tau_3$: \texttt{task\_state\_est} e $\tau_4$: \texttt{task\_i2c0\_imu\_front}):}
+Neste nível, $hp = \{\tau_1, \tau_2\}$ totaliza $\wcet_1 + \wcet_2 = \SI{215}{\micro\second}$
+a cada $\SI{1000}{\micro\second}$, e as tarefas de prioridade~9 compartilham o
+nível. Para $\tau_3$ (\SI{1000}{\micro\second}):
+\begin{align*}
+  \respTime_3^{(0)} &= 260 + 15 + 85 = \SI{360}{\micro\second}, \\
+  \respTime_3^{(1)} &= 360 + \left\lceil\frac{360}{1000}\right\rceil(35 + 180) = 360 + 215 = \SI{575}{\micro\second}, \\
+  \respTime_3^{(2)} &= 360 + \left\lceil\frac{575}{1000}\right\rceil(215) = \SI{575}{\micro\second} \quad (\text{convergiu}).
+\end{align*}
+Logo, $\respTime_3^{\star} = \SI{575}{\micro\second} \le \SI{1000}{\micro\second}$
+(folga de \SI{425}{\micro\second}, equivalente a \SI{42,5}{\percent}). Para
+$\tau_4$, o tempo ativo de CPU vale $\wcet_4 = \SI{85}{\micro\second}$
+(enquadramento de driver, conversão SI e filtro mediana-3), pois durante a
+transferência física no barramento \texttt{I2C0} (no máximo
+$T_{\mathrm{I2C0},\max} \approx \SI{645}{\micro\second}$ nos ciclos alternados
+em que ocorre leitura da IMU e do APDS frontal) a tarefa suspende-se no
+semáforo interno do driver \texttt{i2c\_master}, cedendo a CPU a $\tau_3$ e
+$\tau_5$. Em termos de escalonamento puro de CPU, $\respTime_{4,\mathrm{CPU}}^{\star}
+= \SI{575}{\micro\second}$. Mesmo no modelo conservador de latência fim a fim
+(\textit{split-phase}) somando $T_{\mathrm{I2C0},\max} = \SI{645}{\micro\second}$ e
+eventual segunda ativação de $\{\tau_1,\tau_2,\tau_3\}$ ao cruzar a fronteira de
+\SI{1000}{\micro\second}, obtém-se $\respTime_{4,\mathrm{e2e}} \le
+85 + 645 + 15 + 2(215 + 260) = \SI{1695}{\micro\second} \le \deadlineRT_4 =
+\SI{2500}{\micro\second}$ (folga de \SI{805}{\micro\second}).
+
+\textbf{3. Prioridade 8 ($\tau_5$: \texttt{task\_i2c1\_ir\_sides}):}
+Com $ep(\tau_5) = \emptyset$ e $hp(\tau_5) = \{\tau_1,\tau_2,\tau_3,\tau_4\}$:
+\begin{align*}
+  \respTime_5^{(0)} &= 95 + 15 = \SI{110}{\micro\second}, \\
+  \respTime_5^{(1)} &= 110 + \left\lceil\frac{110}{1000}\right\rceil(35 + 180 + 260)
+                    + \left\lceil\frac{110}{2500}\right\rceil(85) = 110 + 475 + 85 = \SI{670}{\micro\second}, \\
+  \respTime_5^{(2)} &= 110 + \left\lceil\frac{670}{1000}\right\rceil(475)
+                    + \left\lceil\frac{670}{2500}\right\rceil(85) = \SI{670}{\micro\second} \quad (\text{convergiu}).
+\end{align*}
+Portanto $\respTime_{5,\mathrm{CPU}}^{\star} = \SI{670}{\micro\second} \ll
+\deadlineRT_5 = \SI{5000}{\micro\second}$; mesmo adicionando a janela física de
+leitura sequencial dos dois canais laterais em \texttt{I2C1} ($\approx
+\SI{610}{\micro\second}$) e preempções de dois quadros de \SI{1}{\milli\second},
+a latência fim a fim permanece inferior a $\SI{1900}{\micro\second} < \SI{5000}{\micro\second}$.
+\end{demonstracao}
+
+\begin{table}[htbp]
+  \centering
+  \caption{Resultado da Análise de Tempo de Resposta (RTA) no Core~1 sob orçamentos alvo de WCET ($B_i = \SI{15}{\micro\second}$).}
+  \label{tab:rta_core1}
+  \footnotesize
+  \begin{tabular}{@{}lcccccc@{}}
+    \toprule
+    \textbf{Tarefa (Core 1)} & \textbf{$\periodRT_i = \deadlineRT_i$ [\si{\micro\second}]} & \textbf{$\wcet_i$ alvo [\si{\micro\second}]} & \textbf{$\utilCPU_i$ [\si{\percent}]} & \textbf{$\respTime_{i,\mathrm{CPU}}^{\star}$ [\si{\micro\second}]} & \textbf{$\respTime_{i,\mathrm{e2e}}$ [\si{\micro\second}]} & \textbf{Folga [\si{\percent}]} \\
+    \midrule
+    \texttt{task\_odom\_pcnt}       & \num{1000} & \num{35}  & \num{3,5}  & \num{230} & \num{230}  & \num{77,0} \\
+    \texttt{task\_motion\_ctrl}     & \num{1000} & \num{180} & \num{18,0} & \num{230} & \num{230}  & \num{77,0} \\
+    \texttt{task\_state\_est}       & \num{1000} & \num{260} & \num{26,0} & \num{575} & \num{575}  & \num{42,5} \\
+    \texttt{task\_i2c0\_imu\_front} & \num{2500} & \num{85}  & \num{3,4}  & \num{575} & \num{1695} & \num{32,2}\textsuperscript{a} \\
+    \texttt{task\_i2c1\_ir\_sides}  & \num{5000} & \num{95}  & \num{1,9}  & \num{670} & \num{1900} & \num{62,0}\textsuperscript{a} \\
+    \midrule
+    \textbf{Total / Limite LL(5)}   & ---        & ---       & \textbf{\num{52,8}} & \multicolumn{3}{r}{Cota Liu--Layland: \SI{74,35}{\percent} (Escalonável)} \\
+    \bottomrule
+  \end{tabular}
+  \fonte{Cálculo analítico de ponto fixo RTA baseado nas taxas de \texttt{PROJECT\_MAP.md} (2026). \textsuperscript{a}Folga calculada conservadoramente sobre a latência fim a fim \textit{split-phase} incluindo transferências I\textsuperscript{2}C a \SI{400}{\kilo\hertz}.}
+\end{table}
+
+No Core~0, aplicando orçamentos alvo de navegação em regime permanente
+(\texttt{task\_supervisor}: $\wcet_6 = \SI{0,15}{\milli\second}$, $\periodRT_6 = \SI{20}{\milli\second}$;
+\texttt{task\_mapper}: $\wcet_7 = \SI{0,35}{\milli\second}$, $\periodRT_7 = \SI{10}{\milli\second}$;
+\texttt{task\_nav\_planner}: $\wcet_8 = \SI{3,20}{\milli\second}$, $\periodRT_8 = \SI{20}{\milli\second}$;
+\texttt{task\_hmi\_led\_btn}: $\wcet_9 = \SI{0,12}{\milli\second}$, $\periodRT_9 = \SI{10}{\milli\second}$;
+\texttt{task\_console\_viz}: $\wcet_{10} = \SI{2,80}{\milli\second}$, $\periodRT_{10} = \SI{100}{\milli\second}$),
+a utilização total resulta em $\utilCPU_{\mathrm{Core0}} = \num{0,75} + \num{3,50} +
+\num{16,00} + \num{1,20} + \num{2,80} = \SI{24,25}{\percent}$. Mesmo considerando
+que \texttt{task\_hmi\_led\_btn} ($\periodRT_9 = \SI{10}{\milli\second}$) tem
+prioridade inferior à de \texttt{task\_nav\_planner} ($\periodRT_8 =
+\SI{20}{\milli\second}$), seu tempo de resposta no pior caso vale
+$\respTime_9^{\star} = 0{,}12 + 0{,}15 + 0{,}35 + 3{,}20 = \SI{3,82}{\milli\second}
+\le \SI{10,0}{\milli\second}$, e a tarefa \texttt{task\_console\_viz} conclui
+em $\respTime_{10}^{\star} = \SI{7,24}{\milli\second} \le \SI{100}{\milli\second}$.
+Rotinas longas não periódicas (\texttt{imu\_auto\_calib\_run} em
+\texttt{STATE\_CALIBRATING} e gravação NVS ao término de
+\texttt{STATE\_RETURNING\_HOME}) ocorrem exclusivamente com o robô estacionário
+na partida, sem afetar a cadência de \SI{50}{\hertz} de
+\texttt{task\_supervisor} nem a malha de \SI{1000}{\hertz} no Core~1.
+
+% ==============================================================================
+\section{Barramento Pub/Sub Zero-Allocation e Particionamento de Memória}
+\label{sec:cap9_topic_bus_memoria}
+% ==============================================================================
+
+A troca de mensagens entre os dois núcleos e entre tarefas de diferentes taxas
+realiza-se integralmente através do componente \texttt{mm\_topic\_bus}
+(\texttt{topic\_bus.c}). Todas as estruturas trafegadas são tipos planos POD
+(\textit{Plain Old Data}, sem ponteiros pendentes) armazenados em vetores
+estáticos na seção BSS via \texttt{xQueueCreateStatic()} e
+\texttt{xSemaphoreCreateMutexStatic()}, consumindo exatamente
+\SI{20290}{\byte} em DRAM interna e eliminando fragmentação ou falhas de
+alocação dinâmica em tempo de corrida.
+
+\subsection{Semântica \textit{Latest-Value Mailbox} versus Filas FIFO e Prevenção de Deadlocks}
+\label{sec:cap9_mailbox_fifo}
+
+O barramento emprega duas semânticas complementares de fila conforme a natureza
+física do dado:
+\begin{enumerate}
+  \item \textbf{\textit{Mailboxes} de profundidade 1 (\texttt{xQueueOverwrite} / \texttt{xQueuePeek}):}
+    adotados nos \num{9} tópicos de estado contínuo (\texttt{ODOM\_RAW},
+    \texttt{IMU\_RAW}, \texttt{IR\_DIST}, \texttt{ROBOT\_POSE},
+    \texttt{MOTOR\_TELEM}, \texttt{SYSTEM\_STATE}, \texttt{NAV\_STATUS},
+    \texttt{MAZE\_SUMMARY} e \texttt{CELL\_TRUTH}). Este nono tópico transporta a
+    verdade estrutural da célula corrente (\texttt{msg\_cell\_truth\_t}, com
+    contorno local e dos quatro vizinhos cardeais) de \texttt{task\_mapper}
+    (Core~0) para \texttt{state\_estimator} (Core~1) sob seção crítica por
+    \textit{spinlock} ($< \SI{1}{\micro\second}$), sem tocar o mutex do mapa. Em
+    malhas de controle em tempo real, o consumo de amostras antigas enfileiradas
+    introduziria atraso de fase destrutivo; a sobrescrita não bloqueante assegura
+    que todo leitor (\textit{peek} com \textit{timeout} nulo) obtenha sempre o
+    estado mais recente em $O(1)$, sem esvaziar o tópico para os demais
+    consumidores.
+  \item \textbf{Filas FIFO sem perda (\texttt{xQueueSend} / \texttt{xQueueReceive}):}
+    empregadas nos \num{3} canais discretos em que cada transição possui
+    semântica transacional irrepetível: \texttt{HMI\_EVENT} (\num{16} posições),
+    \texttt{CELL\_EVENT} (\num{16} posições) e \texttt{TRAJECTORY\_CMD}
+    (\num{32} posições de \texttt{motion\_segment\_t}).
+\end{enumerate}
+
+O acesso ao mapa central \texttt{s\_central\_maze} ($\approx \SI{15}{\kbyte}$ em
+BSS) evita cópias inter-tarefas mediante bloqueio explícito por
+\texttt{s\_maze\_mutex} (\texttt{topic\_bus\_maze\_acquire\_read/write}), um
+\textit{mutex} FreeRTOS dotado de herança automática de prioridade que limita o
+tempo de inversão caso \texttt{task\_console\_viz} (prioridade~2) detenha a
+leitura momentaneamente quando \texttt{task\_nav\_planner} (prioridade~5)
+solicitar acesso \cite{barry_freertos_2024}. Além disso, três invariantes
+estruturais eliminam integralmente a possibilidade de impasse (\textit{deadlock} ABBA):
+\begin{itemize}
+  \item \textbf{Agregação dividida de \texttt{IR\_DIST}:} como o canal frontal é
+    publicado por \texttt{task\_i2c0\_imu\_front} e os canais laterais por
+    \texttt{task\_i2c1\_ir\_sides}, \texttt{prv\_update\_ir\_agg()} impõe uma
+    ordem estrita de aquisição (\texttt{s\_ir\_pub\_mutex} $\to$
+    \textit{spinlock} \texttt{s\_ir\_mux} $\to$ liberação de \texttt{s\_ir\_mux}
+    $\to$ \texttt{xQueueOverwrite}), mantendo uma única hierarquia de bloqueios.
+  \item \textbf{Notificações fora de seções críticas:} em \texttt{prv\_notify\_viz()},
+    os ponteiros de tarefa e máscaras são copiados sob \texttt{s\_viz\_mux} e
+    a chamada \texttt{xTaskNotify(..., eSetBits)} ocorre estritamente após
+    \texttt{portEXIT\_CRITICAL\_SAFE()}, em conformidade com as regras SMP do
+    \texttt{ESP-IDF v6.1.0}. De modo análogo, \texttt{topic\_bus\_maze\_release\_write()}
+    libera \texttt{s\_maze\_mutex} antes de publicar \texttt{MAZE\_SUMMARY} e
+    despertar \texttt{task\_console\_viz}.
+  \item \textbf{Callback de quiralidade desacoplado:} em \texttt{maze\_map.c}, o
+    retorno \texttt{s\_pose\_shift\_cb} que corrige a pose do EKF é invocado
+    somente após a liberação de \texttt{s\_maze\_mutex}, impedindo ciclo entre
+    \texttt{s\_maze\_mutex} e o \textit{spinlock} \texttt{s\_state\_mux} de
+    \texttt{state\_estimator.c}.
+\end{itemize}
+
+\subsection{Particionamento Determinístico DRAM Interna versus PSRAM Externa}
+\label{sec:cap9_memoria_psram}
+
+Embora o módulo \texttt{ESP32-WROVER-E} disponha de \SI{8}{\mbyte} de memória
+PSRAM Quad a \SI{80}{\mega\hertz}, o acesso à PSRAM atravessa a cache SPI e
+torna-se indisponível ou de latência não determinística durante gravações em
+Flash SPI (NVS) e em rotinas de interrupção \cite{espressif_wrover_e_2026}. Por
+esse motivo, o firmware impõe um particionamento estrito em tempo de compilação:
+\begin{itemize}
+  \item \textbf{DRAM Interna Estática (\SI{85950}{\byte} de \SI{180736}{\byte},
+    \SI{47,56}{\percent}):} abriga todas as pilhas (\textit{stacks}) e blocos
+    TCB das \num{10} tarefas FreeRTOS, todos os \textit{mutexes}, todas as filas
+    do \texttt{mm\_topic\_bus}, o mapa central \texttt{s\_central\_maze}, o estado
+    do EKF e o \textit{ring buffer} espacial, garantindo $\SI{94786}{\byte}$
+    livres e cumprindo a meta de segurança $< \SI{55}{\percent}$.
+  \item \textbf{PSRAM Externa (\texttt{.ext\_ram.bss}: \SI{58928}{\byte}):}
+    hospeda por meio do atributo \texttt{EXT\_RAM\_BSS\_ATTR}
+    (\texttt{CONFIG\_SPIRAM\_ALLOW\_BSS\_SEG\_EXTERNAL\_MEMORY=y}) os grandes
+    vetores não acessados por ISR ou DMA no Core~0: \SI{27672}{\byte} em
+    \texttt{libmm\_supervisor.a} (\texttt{s\_fast\_segs[384]} e \texttt{maze\_path\_t}),
+    \SI{23064}{\byte} em \texttt{libmm\_maze\_solver.a} (matrizes do grafo de
+    \num{1024} estados e \textit{min-heap}) e \SI{8192}{\byte} em
+    \texttt{libmm\_console\_viz.a} (\texttt{s\_viz\_buf}).
+\end{itemize}
+Durante a gravação do mapa na Flash NVS (\texttt{storage\_nvs.c}), um buffer
+transitório de $\approx \SI{15}{\kbyte}$ é alocado e liberado imediatamente em
+DRAM interna (\texttt{MALLOC\_CAP\_INTERNAL}), mantendo segurança absoluta
+enquanto a cache da PSRAM/Flash é suspensa pelo controlador SPI0.
+
+% ==============================================================================
+\section{Análise Elétrica e Temporal da Multiplexação SDA em \texttt{I2C1}}
+\label{sec:cap9_i2c_sdamux}
+% ==============================================================================
+
+Os três sensores ópticos \texttt{APDS-9960} empregados no robô possuem endereço
+I\textsuperscript{2}C de \num{7} bits fixo de fábrica igual a \texttt{0x39}
+(\texttt{I2C\_ADDR\_APDS9960}) \cite{broadcom_apds9960_2015}. Enquanto o sensor
+frontal compartilha o barramento \texttt{I2C0} (\texttt{GPIO21/22}) com a IMU
+\texttt{LSM6DS3} (\texttt{0x6A}/\texttt{0x6B}). No firmware atual, a inicialização
+de \texttt{drv\_lsm6ds3.c} (\texttt{prv\_try\_probe\_addr}) realiza sondagem
+adaptativa direta do registrador \texttt{WHO\_AM\_I} (\texttt{0x0F}) em ambos os
+endereços possíveis, distinguindo automaticamente o silício \texttt{LSM6DS3}
+(\texttt{0x69}, $\SI{16,0}{\lsb\per\celsius}$) do \texttt{LSM6DS3TR-C}
+(\texttt{0x6A}, $\SI{256,0}{\lsb\per\celsius}$) e negociando dinamicamente o
+perfil elétrico mais veloz e estável entre \SI{400}{\kilo\hertz} com
+\textit{Repeated START}, \SI{100}{\kilo\hertz} (com tentativa de promoção para
+\SI{200}{\kilo\hertz}) e modo separado \texttt{STOP+START} (\textit{split read})
+caso haja capacitância ou \textit{pull-up} assimétrico no chicote. Por sua vez,
+os dois sensores laterais (esquerdo e direito) compartilhariam o mesmo endereço
+\texttt{0x39} no barramento \texttt{I2C1}. Em vez de introduzir um circuito
+integrado multiplexador externo,
+o módulo \texttt{mm\_hal\_i2c} (\texttt{hal\_i2c\_bus.c}) explora a matriz de
+roteamento digital de pinos (\textit{GPIO Matrix}) do ESP32 \cite{espressif_trm_2026}:
+a linha de relógio \texttt{SCL} (\texttt{GPIO23}) permanece conectada em comum a
+ambos os sensores laterais, ao passo que os sinais internos
+\texttt{I2CEXT1\_SDA\_OUT\_IDX} e \texttt{I2CEXT1\_SDA\_IN\_IDX} são chaveados
+dinamicamente sob exclusão mútua (\texttt{s\_i2c1\_mutex}) entre \texttt{GPIO5}
+(\texttt{SDA\_LEFT}) e \texttt{GPIO15} (\texttt{SDA\_RIGHT}).
+
+\begin{teorema}{Isolação Elétrica de Condição \texttt{START} em Escravos I\textsuperscript{2}C com SDA Multiplexada}{sdamux-isolacao}
+Seja um barramento I\textsuperscript{2}C em modo rápido (\SI{400}{\kilo\hertz})
+no qual a linha \texttt{SCL} é compartilhada entre o canal ativo $c_A$ e o
+canal inativo $c_B$. Se, antes de qualquer transação em $c_A$, o controlador
+desconectar o pino \texttt{SDA} de $c_B$ do periférico I\textsuperscript{2}C
+(\texttt{SIG\_GPIO\_OUT\_IDX}), configurá-lo em modo dreno aberto
+(\textit{open-drain}) com saída lógica $1$ e mantiver resistor de \textit{pull-up}
+externo para $V_{DD} = \SI{3,3}{\volt}$, então o escravo conectado a $c_B$
+nunca detecta condição \texttt{START} nem responde a nenhuma transferência
+dirigida ao seu endereço durante toda a comunicação com $c_A$.
+\end{teorema}
+
+\begin{demonstracao}
+Pela especificação oficial do protocolo I\textsuperscript{2}C (\citeonline{nxp_um10204_2021},
+Seção~3.1.4), todo dispositivo escravo mantém sua máquina de estados em repouso
+(\texttt{IDLE}) até reconhecer uma condição \texttt{START} válida, definida
+exclusivamente pela transição de borda descendente na linha de dados enquanto o
+relógio encontra-se em nível alto:
+\[
+  \texttt{START} \iff
+  \Bigl(V_{\mathrm{SDA}}(t^-) > V_{\mathrm{IH}} \;\land\; V_{\mathrm{SDA}}(t^+) < V_{\mathrm{IL}}\Bigr)
+  \;\text{com}\; V_{\mathrm{SCL}}(t) > V_{\mathrm{IH}},
+\]
+em que $V_{\mathrm{IL}}$ e $V_{\mathrm{IH}}$ denotam os limiares elétricos de
+nível baixo e alto do receptor CMOS ($V_{\mathrm{IL}} \le 0{,}3\,V_{DD}$ e
+$V_{\mathrm{IH}} \ge 0{,}7\,V_{DD}$ no barramento padrão, ou $\ge
+\SI{1,26}{\volt}$ no \texttt{APDS-9960}).
+
+Considere agora o canal inativo $c_B$ durante a execução de
+\texttt{hal\_i2c1\_select\_sda\_locked()}. Ao desconectar o pino de
+\texttt{I2CEXT1\_SDA\_OUT\_IDX} e atribuir-lhe \texttt{SIG\_GPIO\_OUT\_IDX} com
+nível lógico~$1$ em dreno aberto (\texttt{gpio\_od\_enable}), o transistor NMOS
+de saída \textit{low-side} do pad GPIO permanece em corte (alta impedância
+$> \si{\mega\ohm}$). Como nenhum transmissor dreno aberto drena
+corrente na linha $\mathrm{SDA}_B$ e o sensor escravo $c_B$ encontra-se em
+\texttt{IDLE} (transistor interno igualmente cortado), a corrente através do
+resistor externo de \textit{pull-up} $R_p \in [2{,}2;\; 4{,}7]\,\si{\kilo\ohm}$
+reduz-se apenas à fuga de entrada ($\le \SI{10}{\micro\ampere}$), fixando:
+\[
+  V_{\mathrm{SDA}_B}(t) \approx V_{DD} - R_p I_{\mathrm{leak}} \ge \SI{3,25}{\volt} > V_{\mathrm{IH}}
+  \qquad \forall\, t \in [t_{\mathrm{ini}},\, t_{\mathrm{fim}}].
+\]
+Mesmo que a linha compartilhada \texttt{SCL} comute centenas de vezes a
+\SI{400}{\kilo\hertz} durante o acesso ao canal $c_A$, o comparador de entrada
+do escravo $c_B$ observa $\mathrm{SDA}_B(t) \equiv 1$ em todas as bordas de
+\texttt{SCL} e jamais registra transição $1 \to 0$. Na ausência de uma condição
+\texttt{START} reconhecida, a máquina de estados interna do escravo $c_B$
+ignora inteiramente os pulsos de relógio subsequentes, não compara o campo de
+endereço \texttt{0x39} e mantém seu estágio de saída em alta impedância,
+impedindo colisão de \texttt{ACK} ou contaminação de registradores.
+\end{demonstracao}
+
+Após o chaveamento da GPIO Matrix, o código aguarda \SI{5}{\micro\second}
+(\texttt{esp\_rom\_delay\_us(5)}) antes de disparar o hardware
+\texttt{i2c\_master}. Considerando capacitância de trilha típica $C_b \le
+\SI{50}{\pico\farad}$ e \textit{pull-up} $R_p = \SI{4,7}{\kilo\ohm}$, o tempo
+de subida I\textsuperscript{2}C entre $0{,}3\,V_{DD}$ e $0{,}7\,V_{DD}$ vale
+$t_r = \ln(0{,}7/0{,}3)\,R_p C_b \approx 0{,}8473 \times 4700 \times 50\times
+10^{-12} \approx \SI{0,20}{\micro\second}$ (muito abaixo da cota máxima de
+\SI{300}{\nano\second} em modo rápido \cite{nxp_um10204_2021}), e o filtro de
+\textit{glitch} de \num{7} ciclos APB (\SI{87,5}{\nano\second} a
+\SI{80}{\mega\hertz}) assenta mais de \num{50} vezes dentro da janela de
+\SI{5}{\micro\second}.
+
+\subsection{Orçamento Quantitativo de Ocupação dos Barramentos \texorpdfstring{I\textsuperscript{2}C}{I2C}}
+\label{sec:cap9_i2c_orcamento}
+
+Em modo rápido a $f_{\mathrm{SCL}} = \SI{400}{\kilo\hertz}$ ($T_{\mathrm{bit}} =
+\SI{2,5}{\micro\second}$), cada byte transmitido consome \num{9} ciclos de
+relógio (\num{8} bits de dados mais \num{1} bit \texttt{ACK/NACK}), acrescidos
+das condições de enquadramento (\texttt{START}, \textit{Repeated START} e
+\texttt{STOP}, equivalentes a $\approx \num{3}$ tempos de bit). Avalia-se o
+orçamento de ocupação do barramento \texttt{I2C0} sob duas leituras complementares:
+\begin{enumerate}
+  \item \textbf{Orçamento nominal de projeto (\SI{16,4}{\percent} em \texttt{I2C0}):}
+    com leitura em rajada de \num{12} bytes da IMU a \SI{400}{\hertz}
+    ($\texttt{ADDR+W} + \texttt{REG} + \texttt{ADDR+R} + 12\,\text{bytes} = 15 \times 9 = 135$
+    ciclos, equivalentes a $400 \times 135 / 400\,000 = \SI{13,50}{\percent}$)
+    somada à taxa nominal de \SI{100}{\hertz} para o quadro de \num{10} bytes do
+    \texttt{APDS-9960} frontal ($13 \times 9 = 117$ ciclos, equivalentes a
+    $100 \times 117 / 400\,000 = \SI{2,925}{\percent}$), a taxa de ocupação
+    resulta em $\SI{13,50}{\percent} + \SI{2,925}{\percent} = \SI{16,425}{\percent}
+    \approx \SI{16,4}{\percent}$.
+  \item \textbf{Orçamento efetivo no firmware compilado (\SI{19,9}{\percent} em \texttt{I2C0} e \SI{12,2}{\percent} em \texttt{I2C1}):}
+    na implementação corrente de \texttt{drv\_lsm6ds3.c} e \texttt{drv\_apds9960.c},
+    o ciclo alternado executa \texttt{drv\_apds9960\_read\_front()} a
+    \SI{200}{\hertz} com rajada completa de \num{10} bytes (\texttt{0x93..0x9C},
+    \num{120} ciclos com enquadramento $= \SI{300}{\micro\second}$), além de
+    leitura de temperatura da IMU a \SI{10}{\hertz} (\num{48} ciclos $=
+    \SI{120}{\micro\second}$). Assim, em \texttt{I2C0}:
+    \begin{align*}
+      U_{\mathrm{I2C0}}
+      &= 400 \cdot \SI{345}{\micro\second} + 200 \cdot \SI{300}{\micro\second} + 10 \cdot \SI{120}{\micro\second} \\
+      &= \SI{138,0}{\milli\second\per\second} + \SI{60,0}{\milli\second\per\second} + \SI{1,2}{\milli\second\per\second}
+      = \SI{19,92}{\percent}.
+    \end{align*}
+    De forma análoga, em \texttt{I2C1}, \texttt{prv\_task\_i2c1\_ir\_sides()} lê
+    sequencialmente os canais esquerdo e direito a cada \SI{5}{\milli\second}
+    (\SI{200}{\hertz} por canal, $2\times 200$ rajadas de \SI{300}{\micro\second}
+    somadas a \SI{5}{\micro\second} de chaveamento SDA-Mux cada), consumindo
+    $400 \times \SI{305}{\micro\second} = \SI{122,0}{\milli\second\per\second} =
+    \SI{12,20}{\percent}$ (ou $\SI{6,10}{\percent}$ quando amostrado em alternância
+    de \SI{100}{\hertz} por lado). Ambos os barramentos operam com margem livre
+    superior a \SI{80}{\percent}.
+\end{enumerate}
+
+\subsection{Protocolo de Recuperação de Barramento Travado}
+\label{sec:cap9_i2c_recovery}
+
+Caso uma perturbação eletromagnética dos motores interrompa uma leitura durante o
+envio de um bit~0 por parte de um escravo, o sensor pode manter \texttt{SDA}
+retida em nível baixo aguardando pulsos de relógio. A rotina nativa
+\texttt{i2c\_master\_bus\_reset()} do \texttt{ESP-IDF} monitora apenas o pino
+base \texttt{sda\_io\_num} (\texttt{GPIO5}) configurado na inicialização de
+\texttt{I2C\_NUM\_1}, não detectando um travamento eventual em \texttt{GPIO15}
+(\texttt{PIN\_I2C1\_SDA\_RIGHT}). Para garantir recuperação determinística de
+ambos os sensores após \num{3} falhas consecutivas (\texttt{APDS\_ERR\_STREAK\_RECOVER}),
+a função \texttt{hal\_i2c1\_recover\_bus()} (\texttt{hal\_i2c\_bus.c}) executa
+quatro etapas rígidas:
+\begin{enumerate}
+  \item Desconecta \texttt{GPIO5} e \texttt{GPIO15} da GPIO Matrix para
+    \texttt{SIG\_GPIO\_OUT\_IDX} em dreno aberto alto;
+  \item Inspeciona \texttt{GPIO15}: se retido em nível baixo, assume controle
+    manual temporário de \texttt{GPIO23} (\texttt{SCL}) a $\approx \SI{100}{\kilo\hertz}$
+    (\SI{5}{\micro\second} por semiciclo), emite até \num{9} pulsos de relógio
+    até que o escravo libere \texttt{SDA} e gera explicitamente uma condição
+    \texttt{STOP} ($\mathrm{SDA}: 0 \to 1$ com $\mathrm{SCL} = 1$);
+  \item Invoca \texttt{i2c\_master\_bus\_reset(s\_i2c1\_bus)} para restaurar a
+    máquina de estados do controlador periférico e desbloquear \texttt{GPIO5}
+    (reconectando \texttt{SCL} manualmente em caso de falha);
+  \item Restaura \texttt{GPIO5} e \texttt{GPIO15} ao estado ocioso seguro e
+    \textbf{invalida obrigatoriamente \texttt{s\_active\_sda = GPIO\_NUM\_NC}},
+    forçando o rerroteamento explícito na próxima transação.
+\end{enumerate}
+A \figref{arquitetura_smp_pubsub} sintetiza a arquitetura completa em tempo real,
+conectando os dois núcleos, o barramento estático \texttt{mm\_topic\_bus}, o
+particionamento em PSRAM e o circuito lógico da multiplexação em \texttt{I2C1}.
+
+\begin{figure}[htbp]
+  \centering
+  \input{figuras/fig_arquitetura_smp_pubsub}
+  \caption{Arquitetura integrada de tempo real FreeRTOS SMP dual-core, barramento \textit{zero-allocation} \texttt{mm\_topic\_bus} em DRAM BSS, particionamento em PSRAM e multiplexação SDA via GPIO Matrix em \texttt{I2C\_NUM\_1}.}
+  \label{fig:arquitetura_smp_pubsub}
+  \fonte{Elaboração própria a partir de \texttt{PROJECT\_MAP.md}, \texttt{topic\_bus.c} e \texttt{hal\_i2c\_bus.c} (2026).}
+\end{figure}

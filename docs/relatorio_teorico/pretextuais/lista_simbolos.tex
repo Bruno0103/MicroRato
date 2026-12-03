@@ -1,0 +1,75 @@
+% ==============================================================================
+% lista_simbolos.tex — Lista de Símbolos Matemáticos e Físicos (ABNT NBR 14724)
+% ==============================================================================
+% Projeto   : Micromouse MicroRato (X TUR — UFU 2026)
+% Consistência: Todos os símbolos correspondem exatamente às macros definidas
+%               em config/preambulo.tex e às variáveis dos componentes mm_*.
+% ==============================================================================
+
+\begin{simbolos}
+  % --- Geometria da Arena (X TUR) e Chassi do MicroRato ---
+  \item[$\cellStep$] Passo nominal centro-a-centro de cada célula do labirinto (\SI{180,0}{\milli\metre})
+  \item[$e_{\mathrm{par}}$] Espessura nominal das paredes do labirinto (\SI{15,0}{\milli\metre}; altura \SI{60,0}{\milli\metre})
+  \item[$\freeGap$] Vão livre útil entre faces internas opostas de paredes (nominal \SI{165,0}{\milli\metre})
+  \item[$\Delta_{\mathrm{tol}}$] Tolerância construtiva máxima admitida no labirinto X TUR (\SI{\pm 5,0}{\milli\metre})
+  \item[$W_{\mathrm{rob}}, L_{\mathrm{rob}}$] Largura total entre faces dos pneus (\SI{136,2}{\milli\metre}) e comprimento total do chassi (\SI{103,1}{\milli\metre})
+  \item[$x_{\mathrm{env}}, R_{\mathrm{piv}}$] Deslocamento frontal do centro da envoltória (\SI{+16,95}{\milli\metre}) e raio de varredura no pivô (\SI{77,3}{\milli\metre})
+  \item[$c_{\mathrm{lat}}^{\mathrm{nom}}$] Folga lateral nominal por flanco no corredor de \SI{165,0}{\milli\metre} livres (\SI{14,4}{\milli\metre})
+  \item[$D_{\mathrm{roda}}$] Diâmetro efetivo calibrado das rodas motrizes (faixa \SIrange{65}{68}{\milli\metre}, nominal \SI{66,5}{\milli\metre})
+  \item[$b_{\mathrm{bitola}}$] Bitola efetiva entre os centros dos pneus esquerdo e direito (nominal \SI{111,2}{\milli\metre})
+  \item[$\Lfront$] Distância longitudinal do centro do eixo das rodas ao sensor IR frontal (\SI{68,0}{\milli\metre})
+  \item[$\Lside$] Avanço longitudinal dos sensores IR laterais à frente do eixo das rodas (\SI{50,1}{\milli\metre})
+  \item[$\Wside, z_{\mathrm{IR}}$] Afastamento lateral absoluto (\SI{36,0}{\milli\metre}) e elevação óptica ao piso (\SI{25,3}{\milli\metre}) dos sensores IR
+
+  % --- Trem de Força Eletromecânico (N20 100:1 + DRV8833 + PCNT) ---
+  \item[$N_g, C_{\mathrm{roda}}$] Razão de redução ($100 \pm 1{,}5:1$) e contagens totais por volta da roda (nominal \SI{2800,0}{\tick}/volta)
+  \item[$\Delta s_{\mathrm{tick}}$] Passo linear nominal por pulso em quadratura $4\times$ (\SI{0,074613}{\milli\metre\per\tick})
+  \item[$R_a, K_e, I_{\max}$] Resistência de armadura (\SI{6,5}{\ohm}), constante FEM linear (\SI{0,01417}{\volt\second\per\milli\metre}) e teto de corrente (\SI{1,45}{\ampere})
+  \item[$V_{\mathrm{bat}}$] Tensão de operação e bateria Li-Ion 2S \num{18650} (\SIrange{7,2}{8,4}{\volt}, nominal \SI{7,4}{\volt})
+
+  % --- Autocalibração Inercial 3D Arbitrária e Modelagem Óptica IR ---
+  \item[$\RimuToBody$] Matriz ortogonal de rotação em $\SOthree$ do referencial do chip IMU para o chassi
+  \item[$\hat{\vet{z}}_{\mathrm{yaw}}^{(\mathcal{I})}, \kappa_{\mathrm{yaw}}$] Vetor unitário do eixo de guinada da pista projetado no chip IMU e escala giroscópica de guinada
+  \item[$\vetBiasGyro, \vet{g}_{\mathrm{b}}$] Vetor de bias estacionário do giroscópio (\si{\radian\per\second}) e gravidade estática rotacionada ao chassi (\si{\metre\per\second\squared})
+  \item[$\vetrIMU$] Vetor braço de alavanca 3D arbitrário $[r_x,\, r_y,\, r_z]\transp$ do eixo das rodas à IMU (sem prior CAD)
+  \item[$\glocal$] Módulo da aceleração gravitacional local estimada em repouso (\si{\metre\per\second\squared})
+  \item[$\omegaBody, \accelBody$] Velocidade angular (\si{\radian\per\second}) e aceleração específica (\si{\metre\per\second\squared}) no chassi
+  \item[$\accelCM$] Aceleração translacional reduzida ao centro do eixo das rodas (\si{\metre\per\second\squared})
+  \item[$\vet{\alpha}, \alphaz$] Vetor aceleração angular 3D ($\vet{\alpha} = [\alpha_x,\alpha_y,\alpha_z]\transp$) filtrado por Savitzky--Golay de 5 pontos (\si{\radian\per\second\squared})
+  \item[$\alpha, \beta, c_{\mathrm{offset}}$] Ganho óptico, expoente de atenuação e offset escuro da curva APDS-9960 (ajuste Huber--Cauchy LM)
+  \item[$d_0, k_{\mathrm{amb}}, \Pxtalk$] Deslocamento óptico (\si{\milli\metre}), ganho de luz ambiente e \textit{crosstalk} do IR
+  \item[$\Praw, \Peff, \Craw$] Leituras bruta e efetiva de proximidade (\texttt{PDATA}) e luz ambiente (\texttt{CDATA})
+
+  % --- Estimação de Estado (EKF 6-DOF) e Domínio Espacial ---
+  \item[$\stateEKF_k$] Vetor de estado do EKF $[x,\, y,\, \theta,\, v,\, \omega,\, \biasWz]\transp$ no instante $k$
+  \item[$\theta, \psi$] Orientação global no labirinto e erro angular relativo à direção cardeal (\si{\radian})
+  \item[$v, \omega$] Velocidade linear longitudinal (\si{\milli\metre\per\second}) e velocidade angular de guinada (\si{\radian\per\second})
+  \item[$\biasWz$] Bias residual online do giroscópio em guinada (\si{\radian\per\second}), limitado a $\absval{\biasWz} \le \SI{0,035}{\radian\per\second}$
+  \item[$\covEKF_k, \procQ_k, \measR_k$] Matrizes de covariância do estado, ruído de processo e ruído de medição
+  \item[$\jacobF_k, \jacobH_k, \kalmanK_k$] Jacobiana da dinâmica RK2, matriz de observação e ganho de Kalman
+  \item[$\innov_k, \innovCov_k$] Inovação (resíduo) da medição e variância escalar da inovação
+  \item[$\dsStep$] Incremento espacial do \textit{ring buffer} de análise geométrica (\SI{2,0}{\milli\metre})
+  \item[$\dPerp{F}, \dPerp{L}, \dPerp{R}$] Distâncias perpendiculares compensadas do centro do eixo às paredes (\si{\milli\metre})
+
+  % --- Controle Adaptativo (Anti-Tremor ML + RLS 3x3 + Fuzzy-PID) ---
+  \item[$u_L, u_R$] Comandos normalizados de esforço PWM em $[-0{,}95;\, +0{,}95]$ após compensação de polaridade
+  \item[$v_{\mathrm{vib}}, \omega_{\mathrm{ctrl}}$] Nível normalizado de tremor $[0,\, 1]$ e taxa angular biquad com ganho DC unitário (\texttt{ml\_heading\_vib\_step})
+  \item[$\thetaRLS_m$] Vetor paramétrico do motor $m \in \{\mathrm{L}, \mathrm{R}\}$: $[K_{s,m},\, K_{v,m},\, K_{a,m}]\transp$
+  \item[$\phiRLS_m$] Vetor regressor $[\tanh(v_m/30),\, v_m,\, a_m]\transp$ do estimador RLS $3\times 3$
+  \item[$\covRLS$] Matriz de covariância $3\times 3$ do algoritmo RLS com esquecimento exponencial
+  \item[$\lambdaForget$] Fator de esquecimento exponencial do RLS ($\lambda = \num{0,995}$ a \SI{100}{\hertz})
+  \item[$\gammaP, \gammaI, \gammaD$] Fatores multiplicativos de escalonamento dos ganhos PID via inferência Fuzzy
+  \item[$\muFloor$] Coeficiente de atrito pneu-piso estimado online (intervalo $[\num{0,35};\, \num{1,15}]$)
+  \item[$e_{\mathrm{lat}}, \dot{e}_{\mathrm{lat}}$] Erro lateral de centralização em corredor (\si{\milli\metre}) e sua taxa filtrada (\si{\milli\metre\per\second})
+
+  % --- Mapeamento Bayesiano, Grafos e Planejamento de Trajetórias Ortogonais ---
+  \item[$\logodds_{x,y,d}$] Log-razão de verossimilhança (\textit{log-odds}) da parede na célula $(x,y)$ e face $d$
+  \item[$\tKnown, \tOpt$] Tempos estimados de corrida pelas arestas confirmadas e pela rota otimista (\si{\milli\second})
+  \item[$a_{\mathrm{acc}}, a_{\mathrm{dec}}, j_{\max}$] Limites lineares de aceleração, desaceleração (\si{\milli\metre\per\second\squared}) e arranque (\textit{jerk}, \si{\milli\metre\per\second\cubed})
+  \item[$\omega_{\mathrm{piv}}, \alpha_{\mathrm{piv}}, J_{\omega,\max}$] Velocidade angular máxima, aceleração angular e \textit{jerk} angular S-curve em pivôs estritos de \SI{90}{\deg}
+  \item[$d_{\mathrm{aprox}}, \theta_{\mathrm{creep}}$] Janela cossenoidal pré-curva (\SI{90,0}{\milli\metre}) e zona linear final de pouso do pivô (\SI{0,14}{\radian})
+
+  % --- Análise de Escalonamento em Tempo Real (FreeRTOS SMP) ---
+  \item[$\wcet_i, \periodRT_i, \deadlineRT_i, \respTime_i$] Pior tempo de execução, período, prazo limite e tempo de resposta da tarefa $i$
+  \item[$\utilCPU$] Fator de utilização total de processamento por núcleo da CPU
+\end{simbolos}

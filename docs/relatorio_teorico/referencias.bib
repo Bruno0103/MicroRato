@@ -1,0 +1,670 @@
+% ==============================================================================
+% referencias.bib — Base Bibliográfica Oficial do Tratado Teórico-Matemático
+% ==============================================================================
+% Projeto   : Robô Micromouse MicroRato (X TUR — UFU 2026)
+% Padrão    : ABNT NBR 6023:2018 / estilo abntex2-alf (abntex2cite + BibTeX)
+% Motor     : LuaLaTeX + MiKTeX-BibTeX (codificação UTF-8 com escapes padrão
+%             para diacríticos em campos submetidos a change.case$ pelo .bst)
+% Autor     : Pesquisador Bibliográfico (/swarm) — Revisão verificada em fontes
+% Total     : 53 referências verificadas
+%
+% Convenções adotadas para compatibilidade estrita com abntex2-alf.bst:
+%  1. Siglas, fórmulas e nomes próprios em títulos protegidos com chaves {...}.
+%  2. Campos "edition" numéricos (ex.: {2}) para geração automática de "2. ed.".
+%  3. Endereços de periódicos/editoras e organizações informados para evitar [S.l.].
+%  4. DOIs publicados via "url = {https://doi.org/...}" com "urlaccessdate",
+%     pois abntex2-alf.bst não declara o campo "doi" em ENTRY.
+%  5. Autores institucionais extensos usam "org-short" para citação concisa.
+% ==============================================================================
+
+
+% ==============================================================================
+% SEÇÃO 1 — COMPETIÇÃO, REGULAMENTO E NORMAS DA PROVA (1 referência)
+% ==============================================================================
+% Documentação normativa oficial do X Torneio Universitário de Robótica (UFU),
+% especificando geometria nominal do labirinto (180 mm x 180 mm, paredes de
+% 15 mm, vão livre de 165 mm), limites do robô (160 mm x 160 mm), orçamentos
+% temporais (10 min de pista), proibição de telemetria sem fio em prova e
+% obrigatoriedade de parada completa na zona objetivo durante a corrida rápida.
+
+@manual{xtur_ufu_2026,
+  organization = {Universidade Federal de Uberl{\^a}ndia},
+  org-short    = {UFU},
+  title        = {{X} Torneio Universit{\'a}rio de Rob{\'o}tica},
+  subtitle     = {Guia de Projeto, Regras e Avalia{\c{c}}{\~a}o},
+  address      = {Uberl{\^a}ndia, MG},
+  year         = {2026},
+  pages        = {23},
+  note         = {{Faculdade de Engenharia El{\'e}trica (FEELT); Programa de Educa{\c{c}}{\~a}o Tutorial (PET Engenharia El{\'e}trica). Documento oficial da edi{\c{c}}{\~a}o X TUR, out. 2026}}
+}
+
+
+% ==============================================================================
+% SEÇÃO 2 — HARDWARE, SENSORES, ATUADORES, PROTOCOLOS E POTÊNCIA (11 referências)
+% ==============================================================================
+% Manuais técnicos, datasheets de fábrica, notas de aplicação e referencial de
+% eletrônica de potência que fundamentam a arquitetura elétrica do MicroRato:
+% SoC ESP32-WROVER-E, placa Waveshare ESP32-DEV-KIT-XX, IMU 6-eixos LSM6DS3,
+% sensores ópticos IR APDS-9960 (barramento I2C e multiplexação SDA), ponte-H
+% DRV8833 em modo Slow Decay a 25 kHz, LED RGB WS2812B via RMT e SDK ESP-IDF.
+
+@manual{st_lsm6ds3_2017,
+  organization = {STMicroelectronics},
+  title        = {{LSM6DS3}: {iNEMO} inertial module: always-on {3D} accelerometer and {3D} gyroscope},
+  address      = {Geneva},
+  year         = {2017},
+  pages        = {102},
+  note         = {{Datasheet DocID026899, Rev. 10, ago. 2017. Suporta variante LSM6DS3TR-C (DocID030071, Rev. 3, mai. 2017)}}
+}
+
+@manual{broadcom_apds9960_2015,
+  organization = {Broadcom},
+  title        = {{APDS-9960}: Digital Proximity, Ambient Light, {RGB} and Gesture Sensor},
+  address      = {San Jose, CA},
+  year         = {2015},
+  note         = {{Data Sheet AV02-4191EN, Avago Technologies / Broadcom, nov. 2015}},
+  url          = {https://docs.broadcom.com/docs/AV02-4191EN},
+  urlaccessdate = {27 nov. 2026}
+}
+
+@manual{ti_drv8833_2015,
+  organization = {Texas Instruments},
+  title        = {{DRV8833} Dual {H}-Bridge Motor Driver},
+  address      = {Dallas, TX},
+  year         = {2015},
+  note         = {{Datasheet SLVSAR1E, jan. 2011, rev. jul. 2015}},
+  url          = {https://www.ti.com/product/DRV8833},
+  urlaccessdate = {27 nov. 2026}
+}
+
+@manual{ti_slva321a_2021,
+  organization = {Texas Instruments},
+  title        = {Current Recirculation and Decay Modes},
+  address      = {Dallas, TX},
+  year         = {2021},
+  note         = {{Application Report SLVA321A, ago. 2011, rev. abr. 2021}},
+  url          = {https://www.ti.com/lit/an/slva321a/slva321a.pdf},
+  urlaccessdate = {27 nov. 2026}
+}
+
+@manual{espressif_wrover_e_2026,
+  organization = {Espressif Systems},
+  org-short    = {Espressif},
+  title        = {{ESP32-WROVER-E} \& {ESP32-WROVER-IE} Datasheet},
+  address      = {Shanghai},
+  year         = {2026},
+  note         = {{Vers{\~a}o 2.4, ago. 2026}},
+  url          = {https://espressif.com/documentation/esp32-wrover-e_esp32-wrover-ie_datasheet_en.pdf},
+  urlaccessdate = {27 nov. 2026}
+}
+
+@manual{espressif_trm_2026,
+  organization = {Espressif Systems},
+  org-short    = {Espressif},
+  title        = {{ESP32} Technical Reference Manual},
+  address      = {Shanghai},
+  year         = {2026},
+  note         = {{Vers{\~a}o 5.9, out. 2026}},
+  url          = {https://www.espressif.com/sites/default/files/documentation/esp32_technical_reference_manual_en.pdf},
+  urlaccessdate = {27 nov. 2026}
+}
+
+@manual{espressif_espidf_2026,
+  organization = {Espressif Systems},
+  org-short    = {Espressif},
+  title        = {{ESP-IDF} Programming Guide: {ESP32} {API} Reference ({MCPWM}, {PCNT}, {I2C}, {RMT} e {FreeRTOS} {SMP})},
+  address      = {Shanghai},
+  year         = {2026},
+  note         = {{Documenta{\c{c}}{\~a}o oficial do Espressif IoT Development Framework v6.1}},
+  url          = {https://docs.espressif.com/projects/esp-idf/en/v6.1/},
+  urlaccessdate = {27 nov. 2026}
+}
+
+@manual{waveshare_devkit_2026,
+  organization = {Waveshare Electronics},
+  org-short    = {Waveshare},
+  title        = {{ESP32-DEV-KIT-XX}: Esquem{\'a}tico da Placa de Desenvolvimento e Documenta{\c{c}}{\~a}o},
+  address      = {Shenzhen},
+  year         = {2026},
+  pages        = {1},
+  note         = {{Esquem{\'a}tico oficial ESP32-DEV-KIT-XX.pdf (set. 2026) e wiki t{\'e}cnica}},
+  url          = {https://www.waveshare.com/wiki/ESP32-DEV-KIT-XX},
+  urlaccessdate = {27 nov. 2026}
+}
+
+@manual{xinglight_ws2812b_2022,
+  organization = {Xinglight},
+  title        = {{XL-0807RGBC-WS2812B}: {0807} {RGB} {SMD} {LED} Technical Data Sheet},
+  address      = {Shenzhen},
+  year         = {2022},
+  pages        = {16},
+  note         = {{Shenzhen Chengxing Electronic Technology Co., Ltd. Part No. XL-0807RGBC-WS2812B, jul. 2022}}
+}
+
+@manual{nxp_um10204_2021,
+  organization = {NXP Semiconductors},
+  org-short    = {NXP},
+  title        = {{UM10204}: {I2C}-bus specification and user manual},
+  address      = {Eindhoven},
+  year         = {2021},
+  pages        = {62},
+  note         = {{Rev. 7.0, 1 out. 2021}}
+}
+
+@book{rashid_2014,
+  author    = {Muhammad H. Rashid},
+  title     = {Power Electronics: Circuits, Devices, and Applications},
+  edition   = {4},
+  address   = {Boston},
+  publisher = {Pearson},
+  year      = {2014},
+  isbn      = {978-0-13-312590-0}
+}
+
+
+% ==============================================================================
+% SEÇÃO 3 — ROBÓTICA MÓVEL, CINEMÁTICA DIFERENCIAL E GRUPO SO(3) (5 referências)
+% ==============================================================================
+% Tratados de referência em cinemática de robôs diferenciais, grupos de Lie
+% SO(3) e SE(2), matrizes de rotação ortonormais, transporte de aceleração em
+% corpos rígidos e modelagem dinâmica aplicada à calibração 3D da IMU.
+
+@book{siegwart_2011,
+  author    = {Roland Siegwart and Illah R. Nourbakhsh and Davide Scaramuzza},
+  title     = {Introduction to Autonomous Mobile Robots},
+  edition   = {2},
+  address   = {Cambridge, MA},
+  publisher = {The MIT Press},
+  year      = {2011},
+  pages     = {453},
+  isbn      = {978-0-262-01535-6}
+}
+
+@book{lynch_2017,
+  author    = {Kevin M. Lynch and Frank C. Park},
+  title     = {Modern Robotics: Mechanics, Planning, and Control},
+  address   = {Cambridge},
+  publisher = {Cambridge University Press},
+  year      = {2017},
+  pages     = {544},
+  isbn      = {978-1-107-15630-2}
+}
+
+@book{siciliano_2009,
+  author    = {Bruno Siciliano and Lorenzo Sciavicco and Luigi Villani and Giuseppe Oriolo},
+  title     = {Robotics: Modelling, Planning and Control},
+  address   = {London},
+  publisher = {Springer},
+  year      = {2009},
+  pages     = {632},
+  isbn      = {978-1-84628-641-4}
+}
+
+@book{barfoot_2024,
+  author    = {Timothy D. Barfoot},
+  title     = {State Estimation for Robotics},
+  edition   = {2},
+  address   = {Cambridge},
+  publisher = {Cambridge University Press},
+  year      = {2024},
+  pages     = {530},
+  isbn      = {978-1-009-29989-3}
+}
+
+@book{murray_1994,
+  author    = {Richard M. Murray and Zexiang Li and S. Shankar Sastry},
+  title     = {A Mathematical Introduction to Robotic Manipulation},
+  address   = {Boca Raton, FL},
+  publisher = {CRC Press},
+  year      = {1994},
+  pages     = {476},
+  isbn      = {978-0-8493-7981-9}
+}
+
+
+% % ==============================================================================
+% SEÇÃO 4 — ESTIMAÇÃO DE ESTADO, EKF, CALIBRAÇÃO E FILTRAGEM (10 referências)
+% ==============================================================================
+% Obras fundamentais de filtragem bayesiana, Filtro de Kalman Estendido (EKF)
+% com forma estabilizada de Joseph, estimação recursiva de variância (Welford),
+% diferenciação polinomial (Savitzky-Golay), otimização não linear por
+% Gauss-Newton/Levenberg-Marquardt, estatística robusta (Huber/Tukey) e
+% autodecomposição simétrica via método de Jacobi.
+
+@article{kalman_1960,
+  author        = {Rudolf Emil Kalman},
+  title         = {A New Approach to Linear Filtering and Prediction Problems},
+  journal       = {Journal of Basic Engineering},
+  year          = {1960},
+  volume        = {82},
+  number        = {1},
+  pages         = {35--45},
+  url           = {https://doi.org/10.1115/1.3662552},
+  urlaccessdate = {27 nov. 2026}
+}
+
+@book{grewal_2014,
+  author    = {Mohinder S. Grewal and Angus P. Andrews},
+  title     = {Kalman Filtering: Theory and Practice Using {MATLAB}},
+  edition   = {4},
+  address   = {Hoboken, NJ},
+  publisher = {Wiley-IEEE Press},
+  year      = {2014},
+  pages     = {640},
+  isbn      = {978-1-118-85121-0}
+}
+
+@book{barshalom_2001,
+  author    = {Yaakov Bar-Shalom and X. Rong Li and Thiagalingam Kirubarajan},
+  title     = {Estimation with Applications to Tracking and Navigation: Theory, Algorithms and Software},
+  address   = {New York},
+  publisher = {John Wiley \& Sons},
+  year      = {2001},
+  pages     = {592},
+  isbn      = {978-0-471-41655-5}
+}
+
+@book{thrun_2005,
+  author    = {Sebastian Thrun and Wolfram Burgard and Dieter Fox},
+  title     = {Probabilistic Robotics},
+  address   = {Cambridge, MA},
+  publisher = {The MIT Press},
+  year      = {2005},
+  pages     = {647},
+  isbn      = {978-0-262-20162-9}
+}
+
+@article{welford_1962,
+  author        = {B. P. Welford},
+  title         = {Note on a Method for Calculating Corrected Sums of Squares and Products},
+  journal       = {Technometrics},
+  year          = {1962},
+  volume        = {4},
+  number        = {3},
+  pages         = {419--420},
+  url           = {https://doi.org/10.1080/00401706.1962.10490022},
+  urlaccessdate = {27 nov. 2026}
+}
+
+@article{savitzky_1964,
+  author        = {Abraham Savitzky and Marcel J. E. Golay},
+  title         = {Smoothing and Differentiation of Data by Simplified Least Squares Procedures},
+  journal       = {Analytical Chemistry},
+  year          = {1964},
+  volume        = {36},
+  number        = {8},
+  pages         = {1627--1639},
+  url           = {https://doi.org/10.1021/ac60214a047},
+  urlaccessdate = {27 nov. 2026}
+}
+
+@book{nocedal_2006,
+  author    = {Jorge Nocedal and Stephen J. Wright},
+  title     = {Numerical Optimization},
+  edition   = {2},
+  address   = {New York},
+  publisher = {Springer},
+  year      = {2006},
+  pages     = {664},
+  isbn      = {978-0-387-30303-1}
+}
+
+@book{tukey_1977,
+  author    = {John W. Tukey},
+  title     = {Exploratory Data Analysis},
+  address   = {Reading, MA},
+  publisher = {Addison-Wesley},
+  year      = {1977},
+  pages     = {688},
+  isbn      = {978-0-201-07616-5}
+}
+
+@book{huber_2009,
+  author    = {Peter J. Huber and Elvezio M. Ronchetti},
+  title     = {Robust Statistics},
+  edition   = {2},
+  address   = {Hoboken, NJ},
+  publisher = {John Wiley \& Sons},
+  year      = {2009},
+  pages     = {354},
+  isbn      = {978-0-470-12990-6}
+}
+
+@book{golub_2013,
+  author    = {Gene H. Golub and Charles F. Van Loan},
+  title     = {Matrix Computations},
+  edition   = {4},
+  address   = {Baltimore, MD},
+  publisher = {Johns Hopkins University Press},
+  year      = {2013},
+  pages     = {756},
+  isbn      = {978-1-4214-0794-4}
+}
+
+
+% ==============================================================================
+% SEÇÃO 5 — CONTROLE CLÁSSICO, ADAPTATIVO, RLS E LÓGICA FUZZY (8 referências)
+% ==============================================================================
+% Fundamentação do controlador cascata PID com anti-windup por back-calculation
+% e derivada filtrada na medição, identificação paramétrica em tempo real por
+% Mínimos Quadrados Recursivos (RLS 3x3 com fator de esquecimento lambda via
+% lema de Sherman-Morrison-Woodbury), escalonamento Fuzzy Takagi-Sugeno e
+% lei de seguimento lateral não linear Stanley.
+
+@book{astrom_2006,
+  author    = {Karl Johan {\AA}str{\"o}m and Tore H{\"a}gglund},
+  title     = {Advanced {PID} Control},
+  address   = {Research Triangle Park, NC},
+  publisher = {ISA --- Instrumentation, Systems, and Automation Society},
+  year      = {2006},
+  pages     = {460},
+  isbn      = {978-1-55617-942-6}
+}
+
+@book{astrom_1995,
+  author    = {Karl Johan {\AA}str{\"o}m and Bj{\"o}rn Wittenmark},
+  title     = {Adaptive Control},
+  edition   = {2},
+  address   = {Reading, MA},
+  publisher = {Addison-Wesley},
+  year      = {1995},
+  pages     = {574},
+  isbn      = {978-0-201-55866-1}
+}
+
+@book{ljung_1999,
+  author    = {Lennart Ljung},
+  title     = {System Identification: Theory for the User},
+  edition   = {2},
+  address   = {Upper Saddle River, NJ},
+  publisher = {Prentice Hall},
+  year      = {1999},
+  pages     = {609},
+  isbn      = {978-0-13-656695-3}
+}
+
+@article{sherman_1950,
+  author        = {Jack Sherman and Winifred J. Morrison},
+  title         = {Adjustment of an Inverse Matrix Corresponding to a Change in One Element of a Given Matrix},
+  journal       = {The Annals of Mathematical Statistics},
+  year          = {1950},
+  volume        = {21},
+  number        = {1},
+  pages         = {124--127},
+  url           = {https://doi.org/10.1214/aoms/1177729893},
+  urlaccessdate = {27 nov. 2026}
+}
+
+@book{franklin_1998,
+  author    = {Gene F. Franklin and J. David Powell and Michael L. Workman},
+  title     = {Digital Control of Dynamic Systems},
+  edition   = {3},
+  address   = {Menlo Park, CA},
+  publisher = {Addison-Wesley},
+  year      = {1998},
+  isbn      = {978-0-201-82054-6}
+}
+
+@book{ogata_2011,
+  author      = {Katsuhiko Ogata},
+  title       = {Engenharia de Controle Moderno},
+  edition     = {5},
+  address     = {S{\~a}o Paulo},
+  publisher   = {Pearson Prentice Hall},
+  year        = {2011},
+  pages       = {824},
+  isbn        = {978-85-7605-810-6},
+  furtherresp = {Tradu{\c{c}}{\~a}o de Helo{\'i}sa Coimbra de Souza; revis{\~a}o t{\'e}cnica de Eduardo Aoun Tannuri}
+}
+
+@article{takagi_1985,
+  author        = {Tomohiro Takagi and Michio Sugeno},
+  title         = {Fuzzy Identification of Systems and Its Applications to Modeling and Control},
+  journal       = {{IEEE} Transactions on Systems, Man, and Cybernetics},
+  year          = {1985},
+  volume        = {SMC-15},
+  number        = {1},
+  pages         = {116--132},
+  url           = {https://doi.org/10.1109/TSMC.1985.6313399},
+  urlaccessdate = {27 nov. 2026}
+}
+
+@inproceedings{hoffmann_2007,
+  author        = {Gabriel M. Hoffmann and Claire J. Tomlin and Michael Montemerlo and Sebastian Thrun},
+  title         = {Autonomous Automobile Trajectory Tracking for Off-Road Driving: Controller Design, Experimental Validation and Racing},
+  booktitle     = {Proceedings of the 2007 American Control Conference ({ACC})},
+  address       = {New York},
+  publisher     = {{IEEE}},
+  year          = {2007},
+  pages         = {2296--2301},
+  url           = {https://doi.org/10.1109/ACC.2007.4282788},
+  urlaccessdate = {27 nov. 2026}
+}
+
+
+@book{widrow_1985,
+  author    = {Bernard Widrow and Samuel D. Stearns},
+  title     = {Adaptive Signal Processing},
+  address   = {Englewood Cliffs, NJ},
+  publisher = {Prentice-Hall},
+  year      = {1985},
+  pages     = {474},
+  isbn      = {978-0-13-004029-9}
+}
+
+% ==============================================================================
+% SEÇÃO 6 — MAPEAMENTO, GRAFOS, MICROMOUSE E TRAJETÓRIAS (12 referências)
+% ==============================================================================
+% Grades de ocupação bayesianas por log-odds (Moravec e Elfes), algoritmos
+% clássicos de caminho mínimo em grafos (Dijkstra, A* e estruturas de heap),
+% literatura científica sobre Flood Fill em Micromouse, análise comparativa
+% com curvas contínuas (clotoides e diagonais) e perfilagem de velocidade
+% ótima Forward-Backward com limites de aceleração e arrancada (Bobrow; Shin & McKay).
+
+@article{moravec_1988,
+  author        = {Hans P. Moravec},
+  title         = {Sensor Fusion in Certainty Grids for Mobile Robots},
+  journal       = {{AI} Magazine},
+  year          = {1988},
+  volume        = {9},
+  number        = {2},
+  pages         = {61--77},
+  url           = {https://doi.org/10.1609/aimag.v9i2.676},
+  urlaccessdate = {27 nov. 2026}
+}
+
+@article{elfes_1989,
+  author        = {Alberto Elfes},
+  title         = {Using Occupancy Grids for Mobile Robot Perception and Navigation},
+  journal       = {Computer},
+  year          = {1989},
+  volume        = {22},
+  number        = {6},
+  pages         = {46--57},
+  url           = {https://doi.org/10.1109/2.30720},
+  urlaccessdate = {27 nov. 2026}
+}
+
+@article{dijkstra_1959,
+  author        = {Edsger W. Dijkstra},
+  title         = {A Note on Two Problems in Connexion with Graphs},
+  journal       = {Numerische Mathematik},
+  year          = {1959},
+  volume        = {1},
+  number        = {1},
+  pages         = {269--271},
+  url           = {https://doi.org/10.1007/BF01386390},
+  urlaccessdate = {27 nov. 2026}
+}
+
+@article{hart_1968,
+  author        = {Peter E. Hart and Nils J. Nilsson and Bertram Raphael},
+  title         = {A Formal Basis for the Heuristic Determination of Minimum Cost Paths},
+  journal       = {{IEEE} Transactions on Systems Science and Cybernetics},
+  year          = {1968},
+  volume        = {4},
+  number        = {2},
+  pages         = {100--107},
+  url           = {https://doi.org/10.1109/TSSC.1968.300136},
+  urlaccessdate = {27 nov. 2026}
+}
+
+@book{cormen_2022,
+  author    = {Thomas H. Cormen and Charles E. Leiserson and Ronald L. Rivest and Clifford Stein},
+  title     = {Introduction to Algorithms},
+  edition   = {4},
+  address   = {Cambridge, MA},
+  publisher = {The MIT Press},
+  year      = {2022},
+  pages     = {1312},
+  isbn      = {978-0-262-04630-5}
+}
+
+@inproceedings{zawadniak_2020,
+  author        = {Pedro V. F. Zawadniak and Luis Piardi and Thadeu Brito and Jos{\'e} Lu{\'i}s Lima and Pedro Lu{\'i}s Costa and Andr{\'e} L. R. Monteiro and Paulo Gomes Costa and Ana Isabel Pereira},
+  title         = {A {Micromouse} Scanning and Planning Algorithm based on Modified {Floodfill} Methodology with Optimization},
+  booktitle     = {2020 {IEEE} International Conference on Autonomous Robot Systems and Competitions ({ICARSC})},
+  address       = {Ponta Delgada},
+  publisher     = {{IEEE}},
+  year          = {2020},
+  pages         = {245--250},
+  isbn          = {978-1-7281-6712-1},
+  url           = {https://doi.org/10.1109/ICARSC49921.2020.9096193},
+  urlaccessdate = {27 nov. 2026}
+}
+
+@inproceedings{su_2014,
+  author        = {Juing-Huei Su and Hsin-Hsiung Huang and Chyi-Shyong Lee},
+  title         = {A Simple and Efficient Diagonal Maze-Solver for {Micromouse} Contests and Intelligent Mobile Robot Education},
+  booktitle     = {2014 26th Chinese Control and Decision Conference ({CCDC})},
+  address       = {Changsha},
+  publisher     = {{IEEE}},
+  year          = {2014},
+  pages         = {2407--2411},
+  url           = {https://doi.org/10.1109/CCDC.2014.6852576},
+  urlaccessdate = {27 nov. 2026}
+}
+
+@inproceedings{mishra_2008,
+  author        = {Swati Mishra and Pankaj Bande},
+  title         = {Maze Solving Algorithms for {Micro Mouse}},
+  booktitle     = {2008 {IEEE} International Conference on Signal Image Technology and Internet Based Systems ({SITIS})},
+  address       = {Bali},
+  publisher     = {{IEEE}},
+  year          = {2008},
+  pages         = {86--93},
+  url           = {https://doi.org/10.1109/SITIS.2008.104},
+  urlaccessdate = {27 nov. 2026}
+}
+
+@article{meek_1989,
+  author        = {Dereck S. Meek and David J. Walton},
+  title         = {The Use of {Cornu} Spirals in Drawing Planar Curves of Controlled Curvature},
+  journal       = {Journal of Computational and Applied Mathematics},
+  year          = {1989},
+  volume        = {25},
+  number        = {1},
+  pages         = {69--78},
+  url           = {https://doi.org/10.1016/0377-0427(89)90076-9},
+  urlaccessdate = {27 nov. 2026}
+}
+
+@article{bertolazzi_2015,
+  author        = {Enrico Bertolazzi and Marco Frego},
+  title         = {{$G^1$} Fitting with Clothoids},
+  journal       = {Mathematical Methods in the Applied Sciences},
+  year          = {2015},
+  volume        = {38},
+  number        = {5},
+  pages         = {881--897},
+  url           = {https://doi.org/10.1002/mma.3114},
+  urlaccessdate = {27 nov. 2026}
+}
+
+@article{bobrow_1985,
+  author        = {James E. Bobrow and Steven Dubowsky and J. S. Gibson},
+  title         = {Time-Optimal Control of Robotic Manipulators Along Specified Paths},
+  journal       = {The International Journal of Robotics Research},
+  year          = {1985},
+  volume        = {4},
+  number        = {3},
+  pages         = {3--17},
+  url           = {https://doi.org/10.1177/027836498500400301},
+  urlaccessdate = {27 nov. 2026}
+}
+
+@article{shin_1985,
+  author        = {Kang G. Shin and Neil D. McKay},
+  title         = {Minimum-Time Control of Robotic Manipulators with Geometric Path Constraints},
+  journal       = {{IEEE} Transactions on Automatic Control},
+  year          = {1985},
+  volume        = {30},
+  number        = {6},
+  pages         = {531--541},
+  url           = {https://doi.org/10.1109/TAC.1985.1104009},
+  urlaccessdate = {27 nov. 2026}
+}
+
+
+% ==============================================================================
+% SEÇÃO 7 — SISTEMAS DE TEMPO REAL EMBARCADOS E FREERTOS SMP (5 referências)
+% ==============================================================================
+% Teoria clássica de escalonamento de prioridades fixas Rate Monotonic (RMS),
+% Análise de Tempo de Resposta (RTA), engenharia de sistemas de tempo real
+% crítico e documentação oficial do kernel FreeRTOS em multiprocessamento
+% simétrico (SMP) aplicado ao ESP32 dual-core.
+
+@article{liu_1973,
+  author        = {Chung Laung Liu and James W. Layland},
+  title         = {Scheduling Algorithms for Multiprogramming in a Hard-Real-Time Environment},
+  journal       = {Journal of the {ACM}},
+  year          = {1973},
+  volume        = {20},
+  number        = {1},
+  pages         = {46--61},
+  url           = {https://doi.org/10.1145/321738.321743},
+  urlaccessdate = {27 nov. 2026}
+}
+
+@article{joseph_1986,
+  author        = {Mathai Joseph and Paritosh K. Pandya},
+  title         = {Finding Response Times in a Real-Time System},
+  journal       = {The Computer Journal},
+  year          = {1986},
+  volume        = {29},
+  number        = {5},
+  pages         = {390--395},
+  url           = {https://doi.org/10.1093/comjnl/29.5.390},
+  urlaccessdate = {27 nov. 2026}
+}
+
+@book{buttazzo_2024,
+  author    = {Giorgio C. Buttazzo},
+  title     = {Hard Real-Time Computing Systems: Predictable Scheduling Algorithms and Applications},
+  edition   = {4},
+  address   = {Cham},
+  publisher = {Springer},
+  year      = {2024},
+  pages     = {492},
+  isbn      = {978-3-031-45409-7}
+}
+
+@manual{barry_freertos_2024,
+  author        = {Richard Barry},
+  title         = {Mastering the {FreeRTOS} Real Time Kernel: A Hands On Tutorial Guide},
+  address       = {Seattle, WA},
+  year          = {2024},
+  note          = {{Edition 1.1.0, Amazon Web Services / FreeRTOS Team, ago. 2024}},
+  url           = {https://www.freertos.org/Documentation/RTOS_book.html},
+  urlaccessdate = {27 nov. 2026}
+}
+
+@manual{freertos_smp_2024,
+  organization  = {FreeRTOS},
+  title         = {Symmetric Multiprocessing ({SMP}) with {FreeRTOS}},
+  address       = {Seattle, WA},
+  year          = {2024},
+  note          = {{Documenta{\c{c}}{\~a}o oficial do kernel FreeRTOS SMP mantida pela Amazon Web Services}},
+  url           = {https://www.freertos.org/symmetric-multiprocessing-introduction.html},
+  urlaccessdate = {27 nov. 2026}
+}

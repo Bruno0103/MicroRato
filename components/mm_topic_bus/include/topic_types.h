@@ -93,37 +93,56 @@ typedef struct {
 } msg_ir_dist_t;
 
 /**
- * @brief Tópico `ROBOT_POSE` — Pose global fundida (Odometria + IMU + Correção de Parede).
+ * @brief Bits de saúde e disponibilidade instantânea de cada subsistema sensorial.
+ * @details Permitem que o estimador de estado, controlador, mapeador e supervisor
+ *          operem em **degradação graciosa** mesmo quando sensores ou paredes da
+ *          pista estiverem ausentes, selecionando dinamicamente a melhor combinação
+ *          disponível para construir a "verdade" de pose e navegação até a chegada.
+ */
+#define SENSOR_HEALTH_IMU       (1U << 0) /**< IMU LSM6DS3 online com amostras frescas */
+#define SENSOR_HEALTH_ENC_L     (1U << 1) /**< Encoder esquerdo PCNT funcional */
+#define SENSOR_HEALTH_ENC_R     (1U << 2) /**< Encoder direito PCNT funcional */
+#define SENSOR_HEALTH_IR_FRONT  (1U << 3) /**< APDS-9960 frontal online com amostras válidas */
+#define SENSOR_HEALTH_IR_LEFT   (1U << 4) /**< APDS-9960 esquerdo online com amostras válidas */
+#define SENSOR_HEALTH_IR_RIGHT  (1U << 5) /**< APDS-9960 direito online com amostras válidas */
+#define SENSOR_HEALTH_WALLS     (1U << 6) /**< Presença de paredes físicas detectada na pista */
+
+/**
+ * @brief Tópico `ROBOT_POSE` — Pose global fundida (IMU + Encoders + IR + Estrutura da Pista).
  * @details Convenção: `x_mm` cresce para Leste, `y_mm` cresce para Norte, `theta_rad = 0`
  *          aponta para `+X` (Leste) e `+pi/2` aponta para `+Y` (Norte).
  */
 typedef struct {
-    int64_t timestamp_us;   /**< Carimbo temporal da estimativa em microssegundos */
-    float x_mm;             /**< Coordenada global X do centro do eixo das rodas em mm */
-    float y_mm;             /**< Coordenada global Y do centro do eixo das rodas em mm */
-    float theta_rad;        /**< Orientação global normalizada em `[-pi, +pi]` radianos */
-    float v_mm_s;           /**< Velocidade linear longitudinal estimada no corpo em mm/s */
-    float omega_rad_s;      /**< Velocidade angular de guinada (yaw) estimada em rad/s */
-    float a_lat_m_s2;       /**< Aceleração lateral estimada (`v * omega` / IMU) em m/s² */
-    uint8_t cell_x;         /**< Índice X discreto da célula atual (`0..size-1`) */
-    uint8_t cell_y;         /**< Índice Y discreto da célula atual (`0..size-1`) */
-    maze_dir_t heading_dir; /**< Direção cardeal mais alinhada com `theta_rad` */
+    int64_t timestamp_us;         /**< Carimbo temporal da estimativa em microssegundos */
+    float x_mm;                   /**< Coordenada global X do centro do eixo das rodas em mm */
+    float y_mm;                   /**< Coordenada global Y do centro do eixo das rodas em mm */
+    float theta_rad;              /**< Orientação global normalizada em `[-pi, +pi]` radianos */
+    float v_mm_s;                 /**< Velocidade linear longitudinal estimada no corpo em mm/s */
+    float omega_rad_s;            /**< Velocidade angular de guinada (yaw) estimada em rad/s */
+    float a_lat_m_s2;             /**< Aceleração lateral estimada (`v * omega` / IMU) em m/s² */
+    uint8_t cell_x;               /**< Índice X discreto da célula atual (`0..size-1`) */
+    uint8_t cell_y;               /**< Índice Y discreto da célula atual (`0..size-1`) */
+    maze_dir_t heading_dir;       /**< Direção cardeal mais alinhada com `theta_rad` */
+    uint8_t sensor_health_mask;   /**< Máscara `SENSOR_HEALTH_*` dos sensores ativos na fusão */
+    bool turn_gating_active;      /**< `true` durante pivô 90° ou janela pós-giro (bloqueia coleta IR/parede) */
+    float vib_level;              /**< Nível normalizado de tremor/vibração mecânica `[0.0 .. 1.0]` */
 } msg_robot_pose_t;
 
 /**
  * @brief Tópico `MOTOR_TELEM` — Telemetria de atuação, estimação RLS e proteção de motores.
  */
 typedef struct {
-    int64_t timestamp_us; /**< Carimbo temporal da malha de controle em microssegundos */
-    float u_left;         /**< Comando PWM normalizado aplicado ao motor esquerdo `[-1.0, +1.0]` */
-    float u_right;        /**< Comando PWM normalizado aplicado ao motor direito `[-1.0, +1.0]` */
-    float rls_kv_left;    /**< Ganho/constante de velocidade estimado por RLS para o motor esquerdo */
-    float rls_kv_right;   /**< Ganho/constante de velocidade estimado por RLS para o motor direito */
-    bool slip_detected;   /**< `true` quando há divergência significativa entre odometria e IMU */
-    bool stall_detected;  /**< `true` quando há esforço elevado sustentado sem movimento das rodas */
-    uint32_t seg_seq_done;/**< `seq_id` do último `motion_segment_t` finalizado completamente */
-    uint32_t seg_active;  /**< `seq_id` do segmento em execução no momento (`0` se ocioso) */
-    float battery_v;      /**< Tensão medida/estimada da bateria em Volts */
+    int64_t timestamp_us;         /**< Carimbo temporal da malha de controle em microssegundos */
+    float u_left;                 /**< Comando PWM normalizado aplicado ao motor esquerdo `[-1.0, +1.0]` */
+    float u_right;                /**< Comando PWM normalizado aplicado ao motor direito `[-1.0, +1.0]` */
+    float rls_kv_left;            /**< Ganho/constante de velocidade estimado por RLS para o motor esquerdo */
+    float rls_kv_right;           /**< Ganho/constante de velocidade estimado por RLS para o motor direito */
+    bool slip_detected;           /**< `true` quando há divergência significativa entre odometria e IMU */
+    bool stall_detected;          /**< `true` quando há esforço elevado sustentado sem movimento das rodas */
+    bool turn_gating_active;      /**< `true` enquanto executa pivô 90° ou janela de acomodação pós-giro */
+    uint32_t seg_seq_done;        /**< `seq_id` do último `motion_segment_t` finalizado completamente */
+    uint32_t seg_active;          /**< `seq_id` do segmento em execução no momento (`0` se ocioso) */
+    float battery_v;              /**< Tensão medida/estimada da bateria em Volts */
 } msg_motor_telem_t;
 
 /**
@@ -139,7 +158,32 @@ typedef struct {
     uint32_t explore_elapsed_ms;   /**< Tempo decorrido da tentativa atual para controle de budget (ms) */
     bool calib_ok;                 /**< `true` se calibração válida foi carregada da NVS ou concluída */
     uint32_t fault_code;           /**< Código/máscara de falha quando `state == STATE_FAULT` (`0` = OK) */
+    uint8_t sensor_health_mask;    /**< Saúde instantânea dos sensores/paredes (`SENSOR_HEALTH_*`) */
 } msg_system_state_t;
+
+/**
+ * @brief Tópico ultraleve `CELL_TRUTH` — Verdade estrutural da célula atual para fusão 1 kHz.
+ * @details Trafegado por spinlock (cópia atômica em < 1 us, zero mutex) entre `task_mapper`
+ *          e `task_state_est`, fornecendo ao EKF o início/fim real do bloco, o vão livre
+ *          entre paredes (margem ±5 mm), paredes confirmadas e passagens/conexões vizinhas.
+ */
+typedef struct {
+    int64_t timestamp_us;         /**< Instante de geração da verdade local (us) */
+    uint8_t grid_size;            /**< Dimensão ativa da arena (`2..16`) */
+    uint8_t cell_x;               /**< Índice X da célula de referência */
+    uint8_t cell_y;               /**< Índice Y da célula de referência */
+    uint8_t walls_mask;           /**< Paredes confirmadas na célula atual (`WALL_N/E/S/W`) */
+    uint8_t known_mask;           /**< Arestas conhecidas na célula atual (`WALL_N/E/S/W`) */
+    uint8_t nbr_walls_mask[4];    /**< Paredes das 4 células vizinhas `[N, E, S, W]` */
+    uint8_t nbr_known_mask[4];    /**< Arestas conhecidas das 4 células vizinhas `[N, E, S, W]` */
+    float center_x_mm;            /**< Centro X real calibrado do bloco atual (mm) */
+    float center_y_mm;            /**< Centro Y real calibrado do bloco atual (mm) */
+    float width_x_mm;             /**< Largura real medida do bloco ao longo de X (mm) */
+    float length_y_mm;            /**< Comprimento real medida do bloco ao longo de Y (mm) */
+    float free_gap_x_mm;          /**< Distância útil entre paredes no eixo X (mm) */
+    float free_gap_y_mm;          /**< Distância útil entre paredes no eixo Y (mm) */
+    bool has_any_walls;           /**< `false` quando o robô opera em área aberta sem paredes */
+} msg_cell_truth_t;
 
 /**
  * @brief Tópico `HMI_EVENT` — Eventos discretos de interação do operador (FIFO 16).

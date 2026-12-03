@@ -127,20 +127,21 @@ void app_main(void)
 
     err = drv_encoder_pcnt_init();
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Falha ao inicializar encoders PCNT: %s", esp_err_to_name(err));
-        hw_fault = true;
+        ESP_LOGW(TAG, "Encoders PCNT indisponiveis (%s); operando em modo degradado por modelo motor/IMU",
+                 esp_err_to_name(err));
     }
+    const bool enc_init_ok = (err == ESP_OK);
 
     const esp_err_t imu_err = drv_lsm6ds3_init();
     if (imu_err != ESP_OK) {
-        ESP_LOGE(TAG, "Falha ao inicializar IMU LSM6DS3: %s", esp_err_to_name(imu_err));
-        hw_fault = true;
+        ESP_LOGW(TAG, "IMU LSM6DS3 ausente/falhou (%s); operando em degradacao graciosa (odometria/paredes/modelo)",
+                 esp_err_to_name(imu_err));
     }
 
     const esp_err_t ir_err = drv_apds9960_init();
     if (ir_err != ESP_OK) {
-        ESP_LOGE(TAG, "Falha ao inicializar sensores IR APDS-9960: %s", esp_err_to_name(ir_err));
-        hw_fault = true;
+        ESP_LOGW(TAG, "APDS-9960 parcialmente ou totalmente ausente (%s); navegacao sem paredes/IR habilitada",
+                 esp_err_to_name(ir_err));
     }
 
     err = hmi_manager_init();
@@ -157,9 +158,11 @@ void app_main(void)
     const esp_err_t calib_load_err = imu_auto_calib_load_or_defaults(&boot_calib);
     const bool calib_loaded = (calib_load_err == ESP_OK);
 
-    /* Propaga parâmetros calibrados aos drivers de distância IR e odometria */
+    /* Propaga parâmetros calibrados aos drivers de distância IR e odometria (escala L/R independente) */
     (void)drv_apds9960_set_calib(boot_calib.ir);
-    (void)drv_encoder_pcnt_set_wheel_params(boot_calib.wheel_diam_mm);
+    if (enc_init_ok) {
+        (void)drv_encoder_pcnt_set_scale(boot_calib.mm_per_count_left, boot_calib.mm_per_count_right);
+    }
 
     if (ml_adaptive_init(boot_calib.mu_floor) != ESP_OK) {
         ESP_LOGE(TAG, "Falha ao inicializar modulo ml_adaptive");
@@ -192,17 +195,19 @@ void app_main(void)
     /* ------------------------------------------------------------------------
      * FASE 4: Partida Ordenada das Tarefas FreeRTOS — Core 1 (Tempo Real)
      * ---------------------------------------------------------------------- */
-    if (drv_encoder_pcnt_start_task() != ESP_OK) {
-        ESP_LOGE(TAG, "Falha ao iniciar task_odom_pcnt (Core 1)");
-        hw_fault = true;
+    if (enc_init_ok && (drv_encoder_pcnt_start_task() != ESP_OK)) {
+        ESP_LOGW(TAG, "task_odom_pcnt nao iniciada; modo sem encoders ativo");
     }
-    if ((imu_err == ESP_OK) && (drv_lsm6ds3_start_task() != ESP_OK)) {
-        ESP_LOGE(TAG, "Falha ao iniciar task_i2c0_imu_front (Core 1)");
-        hw_fault = true;
+    /* Desacopla a leitura dos sensores APDS-9960 que responderam no boot mesmo se
+     * a IMU ou outro canal tiver falhado, permitindo operacao em degradacao graciosa. */
+    const bool ir_front_ok = drv_apds9960_is_channel_online(IR_CH_FRONT);
+    if (((imu_err == ESP_OK) || ir_front_ok) && (drv_lsm6ds3_start_task() != ESP_OK)) {
+        ESP_LOGW(TAG, "task_i2c0_imu_front nao iniciada; operando sem barramento I2C0");
     }
-    if ((ir_err == ESP_OK) && (drv_apds9960_start_sides_task() != ESP_OK)) {
-        ESP_LOGE(TAG, "Falha ao iniciar task_i2c1_ir_sides (Core 1)");
-        hw_fault = true;
+    const bool ir_sides_ok = drv_apds9960_is_channel_online(IR_CH_LEFT) ||
+                             drv_apds9960_is_channel_online(IR_CH_RIGHT);
+    if (ir_sides_ok && (drv_apds9960_start_sides_task() != ESP_OK)) {
+        ESP_LOGW(TAG, "task_i2c1_ir_sides nao iniciada; operando sem sensores laterais");
     }
     if (state_estimator_start_task() != ESP_OK) {
         ESP_LOGE(TAG, "Falha ao iniciar task_state_estimator (Core 1)");
@@ -211,6 +216,41 @@ void app_main(void)
     if (motion_ctrl_start_task() != ESP_OK) {
         ESP_LOGE(TAG, "Falha ao iniciar task_motion_ctrl (Core 1)");
         hw_fault = true;
+    }
+
+    /* Aguarda brevemente as tarefas do Core 1 publicarem as primeiras amostras
+     * de IMU e IR para registrar o diagnóstico objetivo antes de o console VT100
+     * assumir a tela serial. */
+    vTaskDelay(pdMS_TO_TICKS(150));
+    {
+        msg_imu_raw_t imu_diag = {0};
+        msg_ir_dist_t ir_diag = {0};
+        (void)topic_bus_peek_imu_raw(&imu_diag);
+        (void)topic_bus_peek_ir_dist(&ir_diag);
+
+        ESP_LOGI(TAG,
+                 "Diagnostico IMU_RAW: valid=%d addr=0x%02X who=0x%02X acc=[%.2f, %.2f, %.2f]m/s2 gyro=[%.3f, %.3f, %.3f]rad/s",
+                 (int)imu_diag.valid,
+                 (unsigned)drv_lsm6ds3_get_i2c_addr(),
+                 (unsigned)drv_lsm6ds3_get_who_am_i(),
+                 (double)imu_diag.accel_m_s2[0],
+                 (double)imu_diag.accel_m_s2[1],
+                 (double)imu_diag.accel_m_s2[2],
+                 (double)imu_diag.gyro_rad_s[0],
+                 (double)imu_diag.gyro_rad_s[1],
+                 (double)imu_diag.gyro_rad_s[2]);
+
+        ESP_LOGI(TAG,
+                 "Diagnostico IR_DIST: FRONT(v=%d prox=%u d=%.1fmm) | LEFT(v=%d prox=%u d=%.1fmm) | RIGHT(v=%d prox=%u d=%.1fmm)",
+                 (int)ir_diag.front.valid,
+                 (unsigned)ir_diag.front.raw_prox,
+                 (double)ir_diag.front.dist_mm,
+                 (int)ir_diag.left.valid,
+                 (unsigned)ir_diag.left.raw_prox,
+                 (double)ir_diag.left.dist_mm,
+                 (int)ir_diag.right.valid,
+                 (unsigned)ir_diag.right.raw_prox,
+                 (double)ir_diag.right.dist_mm);
     }
 
     /* ------------------------------------------------------------------------
@@ -235,6 +275,7 @@ void app_main(void)
         ESP_LOGE(TAG, "Boot finalizado com falha de hardware; entrando em STATE_FAULT");
         supervisor_trigger_fault(SUP_FAULT_BOOT_HW);
     } else {
-        ESP_LOGI(TAG, "Boot completo! Use Key1 (GPIO0): 1=Meta, 2=6x6, 3=16x16, 4=FastNVS, Longo=Calib");
+        ESP_LOGI(TAG, "Boot completo! Use Key1 (GPIO0): 1=Meta(Centro/Quina/Auto2x2), 2=6x6, 3=16x16, 4=FastNVS, Longo=Calib");
+        ESP_LOGI(TAG, "UART0 diag (em IDLE/FAULT): 'e'=sensores/encoders/GPIOs | 'm'=teste motores | 'c'=calib longa 2880mm/N20 | 'k'=calib IR APDS-9960 | 'r'=iniciar corrida | 'z'=reset calib_v3 | 'p'=pausa tela | '?'=ajuda");
     }
 }

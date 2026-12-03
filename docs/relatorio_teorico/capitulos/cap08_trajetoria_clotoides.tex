@@ -1,0 +1,294 @@
+% ==============================================================================
+% cap08_trajetoria_clotoides.tex — Capítulo 8: Planejamento Geométrico Ortogonal e Perfilagem
+% ==============================================================================
+% Projeto   : Micromouse MicroRato — X Torneio Universitário de Robótica (X TUR)
+% Instituição: Universidade Federal de Uberlândia (UFU)
+% Fontes C17: components/mm_trajectory/src/trajectory_planner.c (.h)
+%             components/mm_motion_ctrl/src/motion_ctrl.c
+%             components/mm_config/include/robot_params.h, motion_types.h
+% ==============================================================================
+
+\chapter{Planejamento Geométrico Ortogonal por Pivôs de \texorpdfstring{\SI{90}{\deg}}{90 graus} e Perfilagem Ótima}
+\label{cap:trajetorias}
+
+A transição entre a rota discreta em células produzida pelos algoritmos de busca
+em grafo (\capref{grafos_planejamento}) e os comandos de referência consumidos pela
+malha de controle a \SI{1000}{\hertz} (\capref{controle_ml}) cabe ao componente
+\texttt{mm\_trajectory} (\texttt{trajectory\_planner.c}). Enquanto implementações
+clássicas de Micromouse adotam curvas contínuas em espiral de Euler (clotoides)
+e cortes diagonais a \SI{45}{\deg} para minimizar o comprimento geométrico da
+trajetória \cite{meek_1989,bertolazzi_2015,su_2014}, a revisão v3 do firmware
+\textit{MicroRato} adota deliberadamente uma estratégia \textbf{estritamente
+ortogonal}: trechos retilíneos contínuos (\texttt{SEG\_STRAIGHT},
+\texttt{SEG\_STOP\_GOAL}) intercalados exclusivamente por giros estacionários de
+$\pm\SI{90}{\deg}$ no próprio eixo (\texttt{SEG\_PIVOT}). Este capítulo fundamenta
+geometricamente o descarte de arcos e diagonais frente às dimensões reais do
+chassi, formaliza a compensação assimétrica da envoltória mecânica, formula a
+modulação progressiva de velocidade em curvas de \SI{90}{\deg} e demonstra a
+factibilidade em complexidade linear $O(M)$ do algoritmo
+\textit{Forward--Backward}.
+
+% ==============================================================================
+\section{Análise Comparativa: Clotoides Clássicas versus Ortogonalidade Estrita}
+\label{sec:cap8_geometria_diferencial}
+% ==============================================================================
+
+Em trajetórias planas contínuas parametrizadas pelo comprimento de arco
+$\arcLen \in [0,\, L]$, as equações de Frenet--Serret \cite{lynch_2017,siciliano_2009}
+estabelecem que a taxa instantânea de rotação tangencial satisfaz
+$\dot{\theta}(t) = v(t)\,\curvatura(\arcLen)$. Para evitar saltos descontínuos de
+aceleração centrípeta e \textit{jerk} lateral infinito na entrada de arcos
+circulares, as curvas clotoidais fazem $\curvatura(\arcLen) = \sigma\,\arcLen$
+variar linearmente segundo as integrais normalizadas de Fresnel
+\cite{meek_1989,bertolazzi_2015}:
+\begin{equation}
+  \label{eq:cap8_clotoide_fresnel}
+  x(\arcLen) = \sqrt{\frac{\pi}{\sigma}}\;\int_{0}^{\arcLen\sqrt{\sigma/\pi}}
+  \cos\!\left(\frac{\pi}{2}t^2\right)\mathrm{d}t,
+  \qquad
+  y(\arcLen) = \sqrt{\frac{\pi}{\sigma}}\;\int_{0}^{\arcLen\sqrt{\sigma/\pi}}
+  \sin\!\left(\frac{\pi}{2}t^2\right)\mathrm{d}t.
+\end{equation}
+De modo similar, o reconhecimento de sequências alternadas \texttt{L-R-L-R} permite
+substituir dois catetos ortogonais de comprimento $\cellStep$ pela hipotenusa
+$\sqrt{2}\,\cellStep$ mediante cortes diagonais a \SI{45}{\deg} \cite{su_2014}.
+
+Entretanto, quatro restrições físicas e metrológicas específicas do chassi atual
+(dimensionado no Fusion~360 e equipado com redutores N20 $\num{100}{:}1$ /
+$\SI{150}{RPM}$) tornam tanto os arcos contínuos em velocidade quanto os cortes
+diagonais contraproducentes nesta plataforma:
+
+\begin{enumerate}
+  \item \textbf{Inviabilidade geométrica de diagonais a \SI{45}{\deg}:}
+        como demonstrado pela largura total medida nas faces externas dos pneus
+        ($W_{\mathrm{rob}} = \SI{136,2}{\milli\metre}$), a projeção transversal
+        mínima exigida ao cruzar diagonalmente duas células adjacentes vale
+        $W_{\mathrm{rob}}\sqrt{2} \approx \SI{192,6}{\milli\metre}$, valor superior
+        não apenas ao vão livre nominal ($\freeGap = \SI{165,0}{\milli\metre}$ sob
+        tolerância de $\pm\SI{5,0}{\milli\metre}$), mas até mesmo ao passo
+        centro-a-centro da arena ($\cellStep = \SI{180,0}{\milli\metre}$). Logo,
+        o predicado construtivo \texttt{ROBOT\_CAN\_DIAG\_45} avalia-se em falso
+        e qualquer tentativa de corte a \SI{45}{\deg} colidiria com os postes
+        intercelulares.
+  \item \textbf{Contaminação de calibração e odometria em arcos móveis:}
+        em curvas clotoidais executadas com $v > 0$, a roda interna e a roda
+        externa percorrem raios distintos com elevada força lateral nos pneus de
+        silicone de $\SI{66,5}{\milli\metre}$ de diâmetro e bitola de
+        $\SI{111,2}{\milli\metre}$. Qualquer microescorregamento diferencial
+        acopla simultaneamente erro de distância $s$ e erro angular $\theta$ na
+        odometria e excita vibrações acopladas nos três eixos inerciais.
+  \item \textbf{Leituras infravermelhas oblíquas em quinas:}
+        ao transitar por arcos perto de cruzamentos, os feixes \texttt{APDS-9960}
+        ($\Lside = \SI{50,1}{\milli\metre}$, $\Wside = \SI{36,0}{\milli\metre}$)
+        varrem ângulos agudos sobre quinas e postes de $\SI{15,0}{\milli\metre}$,
+        gerando saltos não gaussianos de refletividade capazes de viciar o centro
+        calculado da célula.
+  \item \textbf{Decomposição determinística em pivôs de \SI{90}{\deg}:}
+        substituindo curvas móveis por parada controlada no vértice e rotação
+        pura sobre o próprio eixo (\texttt{SEG\_PIVOT} de $\pm\SI{90}{\deg}$, ou
+        dois pivôs sucessivos de $+\SI{90}{\deg}$ para reversões de $\SI{180}{\deg}$),
+        a velocidade linear permanece próxima de zero durante toda a mudança de
+        rumo ($v_{\mathrm{ref}} = 0$), isolando completamente a integração do
+        giroscópio dos distúrbios longitudinais dos pneus e bloqueando a ingestão
+        IR via \texttt{turn\_gating} até $\SI{60}{\milli\second}$ após a
+        estabilização do ângulo reto.
+\end{enumerate}
+
+% ==============================================================================
+\section{Envoltória Assimétrica, Pré-Recuo e Variação de Velocidade em Curvas de \texorpdfstring{\SI{90}{\deg}}{90 graus}}
+\label{sec:cap8_envelope_pivoteamento}
+% ==============================================================================
+
+A geometria assimétrica do chassi em relação ao eixo motriz exige compensação
+explícita do ponto de parada antes de cada giro no próprio eixo. Conforme o
+levantamento CAD (\capref{eletromecanica}), o comprimento total $L_{\mathrm{rob}}
+= \SI{103,1}{\milli\metre}$ divide-se em avanço dianteiro $L_{\mathrm{front,ch}} =
+\SI{68,5}{\milli\metre}$ e projeção traseira $L_{\mathrm{rear,ch}} = \SI{34,6}{\milli\metre}$,
+gerando deslocamento do centro da envoltória à frente do eixo dado por:
+\begin{equation}
+  \label{eq:cap8_offset_env}
+  \Delta x_{\mathrm{env}} = \frac{L_{\mathrm{front,ch}} - L_{\mathrm{rear,ch}}}{2}
+  = \frac{\num{68,5} - \num{34,6}}{2} = +\SI{16,95}{\milli\metre}
+  \quad (\texttt{ROBOT\_ENVELOPE\_OFFSET\_X\_MM}).
+\end{equation}
+Se o eixo das rodas estacionasse exatamente sobre o centro geométrico
+$\vet{p}_{\mathrm{cel}}$ da célula diante de uma parede frontal a
+$\frac{1}{2}\freeGap = \SI{82,5}{\milli\metre}$, o nariz do chassi avançaria até
+$\num{82,5} - \num{68,5} = \SI{14,0}{\milli\metre}$ da parede, enquanto o raio
+máximo de varredura centrado no eixo das rodas ($R_{\mathrm{canto,front}} =
+\sqrt{\num{68,5}^2 + \num{68,1}^2} \approx \SI{96,59}{\milli\metre}$) colidiria
+durante um giro de $\SI{90}{\deg}$ contra paredes adjacentes.
+
+Para centralizar fisicamente a envoltória externa sobre o centro da célula e
+minimizar o raio efetivo de giro em torno do pivô até o valor nominal geométrico
+$R_{\mathrm{piv}} = \SI{77,3}{\milli\metre}$ (\texttt{ROBOT\_PIVOT\_RADIUS\_MM}),
+a rotina \texttt{prv\_envelope\_centered\_pt} em \texttt{trajectory\_planner.c}
+desloca o ponto de ancoragem sempre que houver parede frontal confirmada na
+direção de chegada $\vet{u}_{\mathrm{arr}}$ (ou na chegada terminal à meta de
+célula única):
+\begin{equation}
+  \label{eq:cap8_ponto_piv}
+  \vet{p}_{\mathrm{piv}} = \vet{p}_{\mathrm{cel}} - \Delta x_{\mathrm{env}}\,\vet{u}_{\mathrm{arr}},
+\end{equation}
+o que reduz a projeção dianteira em relação às bordas do corredor para o círculo
+de folga nominal $\frac{1}{2}\freeGap - R_{\mathrm{piv}} = \num{82,5} - \num{77,3}
+= \SI{5,20}{\milli\metre}$ (ou $\SI{0,20}{\milli\metre}$ no pior caso construtivo
+de $-\SI{5,0}{\milli\metre}$). Caso desvios acumulados posicionem a face frontal
+do \texttt{APDS-9960} a menos de $\SI{18,0}{\milli\metre}$ da parede no instante
+de iniciar o pivô, a camada de controle executa automaticamente um pré-recuo a
+$-\SI{80}{\milli\metre\per\second}$ até $\hat{d}_F \ge \SI{24,0}{\milli\metre}$
+(limitado a $\SI{20,0}{\milli\metre}$). A \figref{clotoide_corredor} contrapõe
+o envelope seguro de giro ortogonal com ancoragem recuada à invasão espacial que
+ocorreria sob clotoides contínuas em corredor estreito.
+
+\begin{figure}[htbp]
+  \centering
+  \input{figuras/fig_clotoide_corredor}
+  \caption{Comparação geométrica no corredor nominal X~TUR ($\freeGap = \SI{165,0}{\milli\metre} \pm \SI{5,0}{\milli\metre}$): trajetória descartada em clotoide contínua sujeita a risco nos postes e à deriva cruzada versus parada com compensação assimétrica ($\Delta x_{\mathrm{env}} = +\SI{16,95}{\milli\metre}$) e giro estrito de \SI{90}{\deg} no eixo ($R_{\mathrm{piv}} = \SI{77,3}{\milli\metre}$).}
+  \label{fig:clotoide_corredor}
+  \fonte{Elaboração própria a partir de \texttt{trajectory\_planner.c} e \texttt{robot\_params.h} (2026).}
+\end{figure}
+
+Adicionalmente, para tornar as aproximações e saídas de curvas mais macias sobre
+a redução $\num{100}{:}1$, tanto o compilador \texttt{trajectory\_planner.c}
+quanto a malha de controle \texttt{motion\_ctrl.c} aplicam uma modulação
+coordenada de velocidade ao redor de cada vértice de \SI{90}{\deg}:
+\begin{enumerate}
+  \item \textbf{Atenuação espacial por segmento curto:} em trechos de comprimento
+        $L \le \num{1,25}\,\cellStep = \SI{225,0}{\milli\metre}$ que antecedem ou
+        sucedem imediatamente um pivô de \SI{90}{\deg}, o teto de cruzeiro do
+        segmento é reduzido de $v_{\max,\mathrm{prof}}$ para
+        $v_{\mathrm{turn,app}}$ ($\SI{140,0}{\milli\metre\per\second}$ em
+        Exploração; $\SI{200,0}{\milli\metre\per\second}$ em Corrida Rápida);
+  \item \textbf{Desaceleração pré-curva e arrancada pós-curva mais gentis:}
+        antes de pivôs, escala-se a desaceleração por
+        \texttt{TURN\_APPROACH\_DECEL\_SCALE} ($0{,}72\,a_{\mathrm{dec}} =
+        \SI{1296,0}{\milli\metre\per\second\squared}$ em Corrida Rápida,
+        alongando a distância de frenagem de $\SI{53,78}{\milli\metre}$ para
+        $\SI{74,69}{\milli\metre}$ a partir de $\SI{440}{\milli\metre\per\second}$);
+        após pivôs, escala-se a aceleração de partida por
+        \texttt{TURN\_EXIT\_ACCEL\_SCALE} ($0{,}80\,a_{\mathrm{acc}} =
+        \SI{1200,0}{\milli\metre\per\second\squared}$);
+  \item \textbf{Rampa cossenoidal e pivô \textit{S-curve} com PID suavizado:}
+        nos últimos $\SI{90,0}{\milli\metre}$ antes da parada pré-pivô, a
+        equação~\eqref{eq:ctrl_taper_cosseno} reduz progressivamente a referência
+        longitudinal até $v_{\mathrm{turn}}$, enquanto a rotação em si executa o
+        perfil angular \textit{S-curve} de \eqref{eq:ctrl_pivot_scurve} sob
+        ganhos PID reduzidos em curva ($\alpha_P = \num{0,72}$, $\alpha_I = \num{0,45}$,
+        $\alpha_D = \num{1,15}$) e janela \texttt{turn\_gating} de $\SI{60}{\milli\second}$.
+\end{enumerate}
+
+% ==============================================================================
+\section{Algoritmo e Proposição da Passada \textit{Forward--Backward}}
+\label{sec:cap8_forward_backward}
+% ==============================================================================
+
+Agrupadas todas as células colineares do caminho discreto \texttt{maze\_path\_t}
+em segmentos retilíneos máximos \texttt{SEG\_STRAIGHT} e emitidos os pivôs de
+$\pm\SI{90}{\deg}$ (\texttt{SEG\_PIVOT}) em cada mudança de rumo, gera-se uma
+sequência ordenada de $M$ segmentos $\{\mathcal{S}_0,\, \mathcal{S}_1,\, \dots,\,
+\mathcal{S}_{M-1}\}$ (encerrando obrigatoriamente em \texttt{SEG\_STOP\_GOAL} no
+perfil \texttt{PROFILE\_FAST\_RUN}). Resta determinar as velocidades de entrada
+$v_{\mathrm{entry},i}$, cruzeiro $v_{\max,i}$ e saída $v_{\mathrm{exit},i}$ de
+cada primitiva de modo a minimizar o tempo total respeitando o teto seguro
+$v_{\mathrm{seguro}}$ das células atravessadas (\capref{mapeamento_bayesiano}) e
+as rampas moduladas $(a_{\mathrm{acc},i}, a_{\mathrm{dec},i})$ \cite{bobrow_1985,shin_1985}.
+No código de \texttt{prv\_run\_forward\_backward\_pass()}
+(\texttt{trajectory\_planner.c}), essa etapa executa em complexidade linear $O(M)$
+conforme o \algref{forward-backward}.
+
+\begin{algoritmo}{Passada \textit{Forward--Backward} em $O(M)$ para Trajetórias Ortogonais (\texttt{prv\_run\_forward\_backward\_pass})}{forward-backward}
+\textbf{Entrada:} vetor de segmentos $\{\mathcal{S}_i\}_{i=0}^{M-1}$ com tipos $\in \{\texttt{SEG\_STRAIGHT}, \texttt{SEG\_STOP\_GOAL}, \texttt{SEG\_PIVOT}, \texttt{SEG\_RECOVERY\_BACK}\}$, comprimentos $L_i$, tetos modulados $v_{\max,i}$, sinalizadores $\texttt{stop\_at\_end}_i$ e acelerações $(a_{\mathrm{acc},i}, a_{\mathrm{dec},i})$.\\
+\textbf{Saída:} triplas viáveis $(v_{\mathrm{entry},i},\, v_{\max,i},\, v_{\mathrm{exit},i})$ para $i=0,\dots,M-1$.
+\begin{enumerate}
+  \item \textbf{Contorno e pivôs estacionários:} para todo $i \in \{0,\dots,M-1\}$, se $\mathcal{S}_i \in \{\texttt{SEG\_PIVOT}, \texttt{SEG\_RECOVERY\_BACK}\}$, fixar $\texttt{stop\_at\_end}_i \gets \texttt{true}$ e $v_{\mathrm{entry},i} = v_{\mathrm{exit},i} = 0$; nos trechos lineares, iniciar $v_{\mathrm{exit},i} \gets 0$ se $\texttt{stop\_at\_end}_i$ ou $v_{\max,i}$ caso contrário. Impor $v_{\mathrm{entry},0} \gets 0$, $\texttt{stop\_at\_end}_{M-1} \gets \texttt{true}$ e $v_{\mathrm{exit},M-1} \gets 0$.
+  \item \textbf{\textit{Backward Pass} ($i = M-1$ até $0$):} para cada segmento retilíneo contínuo, atualizar
+    \[
+      v_{\mathrm{entry},i} \gets \min\!\left(v_{\max,i},\; \sqrt{v_{\mathrm{exit},i}^2 + 2\,a_{\mathrm{dec},i}\,L_i}\right);
+    \]
+    se $i > 0$, impor $v_{\mathrm{exit},i-1} \gets 0$ e $v_{\mathrm{entry},i} \gets 0$ caso $\texttt{stop\_at\_end}_{i-1}$ seja verdadeiro, ou $v_{\mathrm{exit},i-1} \gets \min\!\left(v_{\mathrm{exit},i-1},\, v_{\mathrm{entry},i},\, v_{\max,i-1}\right)$ caso contrário.
+  \item \textbf{\textit{Forward Pass} ($i = 0$ até $M-1$):} fixar $v_{\mathrm{entry},0} \gets 0$; para cada segmento retilíneo contínuo, calcular
+    \[
+      v_{\mathrm{exit},i} \gets \min\!\left(v_{\mathrm{exit},i},\; v_{\max,i},\; \sqrt{v_{\mathrm{entry},i}^2 + 2\,a_{\mathrm{acc},i}\,L_i}\right),
+    \]
+    forçando $v_{\mathrm{exit},i} \gets 0$ se $\texttt{stop\_at\_end}_i$ for verdadeiro; se $i + 1 < M$, propagar $v_{\mathrm{entry},i+1} \gets 0$ se $\texttt{stop\_at\_end}_i$ ou $\mathcal{S}_{i+1} \in \{\texttt{SEG\_PIVOT}, \texttt{SEG\_RECOVERY\_BACK}\}$, ou $v_{\mathrm{entry},i+1} \gets \min(v_{\mathrm{exit},i},\, v_{\max,i+1})$ caso contrário.
+\end{enumerate}
+\end{algoritmo}
+
+\begin{proposicao}{Factibilidade Dinâmica e Parada Terminal do Algoritmo \textit{Forward--Backward}}{forward-backward-factivel}
+Para toda sequência de segmentos produzida pelo \algref{forward-backward} com
+$L_i \ge 0$, $a_{\mathrm{acc},i} > 0$ e $a_{\mathrm{dec},i} > 0$, a execução
+resulta em complexidade temporal $\Theta(M)$ e espacial $\Theta(1)$ auxiliar,
+e as velocidades finais satisfazem simultaneamente, para todo $i \in \{0,\dots,M-1\}$:
+\begin{enumerate}
+  \item \textbf{Respeito ao teto celular e estacionariedade dos pivôs:} $0 \le v_{\mathrm{entry},i},\, v_{\mathrm{exit},i} \le v_{\max,i} \le v_{\max}^{\mathrm{fast}}$ nos segmentos lineares, e $v_{\mathrm{entry},i} = v_{\mathrm{exit},i} = 0$ em todo \texttt{SEG\_PIVOT};
+  \item \textbf{Alcançabilidade de frenagem:} $v_{\mathrm{entry},i}^2 - v_{\mathrm{exit},i}^2 \le 2\,a_{\mathrm{dec},i}\,L_i$;
+  \item \textbf{Alcançabilidade de aceleração:} $v_{\mathrm{exit},i}^2 - v_{\mathrm{entry},i}^2 \le 2\,a_{\mathrm{acc},i}\,L_i$;
+  \item \textbf{Continuidade intersegmentos e Regra 6.3 X~TUR:} $v_{\mathrm{exit},i} = v_{\mathrm{entry},i+1}$ para todo $i < M-1$ e obrigatoriamente $v_{\mathrm{exit},M-1} = 0$ na meta (\texttt{SEG\_STOP\_GOAL}).
+\end{enumerate}
+\end{proposicao}
+
+\begin{demonstracao}
+A complexidade $\Theta(M)$ decorre diretamente da execução sequencial de três
+laços simples de comprimento $M$ sem alocação dinâmica nem retrocessos
+recursivos (espaço auxiliar $\Theta(1)$).
+
+\textbf{Prova do item~1:} Na Etapa~1, segmentos do tipo \texttt{SEG\_PIVOT} e
+\texttt{SEG\_RECOVERY\_BACK} são travados com entrada, saída e
+\texttt{stop\_at\_end} nulos. Nos trechos lineares, como as atribuições em
+$v_{\mathrm{entry},i}$ e $v_{\mathrm{exit},i}$ aplicam exclusivamente operadores
+$\min(\cdot,\, v_{\max,i})$ e raízes quadradas não negativas, todos os valores
+permanecem contidos em $[0,\, v_{\max,i}] \subseteq [0,\, v_{\max}^{\mathrm{fast}}]$.
+
+\textbf{Prova do item~2 (invariante de frenagem):} Denote por
+$v_{\mathrm{entry},i}^{\mathrm{bwd}}$ e $v_{\mathrm{exit},i}^{\mathrm{bwd}}$ os
+valores após a Etapa~2 (\textit{Backward Pass}), e por
+$v_{\mathrm{entry},i}^{\mathrm{fwd}}$, $v_{\mathrm{exit},i}^{\mathrm{fwd}}$ os
+valores finais após a Etapa~3 (\textit{Forward Pass}). Na Etapa~2, cada
+segmento linear $i$ satisfaz por construção:
+\[
+  \left(v_{\mathrm{entry},i}^{\mathrm{bwd}}\right)^2 \le \left(v_{\mathrm{exit},i}^{\mathrm{bwd}}\right)^2 + 2\,a_{\mathrm{dec},i}\,L_i.
+\]
+Na Etapa~3, provam-se por indução que $v_{\mathrm{entry},i}^{\mathrm{fwd}} \le
+v_{\mathrm{entry},i}^{\mathrm{bwd}}$ e $v_{\mathrm{exit},i}^{\mathrm{fwd}} \le
+v_{\mathrm{exit},i}^{\mathrm{bwd}}$. Caso $v_{\mathrm{exit},i}^{\mathrm{fwd}} =
+v_{\mathrm{exit},i}^{\mathrm{bwd}}$, a desigualdade $\bigl(v_{\mathrm{entry},i}^{\mathrm{fwd}}\bigr)^2
+\le \bigl(v_{\mathrm{entry},i}^{\mathrm{bwd}}\bigr)^2 \le \bigl(v_{\mathrm{exit},i}^{\mathrm{bwd}}\bigr)^2
++ 2a_{\mathrm{dec},i}L_i$ vale imediatamente. Caso $v_{\mathrm{exit},i}^{\mathrm{fwd}}
+< v_{\mathrm{exit},i}^{\mathrm{bwd}}$, tem-se necessariamente
+$\texttt{stop\_at\_end}_i = \texttt{false}$ (pois $\texttt{true}$ igualaria ambos
+a zero) e $v_{\mathrm{exit},i}^{\mathrm{fwd}} = \sqrt{\bigl(v_{\mathrm{entry},i}^{\mathrm{fwd}}\bigr)^2 + 2a_{\mathrm{acc},i}L_i}
+\ge v_{\mathrm{entry},i}^{\mathrm{fwd}}$, donde $\bigl(v_{\mathrm{entry},i}^{\mathrm{fwd}}\bigr)^2
+- \bigl(v_{\mathrm{exit},i}^{\mathrm{fwd}}\bigr)^2 \le 0 \le 2a_{\mathrm{dec},i}L_i$.
+Logo, a alcançabilidade de frenagem subsiste intacta após a Etapa~3 em todos os
+segmentos sem necessidade de segunda passada reversa.
+
+\textbf{Prova dos itens~3 e~4:} A desigualdade de aceleração resulta diretamente
+da atribuição $\min\!\left(\dots,\, \sqrt{(v_{\mathrm{entry},i}^{\mathrm{fwd}})^2 + 2a_{\mathrm{acc},i}L_i}\right)$
+na Etapa~3. Em toda fronteira com \texttt{SEG\_PIVOT} ou parada explícita, ambas
+as bordas adjacentes recebem velocidade nula ($0 = 0$); entre trechos contínuos,
+como $v_{\mathrm{exit},i}^{\mathrm{fwd}} \le v_{\mathrm{exit},i}^{\mathrm{bwd}} \le
+v_{\mathrm{entry},i+1}^{\mathrm{bwd}} \le v_{\max,i+1}$, resulta exatamente
+$v_{\mathrm{entry},i+1}^{\mathrm{fwd}} = v_{\mathrm{exit},i}^{\mathrm{fwd}}$. Por
+fim, a Etapa~1 impõe $\texttt{stop\_at\_end}_{M-1} = \texttt{true}$ e
+$v_{\mathrm{exit},M-1} = 0$, assegurando imobilidade física comprovada no segmento
+terminal \texttt{SEG\_STOP\_GOAL} em conformidade com a Regra~6.3 do torneio
+X~TUR \cite{xtur_ufu_2026}.
+\end{demonstracao}
+
+Em tempo de execução, a malha de \SI{1000}{\hertz} em \texttt{motion\_ctrl.c}
+avalia os envelopes de aceleração, frenagem e rampa cossenoidal pré-curva
+(\capref{controle_ml}), refinados pelo filtro \textit{S-curve} com \textit{jerk}
+limitado ($J_{\max} = \SI{12000}{\milli\metre\per\second\cubed}$ em
+\texttt{PROFILE\_FAST\_RUN}) e freio ativo em \textit{Slow Decay}
+(\texttt{drv\_drv8833\_brake\_all()}) sobre a meta. A \figref{forward_backward_vel}
+ilustra o perfil completo em uma sequência ortogonal típica de retas longas e
+curtas intercaladas por pivôs de \SI{90}{\deg} até a parada absoluta na meta.
+
+\begin{figure}[htbp]
+  \centering
+  \input{figuras/fig_forward_backward_vel}
+  \caption{Perfil ótimo de velocidade $v^{\star}(\arcLen)$ obtido pelo algoritmo \textit{Forward--Backward} (\texttt{PROFILE\_FAST\_RUN}, $v_{\max} = \SI{440,0}{\milli\metre\per\second}$, $a_{\mathrm{acc}} = \SI{1500}{\milli\metre\per\second\squared}$, $a_{\mathrm{dec}} = \SI{1800}{\milli\metre\per\second\squared}$), destacando a desaceleração cossenoidal pré-curva ($\num{0,72}\,a_{\mathrm{dec}}$), a parada estacionária em \texttt{SEG\_PIVOT} (\SI{90}{\deg}), a saída atenuada ($\num{0,80}\,a_{\mathrm{acc}}$) com teto de trecho curto ($\SI{200}{\milli\metre\per\second}$) e a parada terminal $v_{\mathrm{exit}} = 0$ no segmento \texttt{SEG\_STOP\_GOAL}.}
+  \label{fig:forward_backward_vel}
+  \fonte{Elaboração própria a partir de \texttt{trajectory\_planner.c} e \texttt{motion\_ctrl.c} (2026).}
+\end{figure}

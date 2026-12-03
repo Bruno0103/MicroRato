@@ -1,0 +1,173 @@
+% ==============================================================================
+% fig_ekf_espacial_fluxo.tex — Arquitetura EKF 6-DOF + Domínio Espacial
+% ==============================================================================
+% Projeto   : Micromouse MicroRato (X TUR — UFU 2026)
+% Capítulo  : Capítulo 4 — Fusão Sensorial via EKF e Domínio Espacial
+% Descrição : Diagrama em blocos (tikzpicture puro, sem ambiente figure) do fluxo
+%             de estimação executado a 1000 Hz no Core 1 (state_estimator.c),
+%             acoplando pré-processamento inercial/óptico, predição RK2, detecção
+%             de escorregamento, atualização escalar de Joseph e ring buffer
+%             espacial de 128 bins (ds = 2,0 mm) sem cruzamentos de texto.
+% ==============================================================================
+
+\begin{tikzpicture}[
+    >=Latex,
+    font=\footnotesize,
+    bloco/.style={
+      rectangle, rounded corners=2.5pt, draw=mrNavy, fill=white,
+      line width=0.75pt, align=center, inner sep=4pt, minimum height=1.10cm
+    },
+    sensor/.style={
+      rectangle, rounded corners=2.5pt, draw=mrSteel, fill=mrBgSoft,
+      line width=0.75pt, align=center, inner sep=4pt, minimum height=1.15cm
+    },
+    decisao/.style={
+      diamond, aspect=2.2, draw=mrAmber, fill=mrAmber!10,
+      line width=0.8pt, align=center, inner sep=1.5pt, font=\scriptsize\bfseries
+    },
+    alerta/.style={
+      rectangle, rounded corners=2.5pt, draw=mrCrimson, fill=mrCrimson!8,
+      line width=0.75pt, align=center, inner sep=4pt, minimum height=0.95cm
+    },
+    espacial/.style={
+      rectangle, rounded corners=2.5pt, draw=mrTeal, fill=mrTeal!7,
+      line width=0.75pt, align=center, inner sep=4pt
+    },
+    seta/.style={->, line width=0.85pt, color=mrNavy},
+    setaRet/.style={->, dashed, line width=0.85pt, color=mrTeal!90!black},
+    caixaGrupo/.style={draw=mrBorder, dashed, rounded corners=4pt, line width=0.7pt}
+  ]
+
+  % ============================================================================
+  % CAMADA 1 (y = 0.0): Aquisição Sensorial e Transformações Físicas
+  % ============================================================================
+  \node[sensor, text width=4.35cm] (imu) at (0.0, 0.0) {
+    \textbf{IMU 3D + Anti-Tremor (\SI{400}{\hertz})}\\
+    $\RimuToBody,\ \vetBiasGyro,\ \glocal,\ \mat{r}_{\mathrm{IMU}}$\\
+    SG 3D + \texttt{ml\_heading\_vib\_step}
+  };
+
+  \node[sensor, text width=4.30cm] (enc) at (5.45, 0.0) {
+    \textbf{Encoders \SI{2800}{CPR} / Modelo}\\
+    $(v_L, v_R)$ ou \texttt{ml\_rls\_predict\_vel}\\
+    Passo $\Delta s_k = \frac{1}{2}\absval{\Delta s_L + \Delta s_R}$
+  };
+
+  \node[sensor, text width=4.55cm] (ir) at (11.00, 0.0) {
+    \textbf{3$\times$ \texttt{APDS} + \texttt{CELL\_TRUTH}}\\
+    Compensação sob $\psi$ ($\Lfront, \Lside, \Wside$):\\
+    $\dPerp{F}, \dPerp{L}, \dPerp{R}$ e verdade da pista
+  };
+
+  % ============================================================================
+  % CAMADA 2 (y = -2.3 a -5.1): Núcleo EKF 6-Estados (Core 1, 1000 Hz)
+  % ============================================================================
+  \node[bloco, text width=4.35cm] (rk2) at (0.0, -2.55) {
+    \textbf{Predição RK2 Ponto Médio}\\
+    $\stateEKF = [x,y,\theta,v,\omega,\biasWz]\transp$\\
+    $\covEKF \gets \jacobF_k \covEKF \jacobF_k\transp + \procQ(\Delta t)$
+  };
+
+  \node[decisao] (slipchk) at (5.45, -2.55) {
+    $\absval{v_{\mathrm{enc}} - \hat{v}}$\\
+    $> \SI{95}{\milli\metre\per\second}$?
+  };
+
+  \node[alerta, text width=3.40cm] (slipact) at (5.45, -5.05) {
+    \textbf{Escorregamento (\textit{Slip})}\\
+    Infla $\measR_{\mathrm{enc}}$ em $25\times$
+  };
+
+  \node[bloco, text width=4.55cm] (joseph) at (11.00, -3.70) {
+    \textbf{Atualização Escalar de Joseph}\\
+    $\covEKF \gets (\ident - \kalmanK\jacobH)\covEKF(\ident - \kalmanK\jacobH)\transp$\\
+    $\quad +\, \kalmanK\measR\kalmanK\transp$\\
+    Giro (\texttt{bias\_freeze}), Enc., Paredes
+  };
+
+  \node[bloco, fill=mrNavy!8, text width=4.10cm] (poseout) at (0.0, -5.05) {
+    \textbf{Saídas em Tempo Real}\\
+    \texttt{TOPIC\_ROBOT\_POSE} (\SI{1}{\kilo\hertz})\\
+    Saúde sensorial + \texttt{turn\_gating}
+  };
+
+  % --- Contorno do Núcleo EKF 6-DOF bem abaixo da camada de sensores ---
+  \begin{scope}[on background layer]
+    \node[caixaGrupo, fit=(rk2) (slipchk) (slipact) (joseph) (poseout), inner sep=8pt] (grupoekf) {};
+  \end{scope}
+  \node[font=\scriptsize\bfseries, text=mrNavy, fill=white, inner sep=2pt]
+    at (2.72, -1.52) {Núcleo EKF $6$-DOF (Core 1, \SI{1000}{\hertz})};
+
+  % --- Ligações Sensor -> EKF (passando com folga pelo rótulo superior) ---
+  \draw[seta] (imu.south) -- node[left=1pt, pos=0.42, font=\scriptsize] {$a_{\mathrm{cm},x},\,\omega_{b,z}$} (rk2.north);
+  \draw[seta] (enc.south) -- node[right=1pt, pos=0.42, font=\scriptsize] {$v_{\mathrm{enc}},\,\omega_{\mathrm{enc}}$} (slipchk.north);
+  \draw[seta] (ir.south)  -- node[right=1pt, pos=0.25, font=\scriptsize] {$z_{\mathrm{lat}},\, \psi$} (joseph.north);
+
+  % --- Fluxo interno do Núcleo EKF (sem cruzamentos) ---
+  \draw[seta] (rk2.east) -- node[above, font=\scriptsize] {$\hat{v}$} (slipchk.west);
+
+  % Propagação direta RK2 -> Joseph pelo corredor horizontal livre (y = -3.70)
+  \draw[seta] ($(rk2.south)+(0.85,0.0)$) |- (joseph.west)
+    node[pos=0.63, above=1pt, fill=white, inner sep=1pt, font=\scriptsize] {$\stateEKF_{k|k-1},\,\covEKF_{k|k-1}$};
+
+  % Ramos do detector de slip
+  \draw[seta] (slipchk.south) -- node[right=2pt, pos=0.68, fill=white, inner sep=1pt, font=\scriptsize, text=mrCrimson] {Sim} (slipact.north);
+  \draw[seta] (slipchk.east) -| node[pos=0.28, above, font=\scriptsize, text=mrTeal] {Não ($1\times$)} ($(joseph.north west)+(0.0,-0.45)$) -- ($(joseph.west)+(0.0,0.45)$);
+  \draw[seta] (slipact.east) -| ($(joseph.south west)+(-0.35,0.35)$) -- ($(joseph.west)+(0.0,-0.45)$);
+
+  % Saída da atualização de Joseph para TOPIC_ROBOT_POSE pelo corredor inferior (y = -5.95)
+  \draw[seta] (joseph.south) -- ++(0.0, -1.25) -| (poseout.south);
+
+  % ============================================================================
+  % CAMADA 3 (y = -7.75 e -10.35): Domínio Espacial (ds = 2,0 mm, 128 bins)
+  % ============================================================================
+  \node[espacial, text width=8.60cm] (ring) at (5.45, -7.75) {
+    \textbf{\textit{Ring Buffer} Espacial ($\dsStep = \SI{2,0}{\milli\metre}$, $128$ bins = $\SI{256}{\milli\metre}$)}\\
+    Armazena $(s, x, y, \dPerp{L}, \dPerp{R}, a_{\mathrm{cm},x}, v)$ \\
+    Derivada em $2$ passos ($\SI{4,0}{\milli\metre}$): $\mathrm{d}d_\perp/\mathrm{d}s = (d_{\perp}[k] - d_{\perp}[k-2]) / (2\dsStep)$
+  };
+
+  \node[espacial, text width=4.45cm] (borda) at (0.0, -10.35) {
+    \textbf{Borda / Poste ($\absval{\mathrm{d}d_\perp/\mathrm{d}s} > 3{,}5$)}\\
+    {\scriptsize Reset longitudinal (gate $\pm\SI{15}{\milli\metre}$)}\\
+    Atualiza $\hat{L}_{\mathrm{cel}}$ (EMA $0{,}7 / 0{,}3$)
+  };
+
+  \node[espacial, text width=4.35cm] (inclin) at (5.45, -10.35) {
+    \textbf{Trecho Plano ($\absval{\mathrm{d}d_\perp/\mathrm{d}s} < 0{,}28$)}\\
+    $\psi_{\mathrm{meas}} = \arcsin(\mp\,\mathrm{d}d_\perp/\mathrm{d}s)$\\
+    Atualiza $\theta$ no EKF ($\sigma_\theta = \SI{0,040}{\radian}$)
+  };
+
+  \node[espacial, text width=4.55cm] (energia) at (11.00, -10.35) {
+    \textbf{Trabalho--Energia ($20$ bins)}\\
+    $I_{\mathrm{kin}} = \int a_{\mathrm{cm},x}\,\mathrm{d}s \leftrightarrow \frac{1}{2}(v^2 - v_0^2)$\\
+    Frenagem $s_{\mathrm{brk}} = v^2 / (2 a_{\mathrm{dec}})$
+  };
+
+  % --- Ligações para e a partir do Domínio Espacial ---
+  % Gatilho espacial s_total >= 2,0 mm saindo de enc pelo corredor externo direito
+  \draw[seta] (enc.north) -- ++(0.0, 0.35) -| (14.10, -7.75)
+    node[pos=0.68, right=1pt, font=\scriptsize, rotate=90, anchor=south] {$s_{\mathrm{total}} - s_{\mathrm{last}} \ge \dsStep$}
+    -- (ring.east);
+
+  % Estado atualizado entrando no ring buffer a partir da linha inferior de Joseph
+  \draw[seta] (8.10, -5.95) |- ($(ring.north)+(2.65, 0.0)$);
+
+  % Bifurcação para os 3 módulos espaciais (cotovelo limpo em y = -8.90)
+  \draw[seta] ($(ring.south)+(-2.80,0.0)$) -- ++(0.0, -0.45) -| (borda.north);
+  \draw[seta] (ring.south) -- (inclin.north);
+  \draw[seta] ($(ring.south)+(2.80,0.0)$) -- ++(0.0, -0.45) -| (energia.north);
+
+  % --- Realimentação das correções espaciais de volta à atualização de Joseph ---
+  % Canal esquerdo limpo (borda -> Joseph passando em x = -3.05 e y = -6.32)
+  \draw[setaRet] (borda.west) -| (-3.05, -6.32) -- (10.30, -6.32) -- ($(joseph.south)+(-0.70,0.0)$);
+  \node[font=\scriptsize, text=mrTeal!90!black, rotate=90] at (-3.30, -8.30)
+    {Reset longitudinal EKF};
+
+  % Canal direito limpo (inclin -> Joseph passando em y = -11.65 e x = 13.68)
+  \draw[setaRet] (inclin.south) -- ++(0.0, -0.50) -| (13.68, -3.70) -- (joseph.east);
+  \node[font=\scriptsize, text=mrTeal!90!black, fill=white, inner sep=1.5pt] at (9.80, -11.50)
+    {Correção $\theta$ ($\psi_{\mathrm{meas}}$)};
+
+\end{tikzpicture}

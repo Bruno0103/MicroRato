@@ -25,11 +25,12 @@ extern "C" {
  *
  * @details
  * Sequência segura de boot:
- * 1. Força `PIN_DRV_NSLEEP` (GPIO32) em **LOW** antes de configurar qualquer saída PWM.
+ * 1. Força `PIN_DRV_NSLEEP` (GPIO4) em **LOW** antes de configurar qualquer saída PWM.
  * 2. Aloca timer MCPWM Grupo 0 com `resolution_hz = 20 MHz` e período exato de
  *    `MOTOR_PWM_FREQ_HZ` (25 kHz -> 800 ticks, ou 20 kHz -> 1000 ticks).
  * 3. Cria 2 operadores, 2 comparadores (`update_cmp_on_tez = 1`) e 4 geradores
- *    (`AIN1=33`, `AIN2=25`, `BIN1=26`, `BIN2=4`) inicialmente forçados em LOW.
+ *    (`AIN1=25`, `AIN2=33` [espelhado], `BIN1=26`, `BIN2=32`) inicialmente forçados
+ *    em LOW, além de habilitar leitura diagnóstica em `nSLEEP` (GPIO4) e `nFAULT` (GPIO36).
  *
  * @return `ESP_OK` em sucesso ou erro do driver GPIO/MCPWM.
  */
@@ -69,6 +70,12 @@ esp_err_t drv_drv8833_brake_all(void);
  * @brief Indica se o estágio de potência está habilitado (`nSLEEP == 1`).
  */
 bool drv_drv8833_is_enabled(void);
+
+/**
+ * @brief Consulta em tempo real o pino `nFAULT` (nível ativo baixo) do driver DRV8833.
+ * @return `true` se o driver está inicializado e `PIN_DRV_NFAULT_OPT` indica falha ativa (nível 0).
+ */
+bool drv_drv8833_is_nfault_low(void);
 
 #ifdef __cplusplus
 }
