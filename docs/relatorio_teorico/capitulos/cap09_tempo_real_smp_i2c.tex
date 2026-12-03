@@ -140,10 +140,12 @@ todas as cinco tarefas convergem em ponto fixo exato com folga mínima superior 
 \begin{demonstracao}
 Ressalta-se explicitamente que os valores $\wcet_i$ empregados nesta análise
 constituem \textbf{orçamentos e limites alvo de projeto} para o código compilado
-em Xtensa LX6 a \SI{240}{\mega\hertz}, visto que não se executaram medições em
-bancada por oscilador lógico ou contadores de ciclo (\texttt{CCOUNT}) neste
-estudo puramente estático. Calcula-se primeiro o fator total de utilização no
-Core~1:
+em Xtensa LX6 a \SI{240}{\mega\hertz}: enquanto a corretude algorítmica e a
+integração temporal entre tarefas foram verificadas na suíte de testes
+determinísticos em host C17 (\num{9}/\num{9} suítes aprovadas, \num{3868}
+verificações), não se executaram medições em bancada por oscilador lógico ou
+contadores de ciclo (\texttt{CCOUNT}) sobre o silício físico. Calcula-se
+primeiro o fator total de utilização no Core~1:
 \begin{align*}
   \utilCPU_{\mathrm{Core1}}
   &= \frac{35}{1000} + \frac{180}{1000} + \frac{260}{1000} + \frac{85}{2500} + \frac{95}{5000} \\
@@ -258,7 +260,7 @@ realiza-se integralmente através do componente \texttt{mm\_topic\_bus}
 (\textit{Plain Old Data}, sem ponteiros pendentes) armazenados em vetores
 estáticos na seção BSS via \texttt{xQueueCreateStatic()} e
 \texttt{xSemaphoreCreateMutexStatic()}, consumindo exatamente
-\SI{20209}{\byte} em DRAM interna e eliminando fragmentação ou falhas de
+\SI{20290}{\byte} em DRAM interna e eliminando fragmentação ou falhas de
 alocação dinâmica em tempo de corrida.
 
 \subsection{Semântica \textit{Latest-Value Mailbox} versus Filas FIFO e Prevenção de Deadlocks}
@@ -268,14 +270,19 @@ O barramento emprega duas semânticas complementares de fila conforme a natureza
 física do dado:
 \begin{enumerate}
   \item \textbf{\textit{Mailboxes} de profundidade 1 (\texttt{xQueueOverwrite} / \texttt{xQueuePeek}):}
-    adotados nos \num{8} tópicos de estado contínuo (\texttt{ODOM\_RAW},
+    adotados nos \num{9} tópicos de estado contínuo (\texttt{ODOM\_RAW},
     \texttt{IMU\_RAW}, \texttt{IR\_DIST}, \texttt{ROBOT\_POSE},
-    \texttt{MOTOR\_TELEM}, \texttt{SYSTEM\_STATE}, \texttt{NAV\_STATUS} e
-    \texttt{MAZE\_SUMMARY}). Em malhas de controle em tempo real, o consumo de
-    amostras antigas enfileiradas introduziria atraso de fase destrutivo; a
-    sobrescrita não bloqueante assegura que todo leitor (\textit{peek} com
-    \textit{timeout} nulo) obtenha sempre o estado mais recente em $O(1)$, sem
-    esvaziar o tópico para os demais consumidores.
+    \texttt{MOTOR\_TELEM}, \texttt{SYSTEM\_STATE}, \texttt{NAV\_STATUS},
+    \texttt{MAZE\_SUMMARY} e \texttt{CELL\_TRUTH}). Este nono tópico transporta a
+    verdade estrutural da célula corrente (\texttt{msg\_cell\_truth\_t}, com
+    contorno local e dos quatro vizinhos cardeais) de \texttt{task\_mapper}
+    (Core~0) para \texttt{state\_estimator} (Core~1) sob seção crítica por
+    \textit{spinlock} ($< \SI{1}{\micro\second}$), sem tocar o mutex do mapa. Em
+    malhas de controle em tempo real, o consumo de amostras antigas enfileiradas
+    introduziria atraso de fase destrutivo; a sobrescrita não bloqueante assegura
+    que todo leitor (\textit{peek} com \textit{timeout} nulo) obtenha sempre o
+    estado mais recente em $O(1)$, sem esvaziar o tópico para os demais
+    consumidores.
   \item \textbf{Filas FIFO sem perda (\texttt{xQueueSend} / \texttt{xQueueReceive}):}
     empregadas nos \num{3} canais discretos em que cada transição possui
     semântica transacional irrepetível: \texttt{HMI\_EVENT} (\num{16} posições),
@@ -321,19 +328,19 @@ torna-se indisponível ou de latência não determinística durante gravações 
 Flash SPI (NVS) e em rotinas de interrupção \cite{espressif_wrover_e_2026}. Por
 esse motivo, o firmware impõe um particionamento estrito em tempo de compilação:
 \begin{itemize}
-  \item \textbf{DRAM Interna Estática (\SI{81606}{\byte} de \SI{180736}{\byte},
-    \SI{45,15}{\percent}):} abriga todas as pilhas (\textit{stacks}) e blocos
+  \item \textbf{DRAM Interna Estática (\SI{85950}{\byte} de \SI{180736}{\byte},
+    \SI{47,56}{\percent}):} abriga todas as pilhas (\textit{stacks}) e blocos
     TCB das \num{10} tarefas FreeRTOS, todos os \textit{mutexes}, todas as filas
     do \texttt{mm\_topic\_bus}, o mapa central \texttt{s\_central\_maze}, o estado
-    do EKF e o \textit{ring buffer} espacial, garantindo $\SI{99130}{\byte}$
+    do EKF e o \textit{ring buffer} espacial, garantindo $\SI{94786}{\byte}$
     livres e cumprindo a meta de segurança $< \SI{55}{\percent}$.
-  \item \textbf{PSRAM Externa (\texttt{.ext\_ram.bss}: \SI{50224}{\byte}):}
+  \item \textbf{PSRAM Externa (\texttt{.ext\_ram.bss}: \SI{58928}{\byte}):}
     hospeda por meio do atributo \texttt{EXT\_RAM\_BSS\_ATTR}
     (\texttt{CONFIG\_SPIRAM\_ALLOW\_BSS\_SEG\_EXTERNAL\_MEMORY=y}) os grandes
-    vetores não acessados por ISR ou DMA no Core~0: \SI{22552}{\byte} em
-    \texttt{libmm\_maze\_solver.a} (matrizes do grafo de \num{1024} estados e
-    \textit{min-heap}), \SI{19480}{\byte} em \texttt{libmm\_supervisor.a}
-    (\texttt{s\_fast\_segs[256]} e \texttt{maze\_path\_t}) e \SI{8192}{\byte} em
+    vetores não acessados por ISR ou DMA no Core~0: \SI{27672}{\byte} em
+    \texttt{libmm\_supervisor.a} (\texttt{s\_fast\_segs[384]} e \texttt{maze\_path\_t}),
+    \SI{23064}{\byte} em \texttt{libmm\_maze\_solver.a} (matrizes do grafo de
+    \num{1024} estados e \textit{min-heap}) e \SI{8192}{\byte} em
     \texttt{libmm\_console\_viz.a} (\texttt{s\_viz\_buf}).
 \end{itemize}
 Durante a gravação do mapa na Flash NVS (\texttt{storage\_nvs.c}), um buffer
@@ -350,9 +357,19 @@ Os três sensores ópticos \texttt{APDS-9960} empregados no robô possuem endere
 I\textsuperscript{2}C de \num{7} bits fixo de fábrica igual a \texttt{0x39}
 (\texttt{I2C\_ADDR\_APDS9960}) \cite{broadcom_apds9960_2015}. Enquanto o sensor
 frontal compartilha o barramento \texttt{I2C0} (\texttt{GPIO21/22}) com a IMU
-\texttt{LSM6DS3} (\texttt{0x6A}/\texttt{0x6B}), os dois sensores laterais
-(esquerdo e direito) compartilhariam o mesmo endereço no barramento
-\texttt{I2C1}. Em vez de introduzir um circuito integrado multiplexador externo,
+\texttt{LSM6DS3} (\texttt{0x6A}/\texttt{0x6B}). No firmware atual, a inicialização
+de \texttt{drv\_lsm6ds3.c} (\texttt{prv\_try\_probe\_addr}) realiza sondagem
+adaptativa direta do registrador \texttt{WHO\_AM\_I} (\texttt{0x0F}) em ambos os
+endereços possíveis, distinguindo automaticamente o silício \texttt{LSM6DS3}
+(\texttt{0x69}, $\SI{16,0}{\lsb\per\celsius}$) do \texttt{LSM6DS3TR-C}
+(\texttt{0x6A}, $\SI{256,0}{\lsb\per\celsius}$) e negociando dinamicamente o
+perfil elétrico mais veloz e estável entre \SI{400}{\kilo\hertz} com
+\textit{Repeated START}, \SI{100}{\kilo\hertz} (com tentativa de promoção para
+\SI{200}{\kilo\hertz}) e modo separado \texttt{STOP+START} (\textit{split read})
+caso haja capacitância ou \textit{pull-up} assimétrico no chicote. Por sua vez,
+os dois sensores laterais (esquerdo e direito) compartilhariam o mesmo endereço
+\texttt{0x39} no barramento \texttt{I2C1}. Em vez de introduzir um circuito
+integrado multiplexador externo,
 o módulo \texttt{mm\_hal\_i2c} (\texttt{hal\_i2c\_bus.c}) explora a matriz de
 roteamento digital de pinos (\textit{GPIO Matrix}) do ESP32 \cite{espressif_trm_2026}:
 a linha de relógio \texttt{SCL} (\texttt{GPIO23}) permanece conectada em comum a

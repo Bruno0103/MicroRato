@@ -60,7 +60,7 @@
   };
   \node[task, below=4pt of t1] (t2) {
     \textbf{\texttt{task\_motion\_ctrl}} \hfill \textcolor{mrNavy}{Prio 10 \textbar{} \SI{1000}{\hertz} (\SI{1}{\milli\second})}\\
-    Clotoide, Fuzzy-PID, RLS \SI{100}{\hertz}, MCPWM \SI{25}{\kilo\hertz} Slow Decay; \SI{5120}{\byte}
+    Traj.\ ortogonal (pivô \SI{90}{\deg}), Fuzzy-PID, RLS, MCPWM \SI{25}{\kilo\hertz}; \SI{5120}{\byte}
   };
   \node[task, below=4pt of t2] (t3) {
     \textbf{\texttt{task\_i2c0\_imu\_front}} \hfill \textcolor{mrNavy}{Prio 9 \textbar{} \SI{400}{\hertz} / \SI{200}{\hertz}}\\
@@ -68,7 +68,7 @@
   };
   \node[task, below=4pt of t3] (t4) {
     \textbf{\texttt{task\_state\_est}} \hfill \textcolor{mrNavy}{Prio 9 \textbar{} \SI{1000}{\hertz} (\SI{1}{\milli\second})}\\
-    EKF 6-DOF (RK2 + Joseph) + domínio espacial $\dsStep=\SI{2}{\milli\metre}$; \SI{6144}{\byte}
+    EKF 6-DOF + ML anti-tremor + espacial $\dsStep=\SI{2}{\milli\metre}$; \SI{6144}{\byte}
   };
   \node[task, below=4pt of t4] (t5) {
     \textbf{\texttt{task\_i2c1\_ir\_sides}} \hfill \textcolor{mrNavy}{Prio 8 \textbar{} \SI{200}{\hertz} (\SI{5}{\milli\second})}\\
@@ -89,11 +89,11 @@
   };
   \node[task, below=4pt of t6] (t7) {
     \textbf{\texttt{task\_mapper}} \hfill \textcolor{mrTeal}{Prio 6 \textbar{} \SI{100}{\hertz} (\SI{10}{\milli\second})}\\
-    Log-odds Bayesiano, quiralidade e geometria $\pm\SI{30}{\milli\metre}$; \SI{4096}{\byte}
+    Log-odds Bayesiano, quiralidade e geometria $\pm\SI{5}{\milli\metre}$; \SI{4096}{\byte}
   };
   \node[task, below=4pt of t7] (t8) {
     \textbf{\texttt{task\_nav\_planner}} \hfill \textcolor{mrTeal}{Prio 5 \textbar{} \SI{50}{\hertz} (\SI{20}{\milli\second})}\\
-    Autocalibração, Flood Fill, Dijkstra \num{1024} e streaming; \SI{6144}{\byte}
+    Autocalibração 3D, Flood Fill, A* \num{1024} e streaming; \SI{6144}{\byte}
   };
   \node[task, below=4pt of t8] (t9) {
     \textbf{\texttt{task\_hmi\_led\_btn}} \hfill \textcolor{mrTeal}{Prio 4 \textbar{} \SI{100}{\hertz} (\SI{10}{\milli\second})}\\
@@ -124,21 +124,21 @@
   };
 
   \node[topic, text width=4.45cm, left=0.35cm of bus_fifo.west, anchor=east] (bus_mb) {
-    \textbf{8 \textit{Mailboxes} Estáticos (\texttt{Overwrite/Peek})}\\
-    \texttt{ODOM\_RAW}, \texttt{IMU\_RAW}, \texttt{ROBOT\_POSE},\\
+    \textbf{9 \textit{Mailboxes} Estáticos (\texttt{Overwrite/Peek})}\\
+    \texttt{ODOM\_RAW}, \texttt{IMU\_RAW}, \texttt{ROBOT\_POSE}, \texttt{IR\_DIST},\\
     \texttt{MOTOR\_TELEM}, \texttt{SYSTEM\_STATE}, \texttt{NAV\_STATUS},\\
-    \texttt{MAZE\_SUMMARY}, \texttt{IR\_DIST} (\texttt{s\_ir\_pub\_mutex} + \texttt{s\_ir\_mux})
+    \texttt{MAZE\_SUMMARY}, \texttt{CELL\_TRUTH} (spinlock)
   };
 
   \node[topic, draw=mrAmber, fill=mrAmber!8, text width=3.85cm, right=0.35cm of bus_fifo.east, anchor=west] (psram) {
-    \textbf{PSRAM (\texttt{.ext\_ram.bss}: \SI{50224}{\byte})}\\
-    \texttt{mm\_maze\_solver}: \SI{22552}{\byte}\\
-    \texttt{mm\_supervisor}: \SI{19480}{\byte}\\
+    \textbf{PSRAM (\texttt{.ext\_ram.bss}: \SI{58928}{\byte})}\\
+    \texttt{mm\_supervisor}: \SI{27672}{\byte}\\
+    \texttt{mm\_maze\_solver}: \SI{23064}{\byte}\\
     \texttt{mm\_console\_viz}: \SI{8192}{\byte}
   };
 
   \node[above=3pt of bus_fifo.north, font=\scriptsize\bfseries, text=mrTeal!85!black] (bustitle)
-    {Barramento Estático \texttt{mm\_topic\_bus} (DRAM BSS: \SI{20209}{\byte}) e Particionamento PSRAM};
+    {Barramento Estático \texttt{mm\_topic\_bus} (DRAM BSS: \SI{20290}{\byte}) e Particionamento PSRAM};
 
   \begin{scope}[on background layer]
     \node[draw=mrTeal!80!black, line width=0.8pt, rounded corners=3pt, fill=mrBgSoft,

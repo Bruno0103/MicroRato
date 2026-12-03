@@ -3,10 +3,10 @@
 % ==============================================================================
 % Projeto   : Robô Micromouse MicroRato (X TUR — UFU 2026)
 % Escopo    : Arquitetura unificada a 1000 Hz (motion_ctrl.c), geração S-curve,
-%             travas frontais IR, malha externa tolerante a +-30 mm e Stanley,
-%             PID discreto com LPF 40 Hz na medição e anti-windup back-calculation,
-%             identificação online RLS 3x3 (conectado ao Apêndice A), controlador
-%             Fuzzy-PID Takagi-Sugeno de 9 regras e estimadores de atrito e IR.
+%             rampa cossenoidal pré-curva e giro estrito de 90 graus no eixo,
+%             travas frontais IR, malha externa tolerante a +-5 mm e Stanley,
+%             PID discreto com biquad adaptativo (H(0)=1), anti-windup e RLS 3x3
+%             para N20 100:1 / 150 RPM, Fuzzy-PID e mitigação ML anti-tremor.
 % Fontes C17: components/mm_motion_ctrl/src/motion_ctrl.c (.h)
 %             components/mm_ml_adaptive/src/ml_adaptive.c (.h)
 %             components/mm_config/include/robot_params.h, motion_types.h
@@ -27,19 +27,22 @@ o firmware do \textit{MicroRato} adota uma arquitetura unificada executada a
 a \SI{100}{\hertz} (\texttt{ml\_adaptive.c}).
 
 Este capítulo formula matematicamente cada estágio dessa arquitetura em cascata.
-Inicialmente, deduzem-se a parametrização espacial dos segmentos, o gerador
-longitudinal \textit{S-curve} com arranque limitado e as travas frontais
-infravermelhas. Em seguida, desenvolve-se a malha externa de centralização em
-corredores tolerante a desvios construtivos de $\pm\SI{30,0}{\milli\metre}$ e a
-lei não linear de seguimento transversal tipo Stanley. Posteriormente, demonstra-se
-a formulação discreta dos controladores PID desacoplados com eliminação do
-\textit{derivative kick} e esquema \textit{anti-windup} por
-\textit{back-calculation}. Por fim, apresentam-se a formulação dinâmica, a análise
-de excitação persistente e a estabilidade entrada--saída do estimador RLS $3\times 3$
-(articulado à dedução algébrica do Lema de Sherman--Morrison--Woodbury no
-\apendref{deducoes}), o controlador Fuzzy-PID de Takagi--Sugeno com prova de
-limitação de ganhos, e os estimadores online do atrito pneu--piso $\muFloor$ e da
-escala infravermelha lenta.
+Inicialmente, deduzem-se a parametrização espacial das primitivas estritamente
+ortogonais, o gerador longitudinal \textit{S-curve} com desaceleração cossenoidal
+pré-curva e as travas frontais infravermelhas. Em seguida, desenvolve-se a malha
+externa de centralização em corredores adaptada à tolerância construtiva de
+$\pm\SI{5,0}{\milli\metre}$, a lei não linear de seguimento transversal tipo
+Stanley e a primitiva angular \textit{S-curve} para giros de $\SI{90}{\deg}$ no
+próprio eixo com PID suavizado. Posteriormente, demonstra-se a formulação discreta
+dos controladores PID desacoplados com eliminação do \textit{derivative kick} e
+esquema \textit{anti-windup} por \textit{back-calculation}. Por fim, apresentam-se
+a formulação dinâmica, a análise de excitação persistente e a estabilidade
+entrada--saída do estimador RLS $3\times 3$ para os moto-redutores N20
+$\num{100}{:}1$ ($\SI{150}{RPM}$, $\SI{7,2}{}$--$\SI{8,4}{\volt}$) articulado ao
+\apendref{deducoes}, o controlador Fuzzy-PID de Takagi--Sugeno com prova de
+limitação de ganhos, os estimadores online de $\muFloor$ e escala IR e a
+estratégia adaptativa de aprendizado anti-tremor (\texttt{ml\_heading\_vib\_step})
+com garantia formal de preservação da referência de orientação.
 
 % ==============================================================================
 \section{Arquitetura Unificada a \SI{1000}{\hertz}, Geração \textit{S-curve} e Travas IR}
@@ -66,15 +69,18 @@ exclusivamente nos parâmetros geométricos das primitivas recebidas pela fila
     \toprule
     \textbf{Parâmetro} & \textbf{Constante (\texttt{robot\_params.h})} & \textbf{Exploração} & \textbf{Corrida Rápida} & \textbf{Unidade} \\
     \midrule
-    Velocidade linear máxima & \texttt{*\_V\_MAX\_MM\_S} & \num{450,0} & \num{1400,0} & \si{\milli\metre\per\second} \\
-    Velocidade em curva de \SI{90}{\deg} & \texttt{EXPLORE\_V\_TURN} / \texttt{FAST\_V\_TURN\_90} & \num{260,0} & \num{550,0} & \si{\milli\metre\per\second} \\
-    Velocidade em curva de \SI{180}{\deg} & \texttt{FAST\_V\_TURN\_180\_MM\_S} & \num{260,0} & \num{480,0} & \si{\milli\metre\per\second} \\
-    Velocidade em diagonal & \texttt{FAST\_V\_DIAG\_MM\_S} & --- & \num{1100,0} & \si{\milli\metre\per\second} \\
-    Aceleração longitudinal & \texttt{*\_ACCEL\_MM\_S2} & \num{1800,0} & \num{4500,0} & \si{\milli\metre\per\second\squared} \\
-    Desaceleração longitudinal & \texttt{*\_DECEL\_MM\_S2} & \num{2000,0} & \num{5000,0} & \si{\milli\metre\per\second\squared} \\
-    Arranque máximo (\textit{jerk}) & \texttt{FAST\_JERK\_MAX\_MM\_S3} / local & \num{18000,0} & \num{35000,0} & \si{\milli\metre\per\second\cubed} \\
-    Velocidade angular máxima & \texttt{*\_OMEGA\_MAX\_RAD\_S} & \num{8,0} & \num{14,0} & \si{\radian\per\second} \\
-    Aceleração angular máxima & \texttt{*\_ALPHA\_MAX\_RAD\_S2} & \num{45,0} & \num{90,0} & \si{\radian\per\second\squared} \\
+    Velocidade linear máxima & \texttt{*\_V\_MAX\_MM\_S} & \num{260,0} & \num{440,0} & \si{\milli\metre\per\second} \\
+    Velocidade pré/pós-pivô de \SI{90}{\deg} & \texttt{EXPLORE\_V\_TURN} / \texttt{FAST\_V\_TURN\_90} & \num{140,0} & \num{200,0} & \si{\milli\metre\per\second} \\
+    Teto para reversão de \SI{180}{\deg} & \texttt{FAST\_V\_TURN\_180\_MM\_S} & \num{140,0} & \num{160,0} & \si{\milli\metre\per\second} \\
+    Janela pré-pivô (rampa cosseno) & \texttt{TURN\_APPROACH\_SLOW\_DIST\_MM} & \num{90,0} & \num{90,0} & \si{\milli\metre} \\
+    Aceleração longitudinal & \texttt{*\_ACCEL\_MM\_S2} & \num{900,0} & \num{1500,0} & \si{\milli\metre\per\second\squared} \\
+    Desaceleração longitudinal & \texttt{*\_DECEL\_MM\_S2} & \num{1100,0} & \num{1800,0} & \si{\milli\metre\per\second\squared} \\
+    Arranque máximo (\textit{jerk} linear) & \texttt{FAST\_JERK\_MAX\_MM\_S3} / local & \num{18000,0} & \num{12000,0} & \si{\milli\metre\per\second\cubed} \\
+    Velocidade angular em reta & \texttt{*\_OMEGA\_MAX\_RAD\_S} & \num{3,8} & \num{5,2} & \si{\radian\per\second} \\
+    Aceleração angular em reta & \texttt{*\_ALPHA\_MAX\_RAD\_S2} & \num{18,0} & \num{28,0} & \si{\radian\per\second\squared} \\
+    Velocidade angular de pivô \SI{90}{\deg} & \texttt{*\_PIVOT\_OMEGA\_MAX\_RAD\_S} & \num{2,20} & \num{2,80} & \si{\radian\per\second} \\
+    Aceleração angular de pivô \SI{90}{\deg} & \texttt{*\_PIVOT\_ALPHA\_MAX\_RAD\_S2} & \num{7,5} & \num{10,5} & \si{\radian\per\second\squared} \\
+    \textit{Jerk} angular em pivô \SI{90}{\deg} & \texttt{PIVOT\_JERK\_MAX\_RAD\_S3} & \num{85,0} & \num{85,0} & \si{\radian\per\second\cubed} \\
     \bottomrule
   \end{tabularx}
   \fonte{Elaboração própria (2026), com base em \texttt{robot\_params.h} e \texttt{motion\_ctrl.c}.}
@@ -100,8 +106,7 @@ de variações momentâneas de aderência ou carga de bateria ---, a rotina
 \texttt{prv\_eval\_segment\_kinematics} parametriza cada primitiva
 \texttt{motion\_segment\_t} de comprimento $L > \SI{1,0}{\milli\metre}$ pela
 coordenada de progresso espacial $\arcLen \in [0,\, L]$. Para trajetórias
-retilíneas (\texttt{SEG\_STRAIGHT}, \texttt{SEG\_DIAG\_45},
-\texttt{SEG\_DIAG\_135} e \texttt{SEG\_STOP\_GOAL}) cuja corda
+retilíneas ortogonais (\texttt{SEG\_STRAIGHT} e \texttt{SEG\_STOP\_GOAL}) cuja corda
 $c = \norma{\vet{p}_{\mathrm{end}} - \vet{p}_{\mathrm{start}}}_2 > \SI{5,0}{\milli\metre}$,
 define-se o versor diretor do segmento $\vet{u}_\ell = [u_x,\, u_y]\transp =
 (\vet{p}_{\mathrm{end}} - \vet{p}_{\mathrm{start}}) / c$. Dado o vetor de
@@ -118,19 +123,20 @@ Pela orientação do vetor normal $[-u_y,\, u_x]\transp$ obtido por rotação de
 $+\SI{90}{\deg}$ a partir de $\vet{u}_\ell$, desvios à esquerda da reta nominal
 produzem $e_{\mathrm{ct},k} > 0$ e desvios à direita produzem $e_{\mathrm{ct},k} < 0$.
 
-Para arcos contínuos (\texttt{SEG\_ARC\_90}, \texttt{SEG\_ARC\_180} e diagonais
-com raio $R > \SI{1,0}{\milli\metre}$), a coordenada espacial acumula o módulo
-da velocidade linear estimada, $\arcLen_k = \sat{\arcLen_{k-1} + \absval{v_k}\Delta t}{0}{L}$,
-enquanto a curvatura instantânea $\curvatura(\arcLen_k)$ e a orientação de
-referência $\theta_{\mathrm{ref}}(\arcLen_k)$ seguem exatamente o perfil
-simétrico clotoide--arco circular--clotoide analisado no \capref{trajetorias}.
-Quando o segmento ativo atinge o critério de término espacial com
-\texttt{stop\_at\_end = false}, o controlador consome imediatamente o próximo
+Em consonância com a decisão arquitetural documentada no \capref{trajetorias} de
+eliminar curvas em arco e cortes diagonais contínuos em prol da integridade
+geométrica das medições, tanto a exploração quanto a Corrida Rápida empregam
+exclusivamente trechos ortogonais (\texttt{SEG\_STRAIGHT}, \texttt{SEG\_STOP\_GOAL}
+e \texttt{SEG\_RECOVERY\_BACK}) intercalados por giros estritos no próprio eixo
+(\texttt{SEG\_PIVOT} de $\pm\SI{90}{\deg}$, realizando giros de $\SI{180}{\deg}$
+como sequência explícita de dois pivôs sucessivos de $\SI{90}{\deg}$). Embora
+\texttt{motion\_ctrl.c} mantenha retrocompatibilidade com primitivas de arco,
+estas permanecem inativas em operação nominal. Quando um segmento conclui com
+\texttt{stop\_at\_end = false} --- isto é, encadeamento entre segmentos ou pivôs
+sucessivos de $\SI{90}{\deg}$ ---, o controlador consome imediatamente o próximo
 elemento de \texttt{TOPIC\_TRAJECTORY\_CMD} no mesmo ciclo de \SI{1}{\milli\second}
-com \texttt{chained = true}: a orientação inicial do novo segmento herda
-$\wrappifn{\theta_{\mathrm{start,ant}} + \Delta\theta_{\mathrm{ant}}}$ sem zerar
-$v_{\mathrm{ref}}$, $a_{\mathrm{ref}}$ nem os estados integrais do PID, evitando
-degraus de torque entre manobras encadeadas.
+com \texttt{chained = true}, herdando $\wrappifn{\theta_{\mathrm{start,ant}} + \Delta\theta_{\mathrm{ant}}}$
+sem zerar os estados integrais do PID.
 
 \subsection{Geração Longitudinal \textit{S-curve} e Travas Frontais Infravermelhas}
 
@@ -156,11 +162,28 @@ firme a partir do repouso mesmo diante do atrito estático dos redutores N20, ao
 passo que em \eqref{eq:ctrl_vel_brk} impõe-se $v_{\mathrm{exit}} = 0$ sempre que
 \texttt{stop\_at\_end = true} ou \texttt{type = SEG\_STOP\_GOAL}.
 
-Sobre o valor combinado $v_{\mathrm{des}} = \min\bigl(v_{\max,\mathrm{seg}},\,
-v_{\mathrm{acc}}(\arcLen_k),\, v_{\mathrm{brk}}(d_{\mathrm{rem}}),\, v_{\mathrm{IR,lim}}\bigr)$,
-aplica-se a rampa assimétrica de aceleração com limite de arrancada $J_{\max}$
-(\SI{35000}{\milli\metre\per\second\cubed} em \texttt{PROFILE\_FAST\_RUN} e
-\SI{18000}{\milli\metre\per\second\cubed} em \texttt{PROFILE\_EXPLORE}):
+Sobre o envelope cinemático $v_{\mathrm{env}} = \min\bigl(v_{\max,\mathrm{seg}},\,
+v_{\mathrm{acc}}(\arcLen_k),\, v_{\mathrm{brk}}(d_{\mathrm{rem}})\bigr)$, antes de
+paradas destinadas a giros de $\SI{90}{\deg}$ (\texttt{stop\_at\_end = true},
+excluindo \texttt{SEG\_RECOVERY\_BACK}), aplica-se adicionalmente uma rampa
+espacial progressiva cossenoidal nos últimos
+$D_{\mathrm{app}} = \text{TURN\_APPROACH\_SLOW\_DIST\_MM} = \SI{90,0}{\milli\metre}$:
+\begin{equation}
+  \label{eq:ctrl_taper_cosseno}
+  v_{\mathrm{taper}}(d_{\mathrm{rem}})
+  = v_{\mathrm{turn}} + \frac{v_{\max,\mathrm{seg}} - v_{\mathrm{turn}}}{2}
+  \left[1 - \cos\!\left(\pi\,\clip{\frac{d_{\mathrm{rem}}}{D_{\mathrm{app}}}}{0}{1}\right)\right],
+\end{equation}
+quando $v_{\max,\mathrm{seg}} > v_{\mathrm{turn}}$ ($v_{\mathrm{turn}} =
+\SI{140,0}{\milli\metre\per\second}$ em Exploração e $\SI{200,0}{\milli\metre\per\second}$
+em Corrida Rápida), compondo $v_{\mathrm{des}} = \min(v_{\mathrm{env}},\,
+v_{\mathrm{taper}},\, v_{\mathrm{IR,lim}})$. Essa modulação reduz suavemente a
+velocidade antes da zona de parada para o pivô de $\SI{90}{\deg}$, evitando
+inclinação de arfagem e tornando a entrada em curva mais homogênea.
+
+Sobre $v_{\mathrm{des}}$, aplica-se o limitador \textit{S-curve} com arrancada
+máxima $J_{\max}$ (\SI{12000}{\milli\metre\per\second\cubed} em \texttt{PROFILE\_FAST\_RUN}
+e \SI{18000}{\milli\metre\per\second\cubed} em \texttt{PROFILE\_EXPLORE}):
 \begin{align}
   \label{eq:ctrl_scurve_disc}
   a_{\mathrm{ref},k} &=
@@ -168,7 +191,9 @@ aplica-se a rampa assimétrica de aceleração com limite de arrancada $J_{\max}
     \min\!\left(a_{\mathrm{acc}},\, a_{\mathrm{ref},k-1} + J_{\max}\Delta t\right),
       & \text{se } v_{\mathrm{des}} \ge v_{\mathrm{ref},k-1}, \\
     -a_{\mathrm{dec}},
-      & \text{se } v_{\mathrm{des}} < v_{\mathrm{ref},k-1},
+      & \text{se } \mathrm{front\_hard\_stop} \lor \bigl(v_{\mathrm{ref},k-1} > v_{\mathrm{brk}} + \num{15,0}\bigr), \\
+    \max\!\left(-a_{\mathrm{dec}},\, a_{\mathrm{ref},k-1} - \num{1,5}\,J_{\max}\Delta t\right),
+      & \text{caso contrário},
   \end{cases} \\
   \label{eq:ctrl_scurve_vel}
   v_{\mathrm{ref},k} &=
@@ -176,15 +201,17 @@ aplica-se a rampa assimétrica de aceleração com limite de arrancada $J_{\max}
     \min\!\left(v_{\mathrm{des}},\, v_{\mathrm{ref},k-1} + a_{\mathrm{ref},k}\Delta t\right),
       & \text{se } v_{\mathrm{des}} \ge v_{\mathrm{ref},k-1}, \\
     \max\!\left(v_{\mathrm{des}},\, v_{\mathrm{ref},k-1} - a_{\mathrm{dec}}\Delta t\right),
-      & \text{se } v_{\mathrm{des}} < v_{\mathrm{ref},k-1}.
+      & \text{em freio imediato de emergência}, \\
+    \sat{v_{\mathrm{ref},k-1} + a_{\mathrm{ref},k}\Delta t}{v_{\mathrm{des}}}{v_{\max,\mathrm{seg}}},
+      & \text{em desaceleração nominal \textit{S-curve}}.
   \end{cases}
 \end{align}
-Essa assimetria é deliberada: limitar a taxa de crescimento da aceleração na
-subida evita o escorregamento impulsivo das rodas durante a partida e reduz a
-oscilação de arfagem sobre a suspensão rígida do chassi; inversamente, permitir
-desaceleração imediata até $-a_{\mathrm{dec}}$ garante resposta instantânea caso
-uma parede frontal surja inesperadamente dentro da faixa crítica dos sensores
-ópticos.
+Essa lógica combina suavidade com segurança ativa: limita o \textit{jerk} tanto na
+aceleração quanto na frenagem nominal ($\num{1,5}\,J_{\max}$) --- preservando
+tração nos pneus e reduzindo vibrações na IMU durante desacelerações pré-curva ---,
+mas comuta instantaneamente para desaceleração máxima $-a_{\mathrm{dec}}$ se
+uma parede imprevista violar o limiar crítico infravermelho ou se o erro
+cinemático exceder $\SI{15,0}{\milli\metre\per\second}$ sobre $v_{\mathrm{brk}}$.
 
 A segurança e a precisão terminal no avanço frontal utilizam a leitura calibrada
 e escalonada da face frontal do sensor \texttt{APDS-9960},
@@ -199,22 +226,26 @@ através de três patamares em \texttt{motion\_ctrl.c}:
     \max\!\Bigl(0,\; 4\,K_{p,F}\,(\hat{d}_F - d_{\mathrm{hard}})\Bigr),
       & \text{se } d_{\mathrm{hard}} < \hat{d}_F < d_{\mathrm{stop}}, \\[4pt]
     \max\!\Bigl(0,\; 3\,K_{p,F}\,(\hat{d}_F - d_{\mathrm{goal}})\Bigr),
-      & \text{se } d_{\mathrm{stop}} \le \hat{d}_F < \SI{55,0}{\milli\metre} \text{ (meta)}, \\[4pt]
+      & \text{se } d_{\mathrm{stop}} \le \hat{d}_F < \SI{58,0}{\milli\metre} \text{ (meta)}, \\[4pt]
     +\infty,
       & \text{caso contrário},
   \end{cases}
 \end{equation}
-nos quais o ganho frontal vale $K_{p,F} = \num{4,0}$ (\texttt{KP\_FRONT\_DIST\_INIT})
-e os limiares físicos assumem $d_{\mathrm{hard}} = \SI{16,0}{\milli\metre}$
-(\texttt{MC\_FRONT\_HARD\_STOP\_MM}), $d_{\mathrm{stop}} = \SI{42,0}{\milli\metre}$
-(\texttt{FRONT\_STOP\_DIST\_MM}) e $d_{\mathrm{goal}} = \SI{30,5}{\milli\metre}$
-(\texttt{MC\_FRONT\_GOAL\_TARGET\_MM}, ativo quando \texttt{use\_walls} e a
-parada em meta estão habilitados). Destaca-se a exatidão geométrica do alvo
-$d_{\mathrm{goal}}$: considerando o avanço frontal do sensor até o eixo das
-rodas ($\Lfront = \SI{52,0}{\milli\metre}$), uma leitura facial de
-$\SI{30,5}{\milli\metre}$ posiciona o eixo exatamente a
-$\Lfront + d_{\mathrm{goal}} = \num{52,0} + \num{30,5} = \SI{82,5}{\milli\metre} = \frac{1}{2}\freeGap$
-da parede frontal, centrando fisicamente o robô na célula de chegada.
+nos quais o ganho frontal vale $K_{p,F} = \num{3,5}$ (\texttt{KP\_FRONT\_DIST\_INIT})
+e os limiares físicos assumem $d_{\mathrm{hard}} = \SI{8,5}{\milli\metre}$
+(\texttt{MC\_FRONT\_HARD\_STOP\_MM}), $d_{\mathrm{stop}} = \SI{24,0}{\milli\metre}$
+(\texttt{FRONT\_STOP\_DIST\_MM}) e $d_{\mathrm{goal}} = \SI{31,45}{\milli\metre}$
+(\texttt{MC\_FRONT\_GOAL\_TARGET\_MM}, engajado abaixo de
+$\text{MC\_FRONT\_LOCK\_ENGAGE\_MM} = \SI{58,0}{\milli\metre}$ quando
+\texttt{use\_walls} e parada em meta estão ativos). A exatidão geométrica de
+$d_{\mathrm{goal}}$ decorre diretamente da cinemática assimétrica do chassi no
+Fusion~360 (\capref{eletromecanica}): com avanço facial frontal
+$\Lfront = \SI{68,0}{\milli\metre}$ e deslocamento longitudinal do envoltório até
+o eixo $\Delta x_{\mathrm{env}} = +\SI{16,95}{\milli\metre}$, uma leitura facial de
+$\SI{31,45}{\milli\metre}$ posiciona o centro geométrico da envoltória externa do
+robô exatamente a $\frac{1}{2}\freeGap = \SI{82,5}{\milli\metre}$ da parede frontal
+($d_{\mathrm{goal}} = \num{82,5} - \num{68,0} + \num{16,95} = \SI{31,45}{\milli\metre}$),
+centrando o robô fisicamente na célula de chegada sem risco de contato anterior.
 
 \begin{proposicao}{Factibilidade Cinemática Terminal do Envelope de Frenagem}{ctrl-scurve-frenagem}
 Sob condições nominais de aderência ($\absval{a_{\mathrm{real}}} \le a_{\mathrm{dec}}$) e
@@ -237,21 +268,27 @@ ponto em que $v_{\mathrm{brk}}(0) = 0$. No código embarcado, ao cruzar
 $d_{\mathrm{rem}} \le \SI{0,5}{\milli\metre}$, aciona-se o estado
 \texttt{goal\_hold\_brake}, curto-circuitando as armaduras pelos MOSFETs
 \textit{low-side} do \texttt{DRV8833} ($x\mathrm{IN}1 = x\mathrm{IN}2 = 1$,
-\cite{ti_drv8833_2015,ti_slva321a_2021}) até que $\absval{v} \le \SI{18,0}{\milli\metre\per\second}$
-e $\absval{\omega} \le \SI{0,25}{\radian\per\second}$, momento em que o segmento
-encerra com imobilidade física comprovada.
+\cite{ti_drv8833_2015,ti_slva321a_2021}) até que $\absval{v} \le \SI{14,0}{\milli\metre\per\second}$
+(\texttt{MC\_GOAL\_STOP\_VEL\_MM\_S}) e $\absval{\omega} \le \SI{0,18}{\radian\per\second}$
+(\texttt{MC\_GOAL\_STOP\_OMEGA\_RAD\_S}), encerrando o segmento com imobilidade
+física comprovada.
 \end{demonstracao}
 
 Adicionalmente, o sistema incorpora supervisão contínua contra travamento
-mecânico (\textit{stall}): se qualquer motor receber esforço
-$\absval{u_{\mathrm{sat}}} \ge \num{0,45}$ enquanto a respectiva velocidade de
-encoder permanecer $\absval{v_{\mathrm{roda}}} \le \SI{15,0}{\milli\metre\per\second}$
-por $\SI{250}{\milli\second}$ consecutivos, a malha trava o estado de falha
-\texttt{stall\_latched}, zera os integradores e aplica freio \textit{Slow Decay}
-para proteção térmica dos enrolamentos e da ponte~H.
+mecânico (\textit{stall}) compatível com operação sem encoders: quando o encoder
+correspondente está saudável (\texttt{has\_enc\_*}), detecta-se travamento se
+$\absval{u_{\mathrm{sat}}} \ge \num{0,30}$ (\texttt{STALL\_PWM\_MIN}) com
+$\absval{v_{\mathrm{roda}}} \le \SI{10,0}{\milli\metre\per\second}$
+(\texttt{STALL\_VEL\_MAX\_MM\_S}) por $\SI{250}{\milli\second}$ consecutivos; na
+ausência simultânea de ambos os encoders com IMU ativa, adota-se o critério de
+contingência inercial ($\max(\absval{u_L},\absval{u_R}) \ge \num{0,45}$,
+$\absval{a_{\mathrm{cm},x}} < \SI{0,08}{\metre\per\second\squared}$ e
+$\absval{\omega} < \SI{0,08}{\radian\per\second}$ por $\SI{430}{\milli\second}$),
+evitando falsos disparos em modo degradado antes de travar \texttt{stall\_latched}
+com freio \textit{Slow Decay}.
 
 % ==============================================================================
-\section{Malha Externa: Centralização Tolerante a \texorpdfstring{$\pm\SI{30}{\milli\metre}$}{+-30 mm}, Lei Stanley e Curvatura}
+\section{Malha Externa: Centralização para Margem de \texorpdfstring{$\pm\SI{5}{\milli\metre}$}{+-5 mm}, Lei Stanley e Pivô \textit{S-curve}}
 \label{sec:ctrl_malha_externa}
 % ==============================================================================
 
@@ -266,41 +303,61 @@ multiplicadas pelos fatores lentos de refletividade $\hat{\sigma}_{\mathrm{IR}}$
 Sejam ainda $w_L, w_R \in \{\mathrm{true}, \mathrm{false}\}$ os indicadores de
 presença válida de parede lateral.
 
-\subsection{Formulação Unificada para 2, 1 e 0 Paredes}
+\subsection{Formulação Unificada com Bloqueio em Curvas e Checagem Bilateral de \texorpdfstring{$\pm\SI{5}{\milli\metre}$}{+-5 mm}}
+
+Como giros de $\SI{90}{\deg}$ movimentam o chassi dentro de cruzamentos abertos ou
+junto às quinas das paredes, qualquer leitura lateral durante uma rotação
+contaminaria a centralização e corromperia as escalas IR. Por essa razão,
+\texttt{motion\_ctrl.c} define o sinal \texttt{turn\_gating}:
+\begin{equation}
+  \label{eq:ctrl_turn_gating}
+  \mathrm{turn\_gating} \triangleq (\text{type} = \mathrm{SEG\_PIVOT}) \;\lor\;
+  (t_{\mathrm{settle}} > \SI{0}{\milli\second}) \;\lor\;
+  \bigl(\absval{\omega} > \SI{0,30}{\radian\per\second}\bigr),
+\end{equation}
+no qual $t_{\mathrm{settle}}$ mantém uma janela de acomodação de
+$\text{MOTION\_POST\_TURN\_SETTLE\_MS} = \SI{60}{\milli\second}$ após o término
+de cada pivô antes de reabilitar a realimentação lateral e a atualização óptica.
 
 Durante segmentos retilíneos (\texttt{SEG\_STRAIGHT} ou \texttt{SEG\_STOP\_GOAL})
-com \texttt{use\_walls = true} e erro angular limitado a $\absval{\psi} < \SI{0,35}{\radian}$
-(aproximadamente $\SI{20,1}{\deg}$), define-se o erro lateral bruto
-$\tilde{e}_{\mathrm{lat}}$ segundo a disponibilidade sensorial e satura-se o
-resultado na margem máxima de tolerância construtiva $\Delta_{\mathrm{tol}} = \SI{30,0}{\milli\metre}$:
+com $\neg\mathrm{turn\_gating}$, \texttt{use\_walls = true} e erro angular limitado
+a $\absval{\psi} < \SI{0,22}{\radian}$ ($\approx \SI{12,6}{\deg}$), define-se a
+meia-banda admissível $\Delta_{\mathrm{lat}} = \text{MAZE\_CONSTRUCT\_TOL\_MM} + \num{12,0}
+= \SI{17,0}{\milli\metre}$, coerente com desvios de construção de
+$\pm\SI{5,0}{\milli\metre}$ somados à oscilação dinâmica de pista. No caso
+bilateral ($w_L \land w_R$), exige-se ainda coerência geométrica do vão medido
+$g = d_L + d_R \in [\freeGap - 2\Delta_{\mathrm{lat}},\, \freeGap + 2\Delta_{\mathrm{lat}}]
+= [\num{131,0};\, \num{199,0}]\,\si{\milli\metre}$, evitando corrigir sobre
+descontinuidades de aberturas assimétricas:
 \begin{align}
   \label{eq:ctrl_elat_unificado}
-  e_{\mathrm{lat}} &= \sat{\tilde{e}_{\mathrm{lat}}}{-\Delta_{\mathrm{tol}}}{+\Delta_{\mathrm{tol}}}, \\
+  e_{\mathrm{lat}} &= \sat{\tilde{e}_{\mathrm{lat}}}{-\Delta_{\mathrm{lat}}}{+\Delta_{\mathrm{lat}}}, \\
   \label{eq:ctrl_elat_bruto}
   \tilde{e}_{\mathrm{lat}} &=
   \begin{cases}
     \dfrac{1}{2}\left(d_R - d_L\right),
-      & \text{se } w_L \land w_R \text{ (2 paredes)}, \\[8pt]
+      & \text{se } w_L \land w_R \land \absval{d_L + d_R - \freeGap} \le 2\Delta_{\mathrm{lat}}, \\[8pt]
     \dfrac{1}{2}\freeGap - d_L,
       & \text{se } w_L \land \neg w_R \text{ (apenas parede esquerda)}, \\[8pt]
     d_R - \dfrac{1}{2}\freeGap,
       & \text{se } \neg w_L \land w_R \text{ (apenas parede direita)}, \\[8pt]
     0,
-      & \text{se } \neg w_L \land \neg w_R \text{ (0 paredes)},
+      & \text{caso contrário (0 paredes, vão inválido ou em área aberta)},
   \end{cases}
 \end{align}
 em que $\frac{1}{2}\freeGap = \SI{82,5}{\milli\metre}$ representa a semilargura
 nominal do vão livre ($\freeGap = \SI{165,0}{\milli\metre}$).
 
-\begin{proposicao}{Invariância da Centralização Bilateral sob Desvio Construtivo de $\pm\SI{30}{\milli\metre}$}{ctrl-invariancia-paredes}
+\begin{proposicao}{Invariância da Centralização Bilateral sob Desvio Construtivo de $\pm\SI{5}{\milli\metre}$}{ctrl-invariancia-paredes}
 Considere um corredor com paredes paralelas deslocadas de suas posições nominais
-por desvios arbitrários $\delta_L, \delta_R \in [-\Delta_{\mathrm{tol}},\, +\Delta_{\mathrm{tol}}]$,
-definindo um vão livre real $\freeGap' = \freeGap + \delta_L + \delta_R$ cujo
-eixo geométrico verdadeiro localiza-se no ponto médio entre as faces internas.
-Então, no modo bilateral ($w_L \land w_R$) da lei \eqref{eq:ctrl_elat_unificado},
-o erro $e_{\mathrm{lat}} = \frac{1}{2}(d_R - d_L)$ coincide exatamente com o
-deslocamento do robô relativo ao centro verdadeiro do corredor real, anulando
-integralmente as perturbações $\delta_L$ e $\delta_R$.
+por desvios arbitrários $\delta_L, \delta_R \in [-\SI{5,0}{\milli\metre},\, +\SI{5,0}{\milli\metre}]$,
+definindo um vão livre real $\freeGap' = \freeGap + \delta_L + \delta_R \in [\num{155,0};\, \num{175,0}]\,\si{\milli\metre}$
+cujo eixo geométrico verdadeiro localiza-se no ponto médio entre as faces internas.
+Então, o vão real pertence estritamente à faixa de validação $[\num{131,0};\, \num{199,0}]\,\si{\milli\metre}$
+e, no modo bilateral ($w_L \land w_R$) da lei \eqref{eq:ctrl_elat_unificado}, o erro
+$e_{\mathrm{lat}} = \frac{1}{2}(d_R - d_L)$ coincide exatamente com o deslocamento
+do robô relativo ao centro verdadeiro do corredor real, anulando integralmente as
+perturbações $\delta_L$ e $\delta_R$.
 \end{proposicao}
 
 \begin{demonstracao}
@@ -320,75 +377,112 @@ na primeira cláusula de \eqref{eq:ctrl_elat_unificado}:
     - \left(\frac{\freeGap'}{2} - y_{\mathrm{off}}\right)\right]
   = y_{\mathrm{off}}.
 \]
-Como $\freeGap' = \freeGap + \delta_L + \delta_R$ cancela-se identicamente na
-subtração, $\tilde{e}_{\mathrm{lat}}$ depende exclusivamente da excentricidade
-relativa ao corredor físico existente, independentemente de o vão ter
-estreitado para $\SI{135}{\milli\metre}$ ou alargado para $\SI{195}{\milli\metre}$
-dentro da folga construtiva admitida. Além disso, como a contribuição de
-alinhamento na malha externa adota sinal negativo
-$\omega_{\mathrm{wall}} = -(K_{p,w}\gammaP e_{\mathrm{lat}} + \cdots)$, um
-desvio à esquerda ($y_{\mathrm{off}} > 0 \Rightarrow e_{\mathrm{lat}} > 0$) gera
-velocidade angular negativa ($\omega_{\mathrm{wall}} < 0$), esterçando o robô
-no sentido horário de volta ao eixo central; inversamente, um desvio à direita
+Como $\freeGap' = \freeGap + \delta_L + \delta_R \in [\num{155,0};\, \num{175,0}]\,\si{\milli\metre}
+\subset [\num{131,0};\, \num{199,0}]\,\si{\milli\metre}$ satisfaz a guarda de
+consistência e cancela-se identicamente na subtração, $\tilde{e}_{\mathrm{lat}}$
+depende exclusivamente da excentricidade relativa ao corredor físico existente.
+Além disso, como a contribuição de alinhamento na malha externa adota sinal
+negativo $\omega_{\mathrm{wall}} = -(K_{p,w}\gammaP e_{\mathrm{lat}} + \cdots)$,
+um desvio à esquerda ($y_{\mathrm{off}} > 0 \Rightarrow e_{\mathrm{lat}} > 0$) gera
+velocidade angular negativa ($\omega_{\mathrm{wall}} < 0$), esterçando o robô no
+sentido horário de volta ao eixo central; inversamente, um desvio à direita
 ($y_{\mathrm{off}} < 0 \Rightarrow d_R < d_L$) gera $\omega_{\mathrm{wall}} > 0$,
 esterçando no sentido anti-horário rumo ao centro.
 \end{demonstracao}
 
 No caso unilateral ($w_L \land \neg w_R$ ou $\neg w_L \land w_R$), a ausência da
 parede oposta impede medir $\freeGap'$, obrigando o uso da referência nominal
-$\frac{1}{2}\freeGap = \SI{82,5}{\milli\metre}$. A saturação em $\pm\Delta_{\mathrm{tol}}$
-impede que uma parede deslocada no limite de tolerância induza esforço corretivo
-excessivo quando o robô transpõe aberturas laterais.
+$\frac{1}{2}\freeGap = \SI{82,5}{\milli\metre}$. A saturação em $\pm\Delta_{\mathrm{lat}}
+= \pm\SI{17,0}{\milli\metre}$ evita degraus bruscos de esterçamento ao cruzar
+vãos transversais ou quinas deslocadas em $\pm\SI{5,0}{\milli\metre}$.
 
-\subsection{Seguimento \textit{Cross-Track} Tipo Stanley e Feedforward de Curvatura}
+\subsection{Seguimento \textit{Cross-Track} Tipo Stanley e Pivô Angular \textit{S-curve} de \texorpdfstring{$\SI{90}{\deg}$}{90 graus}}
 
-Quando não há nenhuma parede lateral disponível ($\neg w_L \land \neg w_R$),
-condição recorrente em travessias diagonais extensas ou na zona objetivo
-aberta ($2\times 2$ células), a orientação de referência recebe uma correção não
-linear inspirada no controlador de seguimento lateral de Stanley
-\cite{hoffmann_2007}. Excluindo curvas clotoidais e recuo de recuperação, calcula-se:
+Quando não há nenhuma parede lateral disponível ($\neg w_L \land \neg w_R$) ---
+cenário típico em pistas sem paredes (área aberta), na zona objetivo $2\times 2$
+ou quando o canal infravermelho opera em contingência ---, a orientação de
+referência recebe uma correção reforçada inspirada no controlador de seguimento
+lateral de Stanley \cite{hoffmann_2007}:
 \begin{equation}
   \label{eq:ctrl_stanley}
   \theta_{\mathrm{ct}}
-  = \sat{\atanDois{-\,k_{\mathrm{ct}}\,e_{\mathrm{ct}}}{\max\!\left(\absval{v_{\mathrm{ref}}},\, v_{\mathrm{soft}}\right)}}{-\theta_{\mathrm{ct},\max}}{+\theta_{\mathrm{ct},\max}},
+  = \sat{\atanDois{-\,\num{1,0}\,e_{\mathrm{ct}}}{\max\!\left(\absval{v_{\mathrm{ref}}},\, \num{150,0}\right)}}{-\num{0,22}}{+\num{0,22}},
 \end{equation}
-com $k_{\mathrm{ct}} = \num{0,8}$, $v_{\mathrm{soft}} = \SI{180,0}{\milli\metre\per\second}$
-e $\theta_{\mathrm{ct},\max} = \SI{0,20}{\radian}$ ($\approx \SI{11,46}{\deg}$).
-Observe-se a consistência de sinais com \eqref{eq:ctrl_proj_espacial}: um erro
-transversal à esquerda ($e_{\mathrm{ct}} > 0$) produz $\theta_{\mathrm{ct}} < 0$,
-inclinando a orientação desejada para a direita em direção à linha de referência.
-O termo $v_{\mathrm{soft}} = \SI{180,0}{\milli\metre\per\second}$ no denominador
-elimina a singularidade geométrica em baixas velocidades e limita o ângulo de
-aproximação em alta velocidade, evitando instabilidade oscilatória durante a
-Corrida Rápida.
+em que o ângulo corretivo é limitado a $\pm\SI{0,22}{\radian}$ ($\approx \pm\SI{12,6}{\deg}$)
+e o termo $v_{\mathrm{soft}} = \SI{150,0}{\milli\metre\per\second}$ no denominador
+previne singularidades a baixa velocidade. Observe-se a consistência de sinais
+com \eqref{eq:ctrl_proj_espacial}: um erro transversal à esquerda ($e_{\mathrm{ct}} > 0$)
+produz $\theta_{\mathrm{ct}} < 0$, inclinando a orientação desejada de volta para
+a linha reta programada mesmo na ausência completa de paredes laterais.
 
-Integrando a derivada filtrada do erro lateral $\dot{e}_{\mathrm{lat},\mathrm{lpf}}$
-(computada pelo mesmo filtro passa-baixas IIR a \SI{40}{\hertz} detalhado na
-\secref{ctrl_malha_interna}) e os fatores adaptativos $(\gammaP, \gammaD)$ do
-Fuzzy-PID, obtém-se a lei completa da malha externa para segmentos não estacionários:
+Para os segmentos retilíneos ortogonais ($\curvatura = 0 \Rightarrow \omega_{\mathrm{ff}} = 0$),
+integrando a derivada filtrada do erro lateral $\dot{e}_{\mathrm{lat},\mathrm{lpf}}$
+(LPF a \SI{40}{\hertz}), os fatores adaptativos $(\gammaP, \gammaD)$ do Fuzzy-PID e
+os fatores de atenuação de vibração da seção~\ref{sec:ctrl_antitremor}
+($\eta_{P,\mathrm{vib}} = 1 - \num{0,30}\,L_{\mathrm{vib}}$ e
+$\eta_{D,\mathrm{vib}} = 1 - \num{0,45}\,L_{\mathrm{vib}}$), a lei da malha externa
+assume a forma:
 \begin{align}
-  \label{eq:ctrl_omega_ff}
-  \omega_{\mathrm{ff}} &= v_{\mathrm{ref}}\,\curvatura(\arcLen_k), \\
   \label{eq:ctrl_omega_wall}
   \omega_{\mathrm{wall}} &= \sat{-\!\left(K_{p,w}\gammaP\,e_{\mathrm{lat}} + K_{d,w}\gammaD\,\dot{e}_{\mathrm{lat},\mathrm{lpf}}\right)}{-\omega_{w,\max}}{+\omega_{w,\max}}, \\
   \label{eq:ctrl_omega_ref}
-  \omega_{\mathrm{ref}} &= \operatorname{sat}_{[-\omega_{\mathrm{prof},\max},\,+\omega_{\mathrm{prof},\max}]}\!\Bigl(\omega_{\mathrm{ff}}
-    + K_{p,\theta}\gammaP\,\wrappifn{\theta_{\mathrm{ref}} + \theta_{\mathrm{ct}} - \theta} \nonumber\\
-  &\qquad\qquad\qquad\qquad\qquad\quad - K_{d,\theta}\gammaD\left(\omega - \omega_{\mathrm{ff}}\right) + \omega_{\mathrm{wall}}\Bigr).
+  \omega_{\mathrm{ref}} &= \operatorname{sat}_{[-\omega_{\mathrm{prof},\max},\,+\omega_{\mathrm{prof},\max}]}\!\Bigl(
+    K_{p,\theta}\gammaP\eta_{P,\mathrm{vib}}\,\wrappifn{\theta_{\mathrm{ref}} + \theta_{\mathrm{ct}} - \theta} \nonumber\\
+  &\qquad\qquad\qquad\qquad\qquad\quad - K_{d,\theta}\gammaD\eta_{D,\mathrm{vib}}\,\omega_{\mathrm{ctrl}} + \omega_{\mathrm{wall}}\Bigr),
 \end{align}
-Em \eqref{eq:ctrl_omega_ref}, o termo derivativo atua sobre o erro de velocidade
-angular relativo à taxa nominal de curva $(\omega - \omega_{\mathrm{ff}})$: dessa
-forma, o amortecimento derivativo $K_{d,\theta}\gammaD$ opõe-se exclusivamente às
-perturbações dinâmicas em torno da clotoide sem introduzir atraso de rastreamento
-no perfil $\omega_{\mathrm{ff}} = v_{\mathrm{ref}}\curvatura(\arcLen_k)$. Para a
-primitiva estacionária \texttt{SEG\_PIVOT} ($v_{\mathrm{ref}} = 0$), substitui-se
-\eqref{eq:ctrl_omega_ref} por uma lei híbrida trapezoidal--proporcional:
-\[
-  \omega_{\mathrm{ref}} =
-  \sat{0{,}5\,\sign{e_\theta}\min\!\left(\omega_{\max},\sqrt{2\alpha_{\max}\absval{e_\theta}}\right) + 0{,}8\,K_{p,\theta}e_\theta}{-\omega_{\max}}{+\omega_{\max}},
-\]
-com banda morta em $\absval{e_\theta} < \SI{0,020}{\radian}$ e critério de término
-em $\absval{e_\theta} \le \SI{0,025}{\radian}$ e $\absval{\omega} < \SI{0,25}{\radian\per\second}$.
+onde $\omega_{\mathrm{ctrl}}$ denota a taxa angular filtrada pelo biquad adaptativo
+de ganho DC unitário quando a IMU está saudável.
+
+Para a primitiva estacionária \texttt{SEG\_PIVOT} ($\pm\SI{90}{\deg}$ estrito no
+próprio eixo), a referência de avanço incorpora duas camadas adicionais de segurança
+e suavidade:
+\begin{enumerate}
+  \item \textbf{Pré-recuo automático e ancoragem linear:} antes de iniciar a
+        rotação, caso a face frontal detecte uma parede a $\hat{d}_F < \SI{18,0}{\milli\metre}$
+        (\texttt{MC\_PIVOT\_FRONT\_CLEAR\_ENGAGE\_MM}), o robô recua a $-\SI{80}{\milli\metre\per\second}$
+        até atingir $\hat{d}_F \ge \SI{24,0}{\milli\metre}$ (limitado a no máximo
+        $\SI{20,0}{\milli\metre}$ de recuo). Durante o giro em si, a malha
+        longitudinal fecha um laço de deriva zero sobre o ponto de ancoragem
+        $(x_{\mathrm{piv}}, y_{\mathrm{piv}})$ com $v_{\mathrm{ref}} =
+        \sat{-\num{3,5}\,s_{\mathrm{drift}}}{-\num{50,0}}{+\num{50,0}}$ ($\si{\milli\metre\per\second}$);
+  \item \textbf{Perfil angular \textit{S-curve} com velocidade variável e pouso linear:}
+        em vez de um degrau proporcional que induziria trancos e \textit{overshoot},
+        o controlador reduz o teto angular para $\omega_{\mathrm{piv},\max} =
+        \max(\num{1,4},\, \omega_{\mathrm{piv},\mathrm{prof}}\,\eta_{P,\mathrm{vib}})$
+        ($\SI{2,20}{\radian\per\second}$ em Exploração; $\SI{2,80}{\radian\per\second}$
+        em Corrida Rápida) e $\alpha_{\mathrm{piv},\max} =
+        \max(\num{5,0},\, \alpha_{\mathrm{piv},\mathrm{prof}}\,\eta_{P,\mathrm{vib}})$.
+        Com taxa de frenagem $\alpha_{\mathrm{brk}} = \num{0,65}\,\alpha_{\mathrm{piv},\max}$,
+        zona linear final $\theta_{\mathrm{creep}} = \text{PIVOT\_CREEP\_ZONE\_RAD}
+        = \SI{0,14}{\radian}$ ($\approx \SI{8,0}{\deg}$), borda
+        $\omega_{\mathrm{edge}} = \min\bigl(\omega_{\mathrm{piv},\max},\,
+        \sqrt{2\alpha_{\mathrm{brk}}(\theta_{\mathrm{creep}} - \num{0,010})}\bigr)$ e
+        banda inicial senoidal $\omega_{\min} = \SI{0,45}{\radian\per\second}$, a
+        meta angular instantânea $\omega_{\mathrm{goal}}(e_\theta)$ obedece a:
+        \begin{equation}
+          \label{eq:ctrl_pivot_scurve}
+          \omega_{\mathrm{mag}}(e_\theta) =
+          \begin{cases}
+            0, & \absval{e_\theta} < \num{0,004}, \\
+            \omega_{\mathrm{edge}}\,\dfrac{\absval{e_\theta}}{\theta_{\mathrm{creep}}}, & \num{0,004} \le \absval{e_\theta} \le \theta_{\mathrm{creep}}, \\
+            \min\!\Bigl(\omega_{\mathrm{piv},\max},\, \omega_{\mathrm{start}}(u_{\mathrm{prog}}),\,
+            \sqrt{2\alpha_{\mathrm{brk}}\,d_{\mathrm{avail}}}\Bigr), & \absval{e_\theta} > \theta_{\mathrm{creep}},
+          \end{cases}
+        \end{equation}
+        onde $d_{\mathrm{avail}} = \max\bigl(0,\, \absval{e_\theta} - \num{0,008} - \num{0,045}\absval{\omega_{\mathrm{ref}}}\bigr)$
+        antecipa $\SI{45}{\milli\second}$ de atraso eletromecânico e reversão de
+        arrancada, enquanto $\omega_{\mathrm{start}}(u_{\mathrm{prog}}) = \omega_{\min} +
+        (\omega_{\mathrm{piv},\max} - \omega_{\min})\sin\!\left(\frac{\pi}{2}\clip{u_{\mathrm{prog}}/\num{0,25}}{0}{1}\right)$
+        suaviza a aceleração no primeiro quarto da manobra. Em seguida, $\omega_{\mathrm{ref}}$
+        segue $\omega_{\mathrm{goal}}$ sob limitador \textit{S-curve} de \textit{jerk} angular
+        $J_{\omega} = \text{PIVOT\_JERK\_MAX\_RAD\_S3} = \SI{85,0}{\radian\per\second\cubed}$
+        (dobrado para $2J_{\omega}$ durante frenagem ou reversão). O segmento encerra ao
+        sustentar $\absval{e_\theta} \le \SI{0,016}{\radian}$ ($\approx \SI{0,92}{\deg}$) e
+        $\absval{\omega} < \SI{0,18}{\radian\per\second}$ por $\SI{20}{\milli\second}$ (ou
+        imediatamente se $\absval{e_\theta} \le \SI{0,010}{\radian}$ com
+        $\absval{\omega} < \SI{0,10}{\radian\per\second}$), disparando o bloqueio pós-curva
+        de $\SI{60}{\milli\second}$.
+\end{enumerate}
 
 % ==============================================================================
 \section{Malha Interna PID Cascata Discreta (\texorpdfstring{$\Delta t = \SI{1}{\milli\second}$}{dt = 1 ms})}
@@ -412,22 +506,27 @@ feedforward aprendido por roda. Os ganhos nominais definidos em
     \textbf{Malha / Canal} & \textbf{Constante (\texttt{robot\_params.h})} & \textbf{Nominal} & \textbf{Unidade e Função} \\
     \midrule
     \multirow{2}{*}{Externa — Rumo}
-      & $K_{p,\theta}$ (\texttt{KP\_HEADING\_INIT}) & \num{6,0} & \si{\per\second} — ganho proporcional de rumo \\
-      & $K_{d,\theta}$ (\texttt{KD\_HEADING\_INIT}) & \num{0,18} & adim. — amortecimento em $\omega-\omega_{\mathrm{ff}}$ \\
+      & $K_{p,\theta}$ (\texttt{KP\_HEADING\_INIT}) & \num{5,5} & \si{\per\second} — ganho proporcional de rumo \\
+      & $K_{d,\theta}$ (\texttt{KD\_HEADING\_INIT}) & \num{0,20} & adim. — amortecimento em $\omega_{\mathrm{ctrl}}$ \\
     \midrule
     \multirow{2}{*}{Externa — Paredes}
-      & $K_{p,w}$ (\texttt{KP\_WALL\_ALIGN\_INIT}) & \num{0,025} & \si{\radian\per(\second\cdot\milli\metre)} — alinhamento IR \\
-      & $K_{d,w}$ (\texttt{KD\_WALL\_ALIGN\_INIT}) & \num{0,004} & \si{\radian\per\milli\metre} — amortecimento lateral \\
+      & $K_{p,w}$ (\texttt{KP\_WALL\_ALIGN\_INIT}) & \num{0,032} & \si{\radian\per(\second\cdot\milli\metre)} — alinhamento IR \\
+      & $K_{d,w}$ (\texttt{KD\_WALL\_ALIGN\_INIT}) & \num{0,005} & \si{\radian\per\milli\metre} — amortecimento lateral \\
     \midrule
     \multirow{3}{*}{Interna — Linear ($v$)}
-      & $K_{p,v}$ (\texttt{KP\_VEL\_LIN\_INIT}) & \num{0,0014} & \si{\second\per\milli\metre} — proporcional linear \\
-      & $K_{i,v}$ (\texttt{KI\_VEL\_LIN\_INIT}) & \num{0,0120} & \si{\per\milli\metre} — integral linear \\
-      & $K_{d,v}$ (\texttt{KD\_VEL\_LIN\_INIT}) & \num{0,00002} & \si{\second\squared\per\milli\metre} — derivativo na medição \\
+      & $K_{p,v}$ (\texttt{KP\_VEL\_LIN\_INIT}) & \num{0,0022} & \si{\second\per\milli\metre} — proporcional linear ($100{:}1$) \\
+      & $K_{i,v}$ (\texttt{KI\_VEL\_LIN\_INIT}) & \num{0,0180} & \si{\per\milli\metre} — integral linear \\
+      & $K_{d,v}$ (\texttt{KD\_VEL\_LIN\_INIT}) & \num{0,00003} & \si{\second\squared\per\milli\metre} — derivativo na medição \\
     \midrule
     \multirow{3}{*}{Interna — Angular ($\omega$)}
-      & $K_{p,\omega}$ (\texttt{KP\_OMEGA\_INIT}) & \num{0,065} & \si{\second\per\radian} — proporcional angular \\
-      & $K_{i,\omega}$ (\texttt{KI\_OMEGA\_INIT}) & \num{0,450} & \si{\per\radian} — integral angular \\
-      & $K_{d,\omega}$ (\texttt{KD\_OMEGA\_INIT}) & \num{0,0008} & \si{\second\squared\per\radian} — derivativo na medição \\
+      & $K_{p,\omega}$ (\texttt{KP\_OMEGA\_INIT}) & \num{0,140} & \si{\second\per\radian} — proporcional angular \\
+      & $K_{i,\omega}$ (\texttt{KI\_OMEGA\_INIT}) & \num{0,900} & \si{\per\radian} — integral angular \\
+      & $K_{d,\omega}$ (\texttt{KD\_OMEGA\_INIT}) & \num{0,0015} & \si{\second\squared\per\radian} — derivativo na medição \\
+    \midrule
+    \multirow{3}{*}{Pivô \SI{90}{\deg} (suavização)}
+      & $\alpha_{P,\mathrm{piv}}$ (\texttt{PIVOT\_PID\_KP\_SCALE}) & \num{0,72} & reduz $K_{p,\omega}$ em \SI{28}{\percent} durante giros \\
+      & $\alpha_{I,\mathrm{piv}}$ (\texttt{PIVOT\_PID\_KI\_SCALE}) & \num{0,45} & reduz $K_{i,\omega}$ evitando \textit{windup} \\
+      & $\alpha_{D,\mathrm{piv}}$ (\texttt{PIVOT\_PID\_KD\_SCALE}) & \num{1,15} & reforça $K_{d,\omega}$ em \SI{15}{\percent} no pouso \\
     \bottomrule
   \end{tabularx}
   \fonte{Elaboração própria (2026), com base em \texttt{robot\_params.h}.}
@@ -485,13 +584,19 @@ valor exato da constante \texttt{MC\_LPF\_40HZ\_ALPHA} definida no firmware.
 \subsection{Esquema \textit{Anti-Windup} por \textit{Back-Calculation} e Mixagem Diferencial}
 
 Denotando os erros de rastreamento $e_v[k] = v_{\mathrm{ref},k} - v_k$ e
-$e_\omega[k] = \omega_{\mathrm{ref},k} - \omega_k$, os esforços de realimentação
-não saturados dos canais linear e angular valem:
+$e_\omega[k] = \omega_{\mathrm{ref},k} - \omega_{\mathrm{ctrl},k}$, os ganhos
+efetivos do canal angular assumem $(K_{p,\omega}\gammaP,\, K_{i,\omega}\gammaI,\,
+K_{d,\omega}\gammaD)$ nos segmentos lineares e, especificamente durante
+\texttt{SEG\_PIVOT}, comutam para $(K_{p,\omega}\alpha_{P,\mathrm{piv}}\eta_{P,\mathrm{vib}},\,
+K_{i,\omega}\alpha_{I,\mathrm{piv}},\, K_{d,\omega}\alpha_{D,\mathrm{piv}}\eta_{D,\mathrm{vib}})$
+com $\alpha_{P,\mathrm{piv}} = \num{0,72}$, $\alpha_{I,\mathrm{piv}} = \num{0,45}$
+e $\alpha_{D,\mathrm{piv}} = \num{1,15}$ (PID de pivô suavizado para eliminar
+solavancos na caixa $100{:}1$). Os esforços de realimentação não saturados valem:
 \begin{align}
   \label{eq:ctrl_u_lin_unsat}
   u_{\mathrm{lin},\mathrm{unsat}}[k] &= K_{p,v}\gammaP\,e_v[k] + I_v[k-1] - K_{d,v}\gammaD\,\dot{v}_{\mathrm{lpf}}[k], \\
   \label{eq:ctrl_u_ang_unsat}
-  u_{\mathrm{ang},\mathrm{unsat}}[k] &= K_{p,\omega}\gammaP\,e_\omega[k] + I_\omega[k-1] - K_{d,\omega}\gammaD\,\dot{\omega}_{\mathrm{lpf}}[k].
+  u_{\mathrm{ang},\mathrm{unsat}}[k] &= K_{p,\omega,\mathrm{eff}}\,e_\omega[k] + I_\omega[k-1] - K_{d,\omega,\mathrm{eff}}\,\dot{\omega}_{\mathrm{lpf}}[k].
 \end{align}
 Combinam-se então esses comandos aos esforços de feedforward individuais
 $u_{\mathrm{ff},L}[k]$ e $u_{\mathrm{ff},R}[k]$ fornecidos pelo estimador RLS:
@@ -500,17 +605,19 @@ $u_{\mathrm{ff},L}[k]$ e $u_{\mathrm{ff},R}[k]$ fornecidos pelo estimador RLS:
   u_{L,\mathrm{raw}}[k] &= u_{\mathrm{ff},L}[k] + u_{\mathrm{lin},\mathrm{unsat}}[k] - u_{\mathrm{ang},\mathrm{unsat}}[k], \\
   u_{R,\mathrm{raw}}[k] &= u_{\mathrm{ff},R}[k] + u_{\mathrm{lin},\mathrm{unsat}}[k] + u_{\mathrm{ang},\mathrm{unsat}}[k].
 \end{align}
-Caso $M = \max\!\left(\absval{u_{L,\mathrm{raw}}}, \absval{u_{R,\mathrm{raw}}}\right) > 1{,}0$,
-um recorte simples independente em $[-1{,}0;\, +1{,}0]$ comprimirá o torque
-diferencial $(u_R - u_L)$, degradando o controle de orientação durante acelerações
-intensas em curva. Para preservar a autoridade de esterçamento, \texttt{motion\_ctrl.c}
-calcula o excesso $E = M - 1{,}0$ e a componente comum
-$u_{\mathrm{com}} = \frac{1}{2}(u_{L,\mathrm{raw}} + u_{R,\mathrm{raw}})$, deslocando
-ambos os comandos por $\delta u_{\mathrm{com}} = \sign{u_{\mathrm{com}}}\min(E, \absval{u_{\mathrm{com}}})$
-antes da saturação final $u_{m,\mathrm{sat}} = \sat{u_{m,\mathrm{raw}} - \delta u_{\mathrm{com}}}{-1{,}0}{+1{,}0}$.
-Note-se que enquanto $\absval{u_{\mathrm{com}}} \ge E$, a subtração simétrica
-mantém $u_{R,\mathrm{sat}} - u_{L,\mathrm{sat}} = u_{R,\mathrm{raw}} - u_{L,\mathrm{raw}}$
-inalterado.
+Caso $M = \max\!\left(\absval{u_{L,\mathrm{raw}}}, \absval{u_{R,\mathrm{raw}}}\right) > u_{\max}
+= \text{MOTOR\_PWM\_MAX\_DUTY} = \num{0,95}$, um recorte simples independente em
+$[-u_{\max};\, +u_{\max}]$ comprimiria o torque diferencial $(u_R - u_L)$,
+degradando o controle de orientação. Para preservar a autoridade de esterçamento,
+\texttt{motion\_ctrl.c} calcula o excesso $E = M - u_{\max}$ e desloca ambos os
+comandos proporcionalmente à componente comum até $E$, mantendo
+$u_R - u_L$ inalterado sempre que possível. Em seguida, aplica-se o limitador
+preditivo de corrente de armadura \texttt{prv\_clamp\_current\_u} com proteção de
+$\SI{1,45}{\ampere} < \SI{2,0}{\ampere}$ (limiar OCP do \texttt{DRV8833}) sobre a
+tensão plena 2S ($\SI{8,4}{\volt}$): usando $v_{\mathrm{roda},m}$ dos encoders (ou
+$v \mp \frac{b_{\mathrm{bitola}}}{2}\omega$ do EKF se o encoder estiver ausente) e
+$V_{\mathrm{emf},m} = K_e v_{\mathrm{roda},m}$, impõe-se
+$u_{m,\mathrm{sat}} = \clip{u_{m,\mathrm{raw}}}{\max(-0{,}95, \frac{V_{\mathrm{emf},m} - \SI{1,45}{\ampere}R_a}{\SI{8,4}{\volt}})}{\min(+0{,}95, \frac{V_{\mathrm{emf},m} + \SI{1,45}{\ampere}R_a}{\SI{8,4}{\volt}})}$.
 
 A partir dos comandos efetivamente aplicados à ponte~H, reconstroem-se os
 esforços saturados equivalentes de realimentação em modo comum e diferencial,
@@ -544,8 +651,8 @@ com $f_c = \SI{40}{\hertz}$, $K_b = \num{12,0}\,\si{\per\second}$ e $\Delta t = 
         malha de \textit{back-calculation} impõe ao integrador uma dinâmica
         contrátil estável de primeira ordem com constante de tempo de descarga
         $T_t = K_b^{-1} = \SI{83,33}{\milli\second}$, inferior aos tempos integrais
-        nominais dos canais linear ($T_{i,v} \approx \SI{116,7}{\milli\second}$) e
-        angular ($T_{i,\omega} \approx \SI{144,4}{\milli\second}$).
+        nominais dos canais linear ($T_{i,v} \approx \SI{122,2}{\milli\second}$) e
+        angular ($T_{i,\omega} \approx \SI{155,6}{\milli\second}$).
 \end{enumerate}
 \end{proposicao}
 
@@ -578,9 +685,9 @@ Como $1 - K_b\Delta t = 1 - \num{12,0}\cdot\num{0,001} = \num{0,988} \in (0,\, 1
 o polo associado à descarga do excesso integral é contrátil e corresponde à
 constante de tempo contínua equivalente $T_t = K_b^{-1} = 1/12\,\si{\second}
 \approx \SI{83,33}{\milli\second}$ \cite{astrom_2006}. Comparando aos tempos
-integrais nominais $T_{i,v} = K_{p,v}/K_{i,v} = \num{0,0014}/\num{0,0120} \approx
-\SI{116,7}{\milli\second}$ e $T_{i,\omega} = K_{p,\omega}/K_{i,\omega} =
-\num{0,065}/\num{0,450} \approx \SI{144,4}{\milli\second}$, verifica-se $T_t < \min(T_{i,v}, T_{i,\omega})$,
+integrais nominais $T_{i,v} = K_{p,v}/K_{i,v} = \num{0,0022}/\num{0,0180} \approx
+\SI{122,22}{\milli\second}$ e $T_{i,\omega} = K_{p,\omega}/K_{i,\omega} =
+\num{0,140}/\num{0,900} \approx \SI{155,56}{\milli\second}$, verifica-se $T_t < \min(T_{i,v}, T_{i,\omega})$,
 condição clássica para eliminar sobrelevação após saída da saturação sem desestabilizar a malha.
 \end{demonstracao}
 
@@ -589,11 +696,11 @@ condição clássica para eliminar sobrelevação após saída da saturação se
 \label{sec:ctrl_rls}
 % ==============================================================================
 
-Os micromotores CC N20 acionados pela ponte~H exibem variações paramétricas
+Os micromotores CC N20 com caixa de redução $\num{100}{:}1$ ($\SI{150}{RPM}$) acionados pela ponte~H exibem variações paramétricas
 significativas ao longo de uma tentativa de \SI{10}{\minute}: a tensão da
-bateria LiPo~2S decai continuamente de $\SI{8,4}{\volt}$ (carga plena) para
-$\sim\SI{6,8}{\volt}$, alterando o ganho efetivo tensão--esforço em cerca de
-\SI{23,5}{\percent}, além de existirem assimetrias mecânicas entre as caixas de
+bateria Li-Ion~2S decai continuamente de $\SI{8,4}{\volt}$ (carga plena) para
+o piso nominal de operação de $\SI{7,2}{\volt}$, alterando o ganho efetivo tensão--esforço em cerca de
+\SI{16,7}{\percent}, além de existirem assimetrias mecânicas entre as caixas de
 engrenagens esquerda e direita e acúmulo gradual de poeira nos pneus. Para
 absorver essas variações no ramo de avanço (\textit{feedforward}) sem sobrecarregar
 os integradores do PID, o módulo \texttt{ml\_adaptive.c} executa dois
@@ -617,7 +724,7 @@ parâmetros já formalizado em \eqref{eq:apend_rls_modelo} no \apendref{deducoes
 \begin{align}
   \label{eq:ctrl_rls_ff_pred}
   u_{\mathrm{ff},m}
-  &= \sat{\phiRLS_m(v_{\mathrm{ref},m},\, a_{\mathrm{ref},m})\transp \thetaRLS_m}{-0{,}95}{+0{,}95}, \\
+  &= \sat{\phiRLS_m(v_{\mathrm{ref},m},\, a_{\mathrm{ref},m})\transp \thetaRLS_m}{-0{,}92}{+0{,}92}, \\
   \phiRLS_m(v, a) &=
   \begin{bmatrix}
     \tanh(v / 30) \\
@@ -636,7 +743,7 @@ normalizado pela tensão instantânea $V_{\mathrm{bat}}$ da bateria:
 \begin{enumerate}
   \item \textbf{Termo de atrito seco suavizado $K_{s,m}\tanh(v_m/30)$:} modela a
         zona morta de atrito estático de Coulomb nos mancais, escovas e
-        engrenagens $50{:}1$ ($\tau_c / K_t \cdot R_a / V_{\mathrm{bat}}$).
+        engrenagens $\num{100}{:}1$ ($\tau_c / K_t \cdot R_a / V_{\mathrm{bat}}$).
         Substituir a função sinal descontínua $\sign{v_m}$ pela tangente
         hiperbólica $\tanh(v_m/30)$ cria uma aproximação analítica de classe
         $C^{\infty}$ em torno da origem: em $v_m = 0$, a inclinação vale
@@ -709,11 +816,11 @@ quatro barreiras de proteção complementares com os limites consolidados na
 \begin{enumerate}
   \item \textbf{\textit{Gate} cinemático e operacional:} bloqueia integralmente
         a recursão (preservando $\thetaRLS$ e $\covRLS$ congelados, sem dividir
-        por $\lambdaForget$) quando ocorre escorregamento
-        (\texttt{slip\_detected = true}), velocidade na zona de atrito estático
-        ($\absval{v_m} \le \SI{30,0}{\milli\metre\per\second}$), zona morta de
-        atuação ($\absval{u_m} \le \num{0,03}$) ou região não linear de saturação
-        ($\absval{u_m} \ge \num{0,95}$).
+        por $\lambdaForget$) quando não há encoders saudáveis (\texttt{!has\_encoders}),
+        ocorre escorregamento (\texttt{slip\_detected = true}), velocidade na zona
+        de atrito estático ($\absval{v_m} \le \SI{30,0}{\milli\metre\per\second}$),
+        zona morta de atuação ($\absval{u_m} \le \num{0,03}$) ou região não linear
+        de saturação ($\absval{u_m} \ge \num{0,92}$).
   \item \textbf{Guarda numérica no denominador:} aborta o passo se
         $\lambdaForget + \phiRLS_k\transp \vet{p}_{\phi,k} \le 10^{-9}$ ou não finito.
   \item \textbf{Simetrização e \textit{clamp} diagonal de $\covRLS$:} atualiza
@@ -724,9 +831,16 @@ quatro barreiras de proteção complementares com os limites consolidados na
         projeta cada componente em $\Theta = \prod_{i=1}^{3}[\theta_{\min,i},\, \theta_{\max,i}]$.
 \end{enumerate}
 
+Além da predição direta do esforço de \textit{feedforward}, a função complementar
+\texttt{ml\_rls\_predict\_vel\_mm\_s} inverte o modelo em regime permanente
+$K_{s,m}\tanh(v/30) + K_{v,m}v = \absval{u_m}$ mediante \num{3} iterações de
+Newton--Raphson limitadas a $v_{\mathrm{noload}} = \SI{522,29}{\milli\metre\per\second}$,
+fornecendo ao EKF (\capref{ekf_espacial}) uma velocidade de modelo adaptada ao
+descarregamento da bateria caso ambos os encoders falhem.
+
 \begin{table}[htbp]
   \centering
-  \caption{Inicialização, limites da caixa convexa $\Theta$ e limites diagonais de covariância no RLS $3\times 3$.}
+  \caption{Inicialização, limites da caixa convexa $\Theta$ e limites diagonais de covariância no RLS $3\times 3$ (N20 $100{:}1$ / $\SI{150}{RPM}$).}
   \label{tab:ml_rls_limites}
   \footnotesize
   \setlength{\tabcolsep}{4pt}
@@ -734,13 +848,13 @@ quatro barreiras de proteção complementares com os limites consolidados na
     \toprule
     \textbf{Parâmetro} & \textbf{Inicial ($\thetaRLS_0$ / $\mat{P}_0$)} & \textbf{Mínimo} & \textbf{Máximo} & \textbf{Unidade} \\
     \midrule
-    $K_{s,m}$ (atrito seco) & \num{0,080} & \num{0,020} & \num{0,350} & adimensional (PWM) \\
-    $K_{v,m}$ (contra-FEM / viscoso) & \num{0,00110} & \num{0,00030} & \num{0,00400} & \si{\second\per\milli\metre} \\
-    $K_{a,m}$ (inércia equivalente) & \num{0,000040} & \num{0,000000} & \num{0,000500} & \si{\second\squared\per\milli\metre} \\
+    $K_{s,m}$ (atrito seco) & \num{0,090} & \num{0,015} & \num{0,400} & adimensional (PWM) \\
+    $K_{v,m}$ (contra-FEM / viscoso) & \num{0,00190} & \num{0,00040} & \num{0,00650} & \si{\second\per\milli\metre} \\
+    $K_{a,m}$ (inércia equivalente) & \num{0,000250} & \num{0,000000} & \num{0,002000} & \si{\second\squared\per\milli\metre} \\
     \midrule
     $P_{00}$ (variância de $K_s$) & \num{0,010} & $10^{-7}$ & \num{0,50} & --- \\
-    $P_{11}$ (variância de $K_v$) & $10^{-5}$ & $10^{-10}$ & $10^{-3}$ & $\si{\second\squared\per\milli\metre\squared}$ \\
-    $P_{22}$ (variância de $K_a$) & $10^{-8}$ & $10^{-12}$ & $10^{-6}$ & $\si{\second\tothe{4}\per\milli\metre\squared}$ \\
+    $P_{11}$ (variância de $K_v$) & $2\times 10^{-6}$ & $10^{-10}$ & $10^{-2}$ & $\si{\second\squared\per\milli\metre\squared}$ \\
+    $P_{22}$ (variância de $K_a$) & $5\times 10^{-8}$ & $10^{-12}$ & $10^{-5}$ & $\si{\second\tothe{4}\per\milli\metre\squared}$ \\
     \bottomrule
   \end{tabularx}
   \fonte{Elaboração própria (2026), com base em \texttt{ml\_adaptive.c} e \texttt{robot\_params.h}.}
@@ -751,11 +865,11 @@ Para qualquer sequência de referências limitadas $(v_{\mathrm{ref},m},\, a_{\m
 e sob perturbações arbitrárias ou ausência temporária de excitação persistente, o
 estimador RLS projetado implementado em \texttt{ml\_adaptive.c} garante que:
 (i) o vetor de pesos permanece confinado ao conjunto convexo compacto
-$\Theta = [0{,}020;\, 0{,}350]\times[0{,}00030;\, 0{,}00400]\times[0;\, 0{,}000500]$;
+$\Theta = [0{,}015;\, 0{,}400]\times[0{,}00040;\, 0{,}00650]\times[0;\, 0{,}002000]$;
 (ii) o sinal de \textit{feedforward} satisfaz $\absval{u_{\mathrm{ff},m}} \le
-\min\!\left(\num{0,95},\, \num{0,350} + \num{0,00400}\absval{v_{\mathrm{ref},m}} + \num{4,0}\right)$;
+\min\!\left(\num{0,92},\, \num{0,400} + \num{0,00650}\absval{v_{\mathrm{ref},m}} + \num{16,0}\right)$;
 e (iii) a soma dos traços de covariância permanece limitada por
-$\traco{\covRLS} \le \num{0,501001}$, impedindo instabilidade ou explosão numérica
+$\traco{\covRLS} \le \num{0,51001}$, impedindo instabilidade ou explosão numérica
 no ramo adaptativo.
 \end{proposicao}
 
@@ -769,31 +883,32 @@ em \eqref{eq:ctrl_rls_ff_pred}:
 \[
   \absval{\phiRLS_m\transp \thetaRLS_m}
   \le K_{s,\max}\cdot 1 + K_{v,\max}\absval{v_{\mathrm{ref},m}} + K_{a,\max}\cdot 8000
-  = \num{0,350} + \num{0,00400}\absval{v_{\mathrm{ref},m}} + \num{4,0}.
+  = \num{0,400} + \num{0,00650}\absval{v_{\mathrm{ref},m}} + \num{16,0}.
 \]
 A saturação externa adicional em \texttt{ml\_rls\_predict\_ff} restringe
-$\absval{u_{\mathrm{ff},m}} \le \num{0,95}$, donde decorre o cota máxima
+$\absval{u_{\mathrm{ff},m}} \le \num{0,92}$, donde decorre a cota máxima
 estabelecida no item~(ii) e a estabilidade entrada--saída limitada (BIBO) do ramo
 de avanço em paralelo ao PID interno. Por fim, no item~(iii), o \textit{clamp}
 diagonal impõe $P_{ii,k} \le p_{\max,i}$, resultando em
-$\traco{\covRLS} = P_{00} + P_{11} + P_{22} \le \num{0,5} + 10^{-3} + 10^{-6} = \num{0,501001}$.
+$\traco{\covRLS} = P_{00} + P_{11} + P_{22} \le \num{0,5} + 10^{-2} + 10^{-5} = \num{0,51001}$.
 \end{demonstracao}
 
 A \figref{rls_convergencia} ilustra a curva analítica do peso exponencial de
 esquecimento para $\lambdaForget = \num{0,995}$ e uma simulação paramétrica
 analítica das equações exatas de \texttt{prv\_rls\_step} frente à queda de tensão
-da bateria LiPo~2S de $\SI{8,4}{\volt}$ para $\SI{6,8}{\volt}$ sob um perfil de
-velocidade com excitação persistente ($v(t) = 360 + 310\sin(\num{3,1}t)\,\si{\milli\metre\per\second}$).
-Observa-se que o estimador $\hat{K}_{v,m}$ abandona o valor nominal inicial
-($\num{1,100e-3}\,\si{\second\per\milli\metre}$), converge em cerca de
-$\SI{0,5}{\second}$ para o regime de bateria cheia ($\num{0,969e-3}$) e acompanha
-suavemente o novo patamar físico ($\num{1,197e-3}$) após a queda de tensão, em
-consonância com a janela efetiva $\tau_{\mathrm{eff}} = \SI{2,0}{\second}$.
+da bateria Li-Ion~2S de $\SI{8,4}{\volt}$ para $\SI{7,2}{\volt}$ na caixa N20
+$100{:}1$ ($\SI{150}{RPM}$) sob perfil com excitação persistente
+($v(t) = 240 + 180\sin(\num{3,1}t)\,\si{\milli\metre\per\second}$). Observa-se que
+o estimador $\hat{K}_{v,m}$ abandona o valor nominal inicial
+($\num{1,900e-3}\,\si{\second\per\milli\metre}$), converge em $\SI{0,5}{\second}$
+para o regime de bateria cheia ($\num{1,753e-3}$ frente ao valor verdadeiro
+$\num{1,746e-3}$) e acompanha suavemente o novo patamar físico ($\num{2,038e-3}$)
+após a rampa de queda para $\SI{7,2}{\volt}$, em consonância com $\tau_{\mathrm{eff}} = \SI{2,0}{\second}$.
 
 \begin{figure}[htbp]
   \centering
   \input{figuras/fig_rls_convergencia}
-  \caption{Análise paramétrica analítica do estimador RLS $3\times 3$ (\texttt{prv\_rls\_step}): (a) curva exata de esquecimento exponencial para $\lambdaForget = \num{0,995}$ a \SI{100}{\hertz}; (b) simulação paramétrica analítica da adaptação de $\hat{K}_{v,m}$ frente à queda de tensão da bateria 2S ($\SI{8,4}{\volt} \to \SI{6,8}{\volt}$) sob excitação persistente.}
+  \caption{Análise paramétrica analítica do estimador RLS $3\times 3$ (\texttt{prv\_rls\_step}, N20 $100{:}1$ / $\SI{150}{RPM}$): (a) curva exata de esquecimento exponencial para $\lambdaForget = \num{0,995}$ a \SI{100}{\hertz}; (b) simulação paramétrica analítica da adaptação de $\hat{K}_{v,m}$ frente à queda de tensão da bateria Li-Ion 2S ($\SI{8,4}{\volt} \to \SI{7,2}{\volt}$) sob excitação persistente.}
   \label{fig:rls_convergencia}
   \fonte{Elaboração própria (2026), a partir do modelo recursivo implementado em \texttt{ml\_adaptive.c}.}
 \end{figure}
@@ -819,17 +934,19 @@ estimada $\absval{v}$ e da curvatura instantânea $\absval{\curvatura}$, definem
 quatro variáveis adimensionais restritas ao universo normalizado $[0,\, 1]$:
 \begin{align}
   \label{eq:ctrl_fuzzy_norm}
-  e_n &= \clip{\frac{\absval{e_{\mathrm{lat}}}}{\num{30,0}}}{0}{1}, &
-  \dot{e}_n &= \clip{\frac{\absval{\dot{e}_{\mathrm{lat},\mathrm{lpf}}}}{\num{120,0}}}{0}{1}, \\
+  e_n &= \clip{\frac{\absval{e_{\mathrm{lat}}}}{\num{14,4}}}{0}{1}, &
+  \dot{e}_n &= \clip{\frac{\absval{\dot{e}_{\mathrm{lat},\mathrm{lpf}}}}{\num{80,0}}}{0}{1}, \\
   v_n &= \clip{\frac{\absval{v}}{\max(v_{\max,\mathrm{prof}},\, \num{50,0})}}{0}{1}, &
   \kappa_n &= \clip{\frac{\absval{\curvatura}}{\num{0,025}}}{0}{1}.
 \end{align}
-As escalas de normalização correspondem diretamente aos limites físicos da arena e
-do robô: $\SI{30,0}{\milli\metre}$ representa $\Delta_{\mathrm{tol}}$,
-$\SI{120,0}{\milli\metre\per\second}$ equivale à deriva lateral de uma folga
-nominal em $\SI{0,25}{\second}$, $v_{\max,\mathrm{prof}}$ adapta a escala ao
-perfil ativo e $\SI{0,025}{\per\milli\metre}$ corresponde ao raio mínimo de
-curvatura de $\SI{40,0}{\milli\metre}$.
+As escalas de normalização correspondem diretamente à folga geométrica real do
+robô na pista: $\SI{14,4}{\milli\metre}$ (\texttt{ROBOT\_LAT\_CLEARANCE\_NOM\_MM})
+equivale à distância nominal lateral entre o pneu do chassi de
+$\SI{136,2}{\milli\metre}$ e a parede em corredor de $\SI{165,0}{\milli\metre}$,
+$\SI{80,0}{\milli\metre\per\second}$ representa deriva lateral severa ao longo
+dessa folga em $\SI{0,18}{\second}$, $v_{\max,\mathrm{prof}}$ adapta a escala ao
+perfil ativo e $\kappa_n$ permanece identicamente nulo durante a navegação
+ortogonal estrita ($\curvatura = 0$).
 
 A fuzzificação adota a função triangular saturada nas bordas (\texttt{prv\_tri}),
 definida para parâmetros ordenados $a \le b \le c$ em $[0,\, 1]$ por:
@@ -952,11 +1069,9 @@ saturação impostas ao término de \texttt{ml\_fuzzy\_pid\_compute}.
 % ==============================================================================
 
 Completando o módulo adaptativo a \SI{100}{\hertz}, duas rotinas auxiliares em
-\texttt{ml\_adaptive\_update\_100hz} ajustam os parâmetros físicos do ambiente: o
-coeficiente de atrito pneu--piso $\muFloor$ (empregado pelo gerador de
-trajetórias no \capref{trajetorias} para limitar a aceleração centrípeta em
-curvas) e a escala multiplicativa lenta dos sensores infravermelhos laterais
-$\hat{\sigma}_{\mathrm{IR}}$.
+\texttt{ml\_adaptive\_update\_100hz\_ex} ajustam os parâmetros físicos do ambiente: o
+coeficiente de atrito pneu--piso $\muFloor$ e a escala multiplicativa lenta dos
+sensores infravermelhos laterais $\hat{\sigma}_{\mathrm{IR}}$.
 
 \subsection{Dinâmica Assimétrica Conservadora de \texorpdfstring{$\muFloor$}{mu\_piso}}
 
@@ -1003,14 +1118,18 @@ Embora o modelo não linear do \texttt{APDS-9960} seja calibrado em laboratório
 labirinto de bancada e a arena oficial do X~TUR (pintura fosca, brilho da tinta
 branca ou variação térmica da emissão IR) podem introduzir um viés multiplicativo
 global nas leituras de distância. Para compensar esse desvio global sem
-contaminar a percepção com tolerâncias geométricas locais ($\pm\SI{30,0}{\milli\metre}$),
-o firmware atualiza os fatores $\hat{\sigma}_{\mathrm{IR},c} \in [\num{0,85};\, \num{1,15}]$
+contaminar a percepção com tolerâncias geométricas locais ($\pm\SI{5,0}{\milli\metre}$)
+nem com quinas de interseção em giros de $\SI{90}{\deg}$, o firmware atualiza os
+fatores $\hat{\sigma}_{\mathrm{IR},c} \in [\num{0,85};\, \num{1,15}]$
 ($c \in \{\mathrm{IR\_CH\_LEFT}, \mathrm{IR\_CH\_RIGHT}\}$) exclusivamente quando o
-robô percorre um corredor retilíneo com duas paredes laterais confirmadas
-($\neg\mathrm{slip}$, $w_L \land w_R$, $\absval{\psi} < \SI{0,12}{\radian}$,
-$\absval{v} > \SI{50,0}{\milli\metre\per\second}$, $\dPerp{L}, \dPerp{R} < \SI{125,0}{\milli\metre}$)
-e vão bruto $g_{\mathrm{med}} = \dPerp{L} + \dPerp{R} \in [\freeGap - 35,\, \freeGap + 35]
-= [\num{130,0};\, \num{200,0}]\,\si{\milli\metre}$.
+robô percorre um corredor retilíneo com bloqueio de curva desligado
+($\neg\mathrm{turn\_gating}$, $\neg\mathrm{slip}$, $w_L \land w_R$,
+$\absval{\omega} \le \SI{0,25}{\radian\per\second}$, $\absval{\psi} < \SI{0,12}{\radian}$,
+$\absval{v} > \SI{40,0}{\milli\metre\per\second}$, $\dPerp{L}, \dPerp{R} < \SI{125,0}{\milli\metre}$)
+e vão bruto dentro da banda consistente com a tolerância construtiva de
+$\pm\SI{5,0}{\milli\metre}$ acrescida de $\SI{4,0}{\milli\metre}$ de ruído óptico:
+$g_{\mathrm{med}} = \dPerp{L} + \dPerp{R} \in [\freeGap - 14,\, \freeGap + 14]
+= [\num{151,0};\, \num{179,0}]\,\si{\milli\metre}$.
 
 Calculando a razão de escala instantânea $\rho_k = \sat{\freeGap / g_{\mathrm{med}}}{\num{0,85}}{\num{1,15}}$,
 aplica-se uma média móvel exponencial de ganho muito reduzido
@@ -1030,17 +1149,78 @@ grandeza, ao passo que desvios sistemáticos de refletividade da arena convergem
 suavemente ao longo da fase exploratória.
 
 O fluxo integrado do passo adaptativo a \SI{100}{\hertz} executado em
-\texttt{ml\_adaptive\_update\_100hz} encontra-se formalizado no
+\texttt{ml\_adaptive\_update\_100hz\_ex} encontra-se formalizado no
 \algref{ml-rls-fuzzy-100hz}, sintetizando a cooperação entre estimação
 paramétrica de motores, atualização de aderência e calibração óptica contínua.
 
 \begin{algoritmo}{Ciclo de Aprendizado Adaptativo Online a \SI{100}{\hertz}}{ml-rls-fuzzy-100hz}
-\textbf{Entradas:} velocidades das rodas $(v_L, v_R)$, esforços aplicados $(u_{L,\mathrm{sat}}, u_{R,\mathrm{sat}})$, aceleração lateral $a_{\mathrm{lat}}$, $\omega$, $\glocal$, flag $\mathrm{slip}$, distâncias $(\dPerp{L}, \dPerp{R})$, validades $(w_L, w_R)$, erro angular $\psi$ e passo $\Delta t_{\mathrm{RLS}}$.\\
+\textbf{Entradas:} velocidades das rodas $(v_L, v_R)$, esforços aplicados $(u_{L,\mathrm{sat}}, u_{R,\mathrm{sat}})$, aceleração lateral $a_{\mathrm{lat}}$, $\omega$, $\glocal$, flags $(\mathrm{slip}, \mathrm{has\_encoders}, \mathrm{turn\_gating})$, distâncias $(\dPerp{L}, \dPerp{R})$, validades $(w_L, w_R)$, erro angular $\psi$ e passo $\Delta t_{\mathrm{RLS}}$.\\
 \textbf{Saídas:} pesos atualizados $\thetaRLS_L, \thetaRLS_R$, coeficiente de atrito $\muFloor$ e fatores $\hat{\sigma}_{\mathrm{IR},1..2}$.
 \begin{enumerate}
   \item Limitar $\Delta t \gets \sat{\Delta t_{\mathrm{RLS}}}{\num{0,005}}{\num{0,050}}$ e calcular $v \gets \frac{1}{2}(v_L + v_R)$.
-  \item Para cada motor $m \in \{\mathrm{L}, \mathrm{R}\}$: filtrar aceleração da roda a \SI{20}{\hertz}; se $\neg\mathrm{slip}$, $\absval{v_m} > \SI{30}{\milli\metre\per\second}$ e $\absval{u_m} \in (\num{0,03};\, \num{0,95})$, executar o passo RLS $3\times 3$ (\teoref{rls-recursivo}) com projeção em $\Theta$ (\tabref{ml_rls_limites}) e \textit{clamp} diagonal de $\covRLS$.
+  \item Se \texttt{has\_encoders}: para cada motor $m \in \{\mathrm{L}, \mathrm{R}\}$, filtrar aceleração da roda a \SI{20}{\hertz}; se $\neg\mathrm{slip}$, $\absval{v_m} > \SI{30}{\milli\metre\per\second}$ e $\absval{u_m} \in (\num{0,03};\, \num{0,92})$, executar o passo RLS $3\times 3$ (\teoref{rls-recursivo}) com projeção em $\Theta$ (\tabref{ml_rls_limites}) e \textit{clamp} diagonal de $\covRLS$.
   \item Calcular $a_{\mathrm{lat},g} \gets \absval{a_{\mathrm{lat}}}/\max(\glocal,\, \num{7,5})$ e atualizar $\muFloor$ pela lei assimétrica \eqref{eq:ctrl_mu_floor}.
-  \item Se em corredor reto bilateral sem \textit{slip} ($\absval{\psi} < \num{0,12}$, $\absval{v} > \SI{50}{\milli\metre\per\second}$, $g_{\mathrm{med}} \in [\num{130};\, \num{200}]\,\si{\milli\metre}$), atualizar $\hat{\sigma}_{\mathrm{IR},1}$ e $\hat{\sigma}_{\mathrm{IR},2}$ por \eqref{eq:ctrl_ir_scale} com $\eta = \num{0,002}$.
+  \item Se $\neg\mathrm{turn\_gating}$, $\neg\mathrm{slip}$, $w_L \land w_R$, $\absval{\omega} \le \SI{0,25}{\radian\per\second}$, $\absval{\psi} < \SI{0,12}{\radian}$, $\absval{v} > \SI{40}{\milli\metre\per\second}$, $\dPerp{L},\dPerp{R} < \SI{125,0}{\milli\metre}$ e $g_{\mathrm{med}} \in [\num{151,0};\, \num{179,0}]\,\si{\milli\metre}$, atualizar $\hat{\sigma}_{\mathrm{IR},1}$ e $\hat{\sigma}_{\mathrm{IR},2}$ por \eqref{eq:ctrl_ir_scale} com $\eta = \num{0,002}$.
 \end{enumerate}
 \end{algoritmo}
+
+% ==============================================================================
+\section{Mitigação Adaptativa Anti-Tremor e Preservação de Referência Angular}
+\label{sec:ctrl_antitremor}
+% ==============================================================================
+
+Vibrações mecânicas causadas pelo engrenamento dos redutores $\num{100}{:}1$,
+junções entre placas da pista e pequenos desalinhamentos das rodas acoplam ruído
+de alta frequência ao giroscópio e ao acelerômetro. Se um filtro passa-baixas
+agressivo for aplicado indiscriminadamente sobre toda a cadeia inercial, o
+atraso de fase acumula subestimação na integral de $\omega_z$ e faz o robô perder
+sua referência angular durante giros rápidos de $\pm\SI{90}{\deg}$. Para resolver
+esse compromisso sem comprometer a exatidão espacial, a rotina
+\texttt{ml\_heading\_vib\_step} implementa um pipeline de aprendizado adaptativo
+bifurcado executado sincronamente na frequência de amostragem da IMU:
+
+\begin{enumerate}
+  \item \textbf{Extrator espectral de tremor em cascata (\SI{32}{\hertz}) e linha de base LMS:}
+        os vetores compensados $\vet{a}_{\mathrm{body}}, \vet{\omega}_{\mathrm{body}}$
+        passam por dois estágios IIR de primeira ordem em cascata com corte
+        $\SI{32}{\hertz}$, extraindo o movimento rígido lento $(\vet{a}_{\mathrm{lpf2}},\,
+        \vet{\omega}_{\mathrm{lpf2}})$ e os resíduos vibracionais euclidianos de
+        alta frequência $e_a = \norma{\vet{a}_{\mathrm{body}} - \vet{a}_{\mathrm{lpf2}}}_2$ e
+        $e_\omega = \norma{\vet{\omega}_{\mathrm{body}} - \vet{\omega}_{\mathrm{lpf2}}}_2$.
+        A energia instantânea $I_{\mathrm{vib}} = \num{0,45}\,e_a + \num{2,50}\,e_\omega$
+        alimenta uma EMA rápida ($\tau_e = \SI{25}{\milli\second}$) produzindo
+        $E_{\mathrm{vib}}$. Em trechos sem curva ($\neg\mathrm{is\_turning}$,
+        $\absval{\omega_z} < \SI{0,25}{\radian\per\second}$ e $E_{\mathrm{vib}} < \num{2,2}$),
+        um estimador LMS adaptativo \cite{widrow_1985} atualiza online o piso basal
+        de vibração $N_{\mathrm{base}}$ ($\eta = \num{0,002}$) e o desvio-padrão de
+        ruído do giroscópio $\hat{\sigma}_{\omega,z}$ ($\eta = \num{0,005}$),
+        produzindo o índice adimensional de severidade:
+        \begin{equation}
+          \label{eq:ctrl_vib_lvl}
+          L_{\mathrm{vib}} = \clip{\frac{\max(0,\, E_{\mathrm{vib}} - N_{\mathrm{base}})}{\num{3,5}}}{0}{1}.
+        \end{equation}
+  \item \textbf{Canal de controle PID com biquad adaptativo de ganho DC exato $H(0) = 1$:}
+        para o ramo derivativo do controlador (\secref{ctrl_malha_interna}), a
+        frequência de corte de dois polos reais idênticos varia continuamente entre
+        $\SI{70}{\hertz}$ (piso liso, $L_{\mathrm{vib}} = 0$) e $\SI{18}{\hertz}$
+        (tremor severo, $L_{\mathrm{vib}} = 1$): $f_c = 70 - 52\,L_{\mathrm{vib}}$,
+        preservando ganho estático unitário sem saltos de estado interno, além de
+        escalar os ganhos externos de rumo conforme $\eta_{P,\mathrm{vib}}$ e
+        $\eta_{D,\mathrm{vib}}$.
+  \item \textbf{Canal de integração EKF com \textit{Winsorization} anti-\textit{spike} sem perda de referência:}
+        o canal enviado à predição de $\theta$ do EKF \emph{não} sofre filtragem
+        passa-baixas com atraso cumulativo; aplica-se apenas um detector não linear
+        por mediana de \num{3} amostras e limiar adaptativo
+        $\tau_{\mathrm{spk}} = \max(\num{0,90},\, 6\,\hat{\sigma}_{\omega,z})$
+        fora de giros rápidos ($\neg\mathrm{is\_turning} \land \absval{\omega_{z,\mathrm{lpf2}}} < \num{1,5}$),
+        recortando apenas picos espúrios isolados sem atenuar nenhum grau de curva
+        real. Simultaneamente, as variâncias de medição no EKF multiplicam-se por
+        $1 + 18\,L_{\mathrm{vib}}^2$ (giroscópio) e $1 + 28\,L_{\mathrm{vib}}$
+        (acelerômetro).
+  \item \textbf{Trava inviolável de preservação do bias (\texttt{bias\_freeze}):}
+        a adaptação online do deslocamento residual $\hat{b}_{\omega,z}$ no EKF
+        é imediatamente congelada (\texttt{bias\_freeze = true}) sempre que
+        $\mathrm{is\_turning} \lor (L_{\mathrm{vib}} > \num{0,22}) \lor (\absval{\omega_z} > \num{0,25}) \lor (\absval{e_\omega} > \num{0,18})$,
+        garantindo matematicamente que nem vibrações severas nem manobras rápidas
+        possam corromper a referência zero calibrada em $\SOthree$.
+\end{enumerate}

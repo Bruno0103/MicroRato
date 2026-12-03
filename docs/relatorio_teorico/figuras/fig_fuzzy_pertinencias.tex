@@ -5,8 +5,8 @@
 %             groupplots) exibindo as funções de pertinência triangulares exatas
 %             (prv_tri) das quatro variáveis normalizadas de entrada do módulo
 %             ml_fuzzy_pid_compute() em ml_adaptive.c:
-%             (a) e_n = clip(|e_lat|/30, 0, 1)
-%             (b) de_n = clip(|de_lat/dt|/120, 0, 1)
+%             (a) e_n = clip(|e_lat|/14,4, 0, 1)
+%             (b) de_n = clip(|de_lat/dt|/80, 0, 1)
 %             (c) v_n = clip(|v|/v_max, 0, 1)
 %             (d) kappa_n = clip(|kappa|/0,025, 0, 1)
 % Restrições: Ambiente tikzpicture puro (sem figure). Usa vírgula decimal.
@@ -50,14 +50,14 @@
 % de recorte; por isso os rótulos usam \operatorname{clip}(...) explicitamente.
 
 % ------------------------------------------------------------------------------
-% Painel (a): Erro lateral normalizado e_n = clip(|e_lat| / 30,0 mm, 0, 1)
+% Painel (a): Erro lateral normalizado e_n = clip(|e_lat| / 14,4 mm, 0, 1)
 % ------------------------------------------------------------------------------
 \begin{axis}[
   mrFuzzyAxis,
   name=axE,
   at={(0cm, 5.2cm)},
   title={(a) Erro lateral normalizado $e_n$},
-  xlabel={$e_n = \operatorname{clip}(\absval{e_{\mathrm{lat}}}/30{,}0,\, 0,\, 1)$},
+  xlabel={$e_n = \operatorname{clip}(\absval{e_{\mathrm{lat}}}/14{,}4,\, 0,\, 1)$},
   ylabel={Pertinência $\mu(e_n)$}
 ]
   % e_S = tri(e_n; 0,0; 0,0; 0,5)
@@ -72,14 +72,14 @@
 \end{axis}
 
 % ------------------------------------------------------------------------------
-% Painel (b): Taxa do erro lateral normalizada de_n = clip(|de_lat/dt|/120, 0, 1)
+% Painel (b): Taxa do erro lateral normalizada de_n = clip(|de_lat/dt|/80, 0, 1)
 % ------------------------------------------------------------------------------
 \begin{axis}[
   mrFuzzyAxis,
   name=axDE,
   at={(7.65cm, 5.2cm)},
   title={(b) Taxa de variação normalizada $\dot{e}_n$},
-  xlabel={$\dot{e}_n = \operatorname{clip}(\absval{\dot{e}_{\mathrm{lat},\mathrm{lpf}}}/120{,}0,\, 0,\, 1)$},
+  xlabel={$\dot{e}_n = \operatorname{clip}(\absval{\dot{e}_{\mathrm{lat},\mathrm{lpf}}}/80{,}0,\, 0,\, 1)$},
   ylabel={Pertinência $\mu(\dot{e}_n)$}
 ]
   % de_L = tri(de_n; 0,0; 0,0; 0,5)

@@ -27,7 +27,7 @@
     title style={font=\footnotesize, text=mrNavy, yshift=-2pt},
     xlabel={Distância sensor--parede $d$ (\si{\milli\metre})},
     ylabel={Contagem $\Praw$ (\si{\lsb})},
-    xmin=8, xmax=220,
+    xmin=6, xmax=220,
     ymin=0, ymax=278,
     grid=both,
     grid style={mrBorder!45, line width=0.3pt},
@@ -47,24 +47,24 @@
       {160000 * pow(x + 12.0, -1.90) + 5.0};
 
     % Curva real com saturação de 8 bits (255) em ambiente escuro (C_raw = 0)
-    \addplot[mrNavy, very thick, domain=8:220]
+    \addplot[mrNavy, very thick, domain=6:220]
       {min(255, 160000 * pow(x + 12.0, -1.90) + 5.0)};
     \addlegendentry{$\Craw = 0$ (escuro)}
 
     % Curva com iluminação ambiente intensa (C_raw = 5000 -> +10 contagens)
-    \addplot[mrAmber, thick, dashed, domain=8:220]
+    \addplot[mrAmber, thick, dashed, domain=6:220]
       {min(255, 160000 * pow(x + 12.0, -1.90) + 15.0)};
     \addlegendentry{$\Craw = \num{5000}$}
 
     % Patamar de saturação PDATA=255 (PGSAT)
-    \addplot[mrCrimson, densely dashdotted, thick, domain=8:220] {255};
+    \addplot[mrCrimson, densely dashdotted, thick, domain=6:220] {255};
     \addlegendentry{Limite \texttt{PGSAT} ($255$)}
 
-    % Marcação da distância lateral nominal (d = 38,5 mm -> P = 97,87)
-    \draw[mrTeal, densely dashed, thin] (axis cs:38.5, 0) -- (axis cs:38.5, 97.87);
-    \fill[mrTeal] (axis cs:38.5, 97.87) circle (1.6pt);
+    % Marcação da distância lateral nominal (d = 46,5 mm -> P = 75,23)
+    \draw[mrTeal, densely dashed, thin] (axis cs:46.5, 0) -- (axis cs:46.5, 75.23);
+    \fill[mrTeal] (axis cs:46.5, 75.23) circle (1.6pt);
     \node[anchor=south west, text=mrTeal, font=\tiny, inner sep=1pt]
-      at (axis cs:42, 102) {$d_{\mathrm{nom}}=\SI{38,5}{\milli\metre}$};
+      at (axis cs:50, 82) {$d_{\mathrm{nom}}=\SI{46,5}{\milli\metre}$};
   \end{axis}
 
   % ----------------------------------------------------------------------------
@@ -80,7 +80,7 @@
     title style={font=\footnotesize, text=mrNavy, yshift=-2pt},
     xlabel={Distância calibrada $d$ (\si{\milli\metre})},
     ylabel={Incerteza por \si{\lsb} (\si{\milli\metre\per\lsb})},
-    xmin=8, xmax=220,
+    xmin=6, xmax=220,
     ymin=0, ymax=30,
     grid=both,
     grid style={mrBorder!45, line width=0.3pt},
@@ -93,20 +93,20 @@
       inner sep=2pt
     },
     samples=120,
-    domain=8:220
+    domain=6:220
   ]
     % Curva analítica da sensibilidade (mm/LSB)
     \addplot[mrTeal, very thick]
       {pow(x + 12.0, 2.90) / (160000.0 * 1.90)};
     \addlegendentry{$(d + d_0)^{\beta+1}/(\alpha\beta)$}
 
-    % Faixa de alta resolução operacional (d <= 81 mm, |dd/dP| <= 1,68 mm/LSB)
-    \draw[mrSteel, densely dashed, thin] (axis cs:81, 0) -- (axis cs:81, 24);
+    % Faixa de alta resolução operacional (d <= 89 mm, |dd/dP| <= 2,14 mm/LSB)
+    \draw[mrSteel, densely dashed, thin] (axis cs:89, 0) -- (axis cs:89, 24);
     \node[anchor=south, text=mrSteel, font=\tiny, rotate=90, fill=white, inner sep=1pt]
-      at (axis cs:76, 12.0) {Limiar ($\SI{81}{\milli\metre}$)};
+      at (axis cs:83, 12.0) {Limiar ($\SI{89}{\milli\metre}$)};
 
     % Pontos notáveis verificados numericamente (posicionados fora de colisão)
-    \fill[mrNavy] (axis cs:38.5, 0.286) circle (1.5pt);
+    \fill[mrNavy] (axis cs:46.5, 0.438) circle (1.5pt);
     \fill[mrNavy] (axis cs:150, 8.41) circle (1.5pt);
     \fill[mrNavy] (axis cs:220, 23.83) circle (1.5pt);
     \node[anchor=north, text=mrNavy, font=\tiny, fill=white, inner sep=0.8pt]

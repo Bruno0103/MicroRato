@@ -79,25 +79,25 @@
   {\textbf{Fila FIFO}\\ \texttt{TRAJECTORY\_CMD}\\ {\tiny(\textit{motion\_segment\_t})}};
 
 \node[blocoCtrl, minimum width=3.35cm] (scurve) at (5.20, 10.80)
-  {\textbf{Gerador \textit{S-curve} ($s$)}\\ {\tiny $J_{\max}=\SI{35000}{\milli\metre\per\second\cubed}$}\\ {\tiny $v_{\mathrm{brk}}=\sqrt{v_{\mathrm{exit}}^2+2a_{\mathrm{dec}}d_{\mathrm{rem}}}$}};
+  {\textbf{Gerador \textit{S-curve} ($s$)}\\ {\tiny $J_{\max}=\SI{12000}{\milli\metre\per\second\cubed}$, cosseno \SI{90}{\milli\metre}}\\ {\tiny $v_{\mathrm{brk}}=\sqrt{v_{\mathrm{exit}}^2+2a_{\mathrm{dec}}d_{\mathrm{rem}}}$}};
 
 \node[blocoSeg, minimum width=3.05cm] (travaIR) at (9.15, 10.80)
-  {\textbf{Trava Frontal IR}\\ {\tiny $d_F \le \SI{16,0}{\milli\metre} \Rightarrow v=0$}\\ {\tiny Meta $\hat{d}_F \to \SI{30,5}{\milli\metre}$}};
+  {\textbf{Trava Frontal IR}\\ {\tiny $d_F \le \SI{8,5}{\milli\metre} \Rightarrow v=0$}\\ {\tiny Meta $\hat{d}_F \to \SI{31,45}{\milli\metre}$}};
 
 \node[blocoCtrl, minimum width=2.85cm] (clotoide) at (12.95, 10.80)
-  {\textbf{Geometria Clotoide}\\ {\tiny $\curvatura(s),\,\theta_{\mathrm{ref}}(s),\,e_{\mathrm{ct}}(s)$}\\ {\tiny $\omega_{\mathrm{ff}} = v_{\mathrm{ref}}\curvatura(s)$}};
+  {\textbf{Ortogonal / Pivô \SI{90}{\deg}}\\ {\tiny $\theta_{\mathrm{ref}}(s),\, e_{\mathrm{ct}}(s)$ ($\curvatura = 0$)}\\ {\tiny \textit{S-curve} $J_\omega=\SI{85}{\radian\per\second\cubed}$}};
 
 % ------------------------------------------------------------------------------
 % 2. Camada Intermediária (y = 7,45): Malha Externa (Paredes + Stanley) e Fuzzy
 % ------------------------------------------------------------------------------
 \node[blocoCtrl, minimum width=3.45cm, minimum height=1.22cm] (paredes) at (2.40, 7.45)
-  {\textbf{Alinhamento e Stanley}\\ {\tiny 2 paredes: $\frac{1}{2}(d_R - d_L)$}\\ {\tiny 1 parede: $\pm(\frac{1}{2}\freeGap - d_{L/R})$}\\ {\tiny 0 paredes: $\theta_{\mathrm{ct}}$ (Stanley)}};
+  {\textbf{Paredes ($\pm\SI{5}{\milli\metre}$) e Stanley}\\ {\tiny 2 paredes: $\frac{1}{2}(d_R - d_L)$ ($\neg\mathrm{turn\_gating}$)}\\ {\tiny 1 parede: $\pm(\frac{1}{2}\freeGap - d_{L/R})$}\\ {\tiny 0 paredes: $\theta_{\mathrm{ct}}$ (Stanley)}};
 
 \node[blocoML, minimum width=3.15cm, minimum height=1.22cm] (fuzzy) at (7.00, 7.45)
-  {\textbf{Fuzzy-PID (9 Regras)}\\ {\tiny Entradas: $(e_n,\dot{e}_n,v_n,\kappa_n)$}\\ {\tiny Sugeno $\to (\gammaP, \gammaI, \gammaD)$}};
+  {\textbf{Fuzzy-PID (9 Regras)}\\ {\tiny Entradas: $(e_n,\dot{e}_n,v_n,\kappa_n=0)$}\\ {\tiny Sugeno $\to (\gammaP, \gammaI, \gammaD)$}};
 
 \node[blocoCtrl, minimum width=3.75cm, minimum height=1.22cm] (extPD) at (12.20, 7.45)
-  {\textbf{Malha Externa Angular}\\ {\tiny $\omega_{\mathrm{ref}} = \omega_{\mathrm{ff}} + K_{p,\theta}\gammaP e_\theta$}\\ {\tiny $-\,K_{d,\theta}\gammaD(\omega-\omega_{\mathrm{ff}})+\omega_{\mathrm{wall}}$}};
+  {\textbf{Malha Externa Angular}\\ {\tiny $\omega_{\mathrm{ref}} = K_{p,\theta}\gammaP\eta_{P} e_\theta$}\\ {\tiny $-\,K_{d,\theta}\gammaD\eta_{D}\,\omega_{\mathrm{ctrl}}+\omega_{\mathrm{wall}}$}};
 
 % ------------------------------------------------------------------------------
 % 3. Camada Central (y = 2,85..4,50): Malha Interna PID Cascata + RLS + DRV8833
@@ -109,31 +109,31 @@
   {\textbf{PID Linear ($v$) @ \SI{1}{\kilo\hertz}}\\ {\tiny Deriv. medição LPF \SI{40}{\hertz}}\\ {\tiny Back-calc. $K_b=\num{12,0}$}};
 
 \node[blocoCtrl, minimum width=3.15cm, minimum height=1.05cm] (pidW) at (3.35, 2.85)
-  {\textbf{PID Angular ($\omega$) @ \SI{1}{\kilo\hertz}}\\ {\tiny Deriv. medição LPF \SI{40}{\hertz}}\\ {\tiny Back-calc. $K_b=\num{12,0}$}};
+  {\textbf{PID Angular ($\omega$) @ \SI{1}{\kilo\hertz}}\\ {\tiny Escala pivô ($\num{0,72}/\num{0,45}/\num{1,15}$)}\\ {\tiny LPF \SI{40}{\hertz}, Back-calc.\ $K_b=\num{12,0}$}};
 
 \node[blocoML, minimum width=2.70cm, minimum height=1.05cm] (rlsFF) at (7.75, 4.50)
-  {\textbf{Feedforward RLS $3\times 3$}\\ {\tiny $u_{\mathrm{ff},m}=\phiRLS_m\transp\thetaRLS_m$}\\ {\tiny Motores $m\in\{\mathrm{L},\mathrm{R}\}$}};
+  {\textbf{Feedforward RLS $3\times 3$}\\ {\tiny $u_{\mathrm{ff},m}=\clip{\phiRLS_m\transp\thetaRLS_m}{-\num{0,92}}{\num{0,92}}$}\\ {\tiny Motores $m\in\{\mathrm{L},\mathrm{R}\}$}};
 
 \node[blocoCtrl, minimum width=2.70cm, minimum height=1.05cm] (mixSat) at (7.75, 2.85)
-  {\textbf{Mixagem e Saturação}\\ {\tiny Prioridade de guinada}\\ {\tiny $u_{L,\mathrm{sat}}, u_{R,\mathrm{sat}} \in [-1, 1]$}};
+  {\textbf{Mixagem e Proteção}\\ {\tiny $u_{\mathrm{sat}}\in[\pm\num{0,95}]$, EMF $\le\SI{1,45}{\ampere}$}\\ {\tiny Prioridade de guinada}};
 
 \node[blocoHW, minimum width=2.25cm, minimum height=1.10cm] (drv) at (10.90, 3.65)
   {\textbf{DRV8833 MCPWM}\\ {\tiny \SI{25}{\kilo\hertz} (\num{800} ticks)}\\ {\tiny Modo \textit{Slow Decay}}};
 
 \node[blocoHW, minimum width=2.10cm, minimum height=1.10cm] (planta) at (13.95, 3.65)
-  {\textbf{Planta Física}\\ {\tiny N20 ($50{:}1$) + Rodas}\\ {\tiny Dinâmica $\SEtwo$}};
+  {\textbf{Planta Física}\\ {\tiny N20 ($100{:}1$, \SI{150}{RPM})}\\ {\tiny Bateria Li-Ion 2S}};
 
 % ------------------------------------------------------------------------------
 % 4. Camada Inferior (y = 0,00): Aprendizado Online, EKF 6-DOF e Sensores
 % ------------------------------------------------------------------------------
 \node[blocoML, minimum width=4.35cm, minimum height=1.08cm] (ml100) at (2.15, 0.00)
-  {\textbf{Aprendizado Online @ \SI{100}{\hertz}}\\ {\tiny RLS $3\times 3$ ($\lambdaForget=\num{0,995}$), $\muFloor \in [\num{0,35};\,\num{1,15}]$}\\ {\tiny Escala IR lenta ($\eta=\num{0,002}$)}};
+  {\textbf{Aprendizado Online @ \SI{100}{\hertz}}\\ {\tiny RLS $3\times 3$ ($\lambdaForget=\num{0,995}$), $\muFloor \in [\num{0,35};\,\num{1,15}]$}\\ {\tiny IR ($\eta=\num{0,002}$) + Biquad $\SI{70}{\hertz}\to\SI{18}{\hertz}$}};
 
 \node[blocoBase, minimum width=3.80cm, minimum height=1.08cm] (ekf) at (8.20, 0.00)
-  {\textbf{EKF 6-DOF + Domínio Espacial}\\ {\tiny $\hat{\stateEKF}=[x,y,\theta,v,\omega,\biasWz]\transp$}\\ {\tiny $\dPerp{L},\,\dPerp{R},\,a_{\mathrm{lat}},\,\mathrm{slip}$}};
+  {\textbf{EKF 6-DOF + Domínio Espacial}\\ {\tiny $\hat{\stateEKF}=[x,y,\theta,v,\omega,\biasWz]\transp$ (\texttt{bias\_freeze})}\\ {\tiny $\dPerp{L},\,\dPerp{R},\,\mathrm{slip}$ ($>\SI{95}{\milli\metre\per\second}$)}};
 
 \node[blocoHW, minimum width=3.15cm, minimum height=1.08cm] (sensores) at (13.15, 0.00)
-  {\textbf{Sensores Embarcados}\\ {\tiny PCNT (\num{1400} CPR), LSM6DS3}\\ {\tiny $3\times$ APDS-9960 (IR)}};
+  {\textbf{Sensores Embarcados}\\ {\tiny PCNT (\num{2800} CPR), LSM6DS3}\\ {\tiny $3\times$ APDS-9960 (IR)}};
 
 % ------------------------------------------------------------------------------
 % 5. Caixas de Envoltória por Domínio com Títulos Desimpedidos

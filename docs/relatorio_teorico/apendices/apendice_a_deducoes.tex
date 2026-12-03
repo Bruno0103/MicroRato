@@ -303,7 +303,7 @@ dos elementos diagonais de $\covRLS$ (\textit{covariance windup}). Por esse
 motivo, a rotina \texttt{prv\_rls\_step} impõe três salvaguardas consistentes
 com o \teoref{rls-recursivo}: (a) bloqueio de atualização quando
 $\absval{v_k} \le \SI{30,0}{\milli\metre\per\second}$,
-$\absval{u_k} \notin (\num{0,03},\, \num{0,95})$ ou durante escorregamento;
+$\absval{u_k} \notin (\num{0,03},\, \num{0,92})$ ou durante escorregamento;
 (b) projeção dos parâmetros nos intervalos físicos seguros em caixa fechada; e
 (c) simetrização estrita do triângulo superior para o inferior acompanhada de
 saturação diagonal nos limites $[p_{\min,i},\, p_{\max,i}]$.
@@ -313,14 +313,16 @@ saturação diagonal nos limites $[p_{\min,i},\, p_{\max,i}]$.
 \label{sec:apend_savitzky_golay}
 % ==============================================================================
 
-A estimação da aceleração angular de guinada $\alphaz = \dot{\omega}_z$ é
+A estimação da aceleração angular 3D $\vet{\alpha} = \dot{\vet{\omega}}$ é
 empregada em dois pontos centrais do \texttt{mm\_kinematics}: na translação de
-corpo rígido das acelerações da IMU para o centro do eixo das rodas em
-\texttt{state\_estimator.c} e na identificação do braço de alavanca
-$\vetrIMU = [r_x,\, r_y,\, 0]\transp$ na Fase~3 de \texttt{imu\_auto\_calib.c}.
-Em lugar de utilizar diferenças finitas simples, que amplificam o ruído de alta
-frequência do giroscópio \texttt{LSM6DS3} ($\SI{400}{\hertz}$), o firmware
-aplica o filtro derivador polinomial de Savitzky--Golay de \num{5} pontos.
+corpo rígido das acelerações da IMU nos três eixos espaciais em
+\texttt{state\_estimator.c} e na identificação do braço de alavanca tridimensional
+arbitrário $\vetrIMU = [r_x,\, r_y,\, r_z]\transp$ na Fase~3 de
+\texttt{imu\_auto\_calib.c}. Em lugar de utilizar diferenças finitas simples, que
+amplificam o ruído de alta frequência do giroscópio \texttt{LSM6DS3}
+($\SI{400}{\hertz}$), o firmware aplica o filtro derivador polinomial de
+Savitzky--Golay de \num{5} pontos independentemente sobre os três eixos
+(\texttt{ax = 0, 1, 2}).
 
 \subsection{Formulações Polinomial e Matricial por Mínimos Quadrados}
 
@@ -689,3 +691,112 @@ sintetizado no \algref{ekf-joseph-escalar}.
   \item Para $i = 0,\dots,5$ e $j = i,\dots,5$: computar $P_{ij}^{+} \gets k_i R k_j + \sum_{c=0}^{5} M_{ic} A_{jc}$, impor $P_{ii}^{+} \gets \max(P_{ii}^{+},\, 10^{-7})$ e espelhar $P_{ji}^{+} \gets P_{ij}^{+}$.
 \end{enumerate}
 \end{algoritmo}
+
+% ==============================================================================
+\section{Autodecomposição de Jacobi \texorpdfstring{$3\times 3$}{3x3} e Sistema Normal do Braço 3D}
+\label{sec:apend_jacobi_ols}
+% ==============================================================================
+
+Quando a placa da IMU é instalada em posição e orientação arbitrárias sobre o
+chassi, a descoberta autônoma da matriz $\RimuToBody \in \SOthree$ e da posição
+tridimensional $\vetrIMU = [r_x,\, r_y,\, r_z]\transp$ prescinde integralmente de
+coordenadas prévias de CAD por meio de dois problemas algébricos encadeados
+implementados em \texttt{imu\_math.c}.
+
+\subsection{Diagonalização Cíclica de Jacobi da Matriz de Espalhamento Angular}
+
+Durante as manobras de rotação pura da Fase~2, acumula-se a matriz de
+espalhamento simétrica e semidefinida positiva das leituras do giroscópio
+centradas no viés estático ($\tilde{\vet{\omega}}_i = \vet{\omega}_{\mathrm{IMU},i}
+- \hat{\vet{b}}_g$):
+\begin{equation}
+  \label{eq:apend_scatter_jacobi}
+  \mat{S}_\omega = \sum_{i=1}^{M} \tilde{\vet{\omega}}_i \tilde{\vet{\omega}}_i\transp \in \R^{3\times 3},
+  \qquad
+  \mat{S}_\omega = \mat{S}_\omega\transp \succeq \zeros.
+\end{equation}
+Para extrair o eixo unitário dominante $\hat{\vet{z}}_{\mathrm{IMU}}$ que
+maximiza a variância rotacional $\vet{v}\transp \mat{S}_\omega \vet{v}$ sujeito a
+$\norma{\vet{v}}_2 = 1$ (equivalente à primeira componente principal / PCA das
+velocidades angulares 3D), aplica-se o método iterativo de Jacobi por
+semelhança ortogonal \cite{golub_2013}. Em cada varredura, para cada par fora
+da diagonal $(p, q)$ com $\absval{A_{pq}} > 10^{-11}$, determina-se o ângulo de
+rotação de Givens $\phi$:
+\begin{equation}
+  \label{eq:apend_jacobi_givens}
+  \tau = \frac{A_{qq} - A_{pp}}{2\,A_{pq}},
+  \qquad
+  t = \frac{\sign{\tau}}{\absval{\tau} + \sqrt{1 + \tau^2}},
+  \qquad
+  c = \frac{1}{\sqrt{1 + t^2}},
+  \qquad
+  s = t\,c,
+\end{equation}
+atualizando $\mat{A} \gets \mat{J}\transp \mat{A} \mat{J}$ e acumulando os
+autovetores ortonormais $\mat{V} \gets \mat{V} \mat{J}$. Após convergência
+quadrática (inferior a \num{15} varreduras em dimensão $3\times 3$), seleciona-se
+a coluna $\vet{v}_{\max}$ correspondente ao maior autovalor
+$\lambda_{\max}(\mat{S}_\omega)$ e fixa-se seu sinal pela correlação positiva
+com o giro horário/anti-horário conhecido ($\vet{v}_{\max}\transp \bar{\vet{\omega}}_{+90^\circ} > 0$).
+
+\subsection{Sistema Normal Acoplado \texorpdfstring{$3\times 3$}{3x3} para o Braço de Alavanca Completo}
+
+Conhecida $\RimuToBody \in \SOthree$, exprimem-se todas as medições rotacionais no
+referencial do corpo ($\vet{\omega}_b$, $\vet{\alpha}_b$ e
+$\vet{a}_{\mathrm{rot},i} = \vet{a}_{b,i} + \hat{\vet{g}}_b$). A componente
+cinemática puramente rotacional $\vet{a}_{\mathrm{rot}} = \vet{\alpha}_b \times \vetrIMU
++ \vet{\omega}_b \times (\vet{\omega}_b \times \vetrIMU)$ é linear em
+$\vetrIMU \in \R^3$, podendo ser escrita na forma matricial com o operador
+antissimétrico $\mat{K}(\vet{u}) \triangleq [\vet{u}]_\times$:
+\begin{equation}
+  \label{eq:apend_ols3d_bloco}
+  \mat{M}_i\,\vetrIMU = \vet{a}_{\mathrm{rot},i},
+  \qquad
+  \mat{M}_i = \bigl[\vet{\alpha}_{b,i}\bigr]_\times + \bigl[\vet{\omega}_{b,i}\bigr]_\times^2 \in \R^{3\times 3}.
+\end{equation}
+Empilhando as $N_s$ amostras válidas de rotação pura na matriz em bloco
+$\mat{A} \in \R^{3 N_s \times 3}$ e no vetor $\vet{b} \in \R^{3 N_s}$, o
+estimador de mínimos quadrados regularizados de Tikhonov resolve o sistema normal
+simétrico acoplado $3\times 3$:
+\begin{equation}
+  \label{eq:apend_ols3d_normal}
+  \left(\mat{A}\transp \mat{A} + \lambda_{\mathrm{reg}}\identidade{3}\right)\hat{\vet{r}}_{\mathrm{IMU}}
+  = \mat{A}\transp \vet{b},
+  \qquad
+  \mat{A}\transp \mat{A} = \sum_{i=1}^{N_s} \mat{M}_i\transp \mat{M}_i,
+\end{equation}
+por eliminação Gaussiana com pivoteamento parcial. Na Fase~3B combinam-se
+contribuições de acelerações angulares em múltiplos eixos (guinada combinada com
+excitação residual de arfagem/rolagem nos apoios), tornando $\mat{A}\transp\mat{A}$
+de posto completo e permitindo estimar também a cota vertical $r_z$ sem
+nenhum *prior* geométrico fixo.
+
+% ==============================================================================
+\section{Regressão IRLS Huber--Cauchy com Levenberg--Marquardt para Sensores IR}
+\label{sec:apend_irls_lm}
+% ==============================================================================
+
+Os pares experimentais $(d_i,\, P_{\mathrm{corr},i})_{i=1}^{N}$ coletados pela
+varredura óptica da Fase~4 estão sujeitos a *outliers* não gaussianos decorrentes
+de juntas entre paredes ou variações locais de brilho especular. Para identificar
+os parâmetros $\vet{\psi} = [\alpha,\, \beta,\, c_{\mathrm{off}}]\transp$ da lei
+radiométrica $\hat{P}(d; \vet{\psi}) = \alpha / (d + d_0)^{\beta} + c_{\mathrm{off}}$
+sem desvios catastróficos, \texttt{imu\_math\_fit\_ir\_curve\_lm} executa
+Mínimos Quadrados Iterativamente Reponderados (\textit{IRLS}) \cite{huber_2009}
+acoplados ao passo amortecido de Levenberg--Marquardt:
+\begin{equation}
+  \label{eq:apend_irls_pesos}
+  \hat{\sigma}_{\mathrm{MAD}} = \num{1,4826}\,\operatorname{med}_{i}\absval{e_i - \operatorname{med}_j(e_j)},
+  \qquad
+  w_i = \frac{w_{\mathrm{Huber}}(e_i;\, \num{1,345}\,\hat{\sigma}_{\mathrm{MAD}})}{1 + \bigl(e_i / (\num{2,4}\,\hat{\sigma}_{\mathrm{MAD}})\bigr)^2},
+\end{equation}
+onde $e_i = P_{\mathrm{corr},i} - \hat{P}(d_i;\,\vet{\psi})$. A atualização dos
+parâmetros resolve a cada iteração $3\times 3$:
+\begin{equation}
+  \label{eq:apend_lm_step}
+  \left(\mat{J}\transp \mat{W} \mat{J} + \mu_{\mathrm{LM}}\operatorname{diag}(\mat{J}\transp \mat{W} \mat{J})\right)\Delta\vet{\psi}
+  = \mat{J}\transp \mat{W}\,\vet{e},
+\end{equation}
+ajustando dinamicamente $\mu_{\mathrm{LM}}$ conforme aceitação ou rejeição da
+função de custo robusta ponderada, com convergência comprovada em suíte C17
+com erro quadrático médio de $\SI{1,23}{\milli\metre}$.

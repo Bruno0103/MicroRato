@@ -8,33 +8,36 @@
 %             Kalman Estendido de 6 estados a 1000 Hz (state_estimator.c) com
 %             integração RK2, Jacobiana F completa, matriz Q(dt), atualização
 %             escalar na forma de Joseph (referenciando Apêndice A), detecção de
-%             slip (25x R_enc), análise de observabilidade local de b_{wz}, e
-%             domínio espacial (ds = 2,0 mm, 128 bins) com derivada espacial,
-%             reset longitudinal, estimação de psi e Teorema Trabalho-Energia.
+%             slip (95 mm/s -> 25x R_enc), preservação de referência (bias_freeze),
+%             turn_gating (60 ms), fusão CELL_TRUTH (±5 mm) e degradação graciosa.
 % ==============================================================================
 
 \chapter{Fusão Sensorial via Filtro de Kalman Estendido e Análise no Domínio Espacial}
 \label{cap:ekf_espacial}
 
 Em corridas competitivas dentro do labirinto do X~TUR, o robô \textit{MicroRato}
-combina acelerações longitudinais de até \SI{4500}{\milli\metre\per\second\squared}
-e curvas contínuas em alta velocidade sob piso de atrito variável
-\cite{xtur_ufu_2026}, conforme os limites definidos em \texttt{robot\_params.h}. Nessas condições dinâmicas, nenhuma modalidade
-sensorial isolada sustenta precisão submilimétrica: a odometria das rodas sofre
-escorregamento transiente e erro de integração em curvas, o giroscópio MEMS
-apresenta deriva térmica de \textit{bias} e os sensores infravermelhos fornecem
-medições descontínuas condicionadas à presença de paredes e à orientação do
-chassi.
+executa acelerações longitudinais de até \SI{1500}{\milli\metre\per\second\squared}
+e pivôs estritos de \SI{90}{\deg} sobre o próprio eixo sob piso de atrito
+variável e possíveis vibrações mecânicas \cite{xtur_ufu_2026}, conforme os
+limites definidos em \texttt{robot\_params.h}. Nessas condições dinâmicas, nenhuma
+modalidade sensorial isolada sustenta precisão submilimétrica: a odometria das
+rodas sofre escorregamento transiente e erro em derrapagens, o giroscópio MEMS
+apresenta deriva térmica de \textit{bias} e contaminação por tremores em alta
+frequência, e os sensores infravermelhos fornecem medições descontínuas
+condicionadas à presença de paredes e à estabilidade do chassi fora de curvas.
 
 O componente \texttt{mm\_kinematics} (\texttt{state\_estimator.c}) resolve esse
 acoplamento na tarefa determinística \texttt{task\_state\_estimator} (Core~1,
-prioridade~\num{9}, período de \SI{1}{\milli\second}) integrando duas camadas
-complementares: um Filtro de Kalman Estendido (EKF) de seis estados a
-\SI{1000}{\hertz} com atualização escalar na forma estabilizada de Joseph
-\cite{kalman_1960,barshalom_2001,thrun_2005} e um processador geométrico no
-domínio do comprimento de arco com incremento fixo $\dsStep = \SI{2,0}{\milli\metre}$.
-Este capítulo formaliza todas as equações cinemáticas, probabilísticas e
-energéticas desse pipeline.
+prioridade~\num{9}, período de \SI{1}{\milli\second}) integrando quatro mecanismos
+cooperativos: um Filtro de Kalman Estendido (EKF) de seis estados a
+\SI{1000}{\hertz} com integração RK2 e forma estabilizada de Joseph
+\cite{kalman_1960,barshalom_2001,thrun_2005}; o bloco de proteção anti-tremor
+com congelamento de referência (\texttt{ml\_heading\_vib\_step}); o processador
+geométrico no domínio espacial com passo $\dsStep = \SI{2,0}{\milli\metre}$; e a
+fusão multi-modal com a verdade estrutural da pista (\texttt{TOPIC\_CELL\_TRUTH}),
+suportada por monitoramento contínuo \texttt{SENSOR\_HEALTH\_*} que garante
+degradação graciosa completa até a chegada mesmo na ausência de paredes ou de
+subsistemas sensoriais.
 
 % ==============================================================================
 \section{Cinemática Diferencial Não Holonômica e Compensação Geométrica IR}
@@ -43,7 +46,7 @@ energéticas desse pipeline.
 
 Modela-se o chassi do \textit{MicroRato} como um veículo planar de tração
 diferencial dotado de duas rodas coaxiais independentes espaçadas pela bitola
-calibrada $b_{\mathrm{bitola}}$ (nominal \SI{88,0}{\milli\metre}) e apoios
+calibrada $b_{\mathrm{bitola}}$ (nominal \SI{111,2}{\milli\metre}) e apoios
 deslizantes passivos \cite{siegwart_2011}. A postura planar no referencial
 global do labirinto ($+X$ Leste, $+Y$ Norte) é representada pelo vetor de
 configuração $\vet{q} = [x,\, y,\, \theta]\transp \in \SEtwo$, no qual $(x,y)$
@@ -91,9 +94,10 @@ instantânea seja restrita a zero.
 
 O chassi possui três sensores ópticos \texttt{APDS-9960} \cite{broadcom_apds9960_2015}
 posicionados excentricamente em relação à origem $O$ do eixo das rodas: o sensor
-frontal em $(\Lfront,\, 0)$ com $\Lfront = \SI{52,0}{\milli\metre}$, o sensor
+frontal em $(\Lfront,\, 0)$ com $\Lfront = \SI{68,0}{\milli\metre}$, o sensor
 lateral esquerdo em $(\Lside,\, +\Wside)$ e o direito em $(\Lside,\, -\Wside)$,
-com $\Lside = \SI{34,0}{\milli\metre}$ e $\Wside = \SI{44,0}{\milli\metre}$. O
+com $\Lside = \SI{50,1}{\milli\metre}$, $\Wside = \SI{36,0}{\milli\metre}$ e
+altura do plano óptico $z_{\mathrm{IR}} = \SI{25,3}{\milli\metre}$. O
 deslocamento frontal $\Lside$ das unidades laterais antecipa a detecção de
 aberturas e postes de junção antes que o eixo motriz alcance a fronteira da
 célula; contudo, qualquer erro angular $\psi$ em relação ao eixo do corredor
@@ -113,7 +117,7 @@ geometria exata de projeção dos três feixes no interior de uma célula.
 
 \begin{figure}[htbp]
   \centering
-  \caption{Geometria dos três sensores infravermelhos \texttt{APDS-9960} ($\Lfront = \SI{52}{\milli\metre}$, $\Lside = \SI{34}{\milli\metre}$, $\Wside = \SI{44}{\milli\metre}$) sob desalinhamento angular $\psi$ em corredor de vão livre $\freeGap = \SI{165}{\milli\metre}$.}
+  \caption{Geometria dos três sensores infravermelhos \texttt{APDS-9960} ($\Lfront = \SI{68,0}{\milli\metre}$, $\Lside = \SI{50,1}{\milli\metre}$, $\Wside = \SI{36,0}{\milli\metre}$) sob desalinhamento angular $\psi$ em corredor de vão livre $\freeGap = \SI{165}{\milli\metre}$.}
   \label{fig:geometria_sensores_ir}
   \resizebox{0.96\linewidth}{!}{\input{figuras/fig_geometria_sensores_ir}}
   \fonte{Elaboração própria (2026), com base em \texttt{robot\_params.h} e \texttt{state\_estimator.c}.}
@@ -161,13 +165,23 @@ Avaliam-se agora os pontos de impacto dos três feixes ópticos:
 
 A presença booleana de paredes é testada sobre as distâncias compensadas pelos
 limiares $\dPerp{F} < \SI{145,0}{\milli\metre}$ e $\dPerp{L,R} < \SI{125,0}{\milli\metre}$.
-Quando $\absval{\psi} < \SI{0,30}{\radian}$ ($\approx \SI{17,2}{\deg}$) e
-$\absval{\omega} < \SI{1,2}{\radian\per\second}$, o desvio lateral $e_{\mathrm{lat}}$
-em relação à linha central da célula $(c_x, c_y)$ (onde $c_{x,y} = (\mathrm{cell}_{x,y} + \num{0,5})\cellStep$)
-computa-se com variância diferenciada por configuração:
+Sempre que \texttt{turn\_gating\_active} estiver falso e $\absval{\psi} < \SI{0,22}{\radian}$ ($\approx \SI{12,6}{\deg}$),
+computa-se o desvio lateral $e_{\mathrm{lat}}$ usando o centro real e o vão livre
+calibrado fornecidos pelo tópico \texttt{TOPIC\_CELL\_TRUTH} ($c_{x,y}^{\mathrm{real}}$,
+$\freeGap^{\mathrm{real}}$ quando válidos, ou nominais $\freeGap = \SI{165,0}{\milli\metre}$)
+sob tolerância construtiva de $\pm\SI{5,0}{\milli\metre}$:
 \begin{itemize}
-  \item \textbf{Duas paredes laterais:} desde que o vão observado $\dPerp{L} + \dPerp{R}$ pertença ao corredor de tolerância $[\freeGap - \SI{35}{\milli\metre},\, \freeGap + \SI{35}{\milli\metre}] = [130,\, 200]\,\si{\milli\metre}$, utiliza-se a diferença simétrica $e_{\mathrm{lat}} = \frac{1}{2}(\dPerp{R} - \dPerp{L})$ com variância $R_{\mathrm{wall},2} = 5{,}0^2 = \SI{25,0}{\milli\metre\squared}$ (imune a variações construtivas na largura do corredor);
-  \item \textbf{Uma parede lateral:} usa-se a referência nominal $g_{1/2} = \frac{1}{2}\freeGap = \SI{82,5}{\milli\metre}$ com $e_{\mathrm{lat}} = g_{1/2} - \dPerp{L}$ (parede esquerda) ou $e_{\mathrm{lat}} = \dPerp{R} - g_{1/2}$ (parede direita), sob variância $R_{\mathrm{wall},1} = 11{,}0^2 = \SI{121,0}{\milli\metre\squared}$ e \textit{gate} $\absval{e_{\mathrm{lat}}} < \SI{35,0}{\milli\metre}$.
+  \item \textbf{Duas paredes laterais:} desde que o vão observado $\dPerp{L} + \dPerp{R}$
+    pertença ao intervalo válido com margem de $\pm\SI{5,0}{\milli\metre}$ mais banda
+    de medição ($[\freeGap^{\mathrm{real}} - \SI{24,0}{\milli\metre},\, \freeGap^{\mathrm{real}} + \SI{24,0}{\milli\metre}]$,
+    i.e., $\approx [141,\, 189]\,\si{\milli\metre}$ nominal), utiliza-se a diferença
+    simétrica $e_{\mathrm{lat}} = \frac{1}{2}(\dPerp{R} - \dPerp{L})$ com variância
+    $R_{\mathrm{wall},2} = 4{,}5^2 = \SI{20,25}{\milli\metre\squared}$;
+  \item \textbf{Uma parede lateral:} usa-se a referência local $\frac{1}{2}\freeGap^{\mathrm{real}}$
+    (típico $\SI{82,5}{\milli\metre}$) com $e_{\mathrm{lat}} = \frac{1}{2}\freeGap^{\mathrm{real}} - \dPerp{L}$
+    (ou $\dPerp{R} - \frac{1}{2}\freeGap^{\mathrm{real}}$), sob variância
+    $R_{\mathrm{wall},1} = 10{,}0^2 = \SI{100,0}{\milli\metre\squared}$ e \textit{gate}
+    estrito de inovação $\absval{\innov} < \Delta_{\mathrm{tol}} + \SI{12,0}{\milli\metre} = \SI{17,0}{\milli\metre}$.
 \end{itemize}
 De acordo com o sinal de $e_{\mathrm{lat}}$ (positivo quando deslocado para o
 lado esquerdo $+\hat{\vet{y}}_b$), a medição absoluta de coordenada transversal
@@ -203,7 +217,11 @@ inicial diagonal $\covEKF_0 = \diag{25{,}0;\ 25{,}0;\ 0{,}02;\ 100{,}0;\ 0{,}25;
 Em cada ciclo de $\Delta t \approx \SI{0,001}{\second}$ (\SI{1000}{\hertz}), a
 entrada cinemática de aceleração longitudinal reduzida ao centro do eixo é
 convertida para \si{\milli\metre\per\second\squared} via $u_a = 1000\,a_{\mathrm{cm},x}$
-com \eqref{eq:cap3_acm_planar}. Em vez da integração de Euler explícita de
+pela equação completa de transporte 3D com $\vetrIMU = [r_x,\, r_y,\, r_z]\transp$ e
+derivador vetorial Savitzky--Golay de 5 pontos sobre os três eixos
+($\vet{\alpha}_{\mathrm{b}} = [\alpha_x,\, \alpha_y,\, \alpha_z]\transp$); sob
+estados estacionários comprovados (ou ausência de encoders com comandos nulos),
+aplica-se $u_a = 0$ e atualização ZUPT ($v=0$, $\omega=0$) sem deriva. Em vez da integração de Euler explícita de
 primeira ordem — que acumula erro sistemático de curvatura em giros rápidos —, a
 rotina \texttt{prv\_ekf\_predict\_rk2} emprega o método de Runge--Kutta de
 segunda ordem (ponto médio) avaliado em $\theta_{\mathrm{mid}}$ e $v_{\mathrm{mid}}$:
@@ -283,8 +301,8 @@ em $10^{-6}\,\si{\radian\squared\per\second\cubed}$), enquanto os termos em
 $\Delta t^2$ refletem a incerteza sobre variações impulsivas de aceleração linear
 ($\sigma_a = \sqrt{\num{2,5e5}} = \SI{500}{\milli\metre\per\second\squared}$) e
 de aceleração angular ($\sigma_\alpha = \sqrt{8000} \approx \SI{89,4}{\radian\per\second\squared}$,
-alinhado ao limite físico de corrida \texttt{FAST\_ALPHA\_MAX\_RAD\_S2} igual a
-\SI{90,0}{\radian\per\second\squared} em \texttt{robot\_params.h}) \cite{grewal_2014}.
+dimensionado com folga sobre o teto de corrida rápida \texttt{FAST\_ALPHA\_MAX\_RAD\_S2} igual a
+\SI{28,0}{\radian\per\second\squared} em \texttt{robot\_params.h}) \cite{grewal_2014}. Adicionalmente, sob vibração mecânica de alta frequência, a matriz de processo escalona $\procQ_{vv}$ e $\procQ_{aa}$ pelo multiplicador adaptativo $r_{\mathrm{accel\_scale}} \in [1, 29]$ fornecido por \texttt{ml\_heading\_vib\_step}.
 
 \subsection{Atualização Sequencial Escalar na Forma de Joseph e Rejeição de Escorregamento}
 \label{subsec:cap4_ekf_joseph_slip}
@@ -316,17 +334,17 @@ sistematizada no \algref{ekf-joseph-escalar} do \apendref{deducoes}. A
   \caption{Canais de observação escalares da atualização de Joseph no EKF de 6 estados (\texttt{state\_estimator.c}).}
   \label{tab:ekf_canais}
   \footnotesize
-  \setlength{\tabcolsep}{4pt}
-  \begin{tabularx}{\textwidth}{@{}llllX@{}}
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.15cm}l>{\raggedright\arraybackslash}p{2.35cm}>{\raggedright\arraybackslash}p{2.75cm}>{\raggedright\arraybackslash}X@{}}
     \toprule
     \textbf{Canal Sensorial} & \textbf{Taxa} & \textbf{Vetor $\vet{h}\transp$} & \textbf{Variância $R$} & \textbf{Inovação $\innov$ e Critério de Admissão} \\
     \midrule
-    Giroscópio $Z$ & \SI{400}{\hertz} & $[0,0,0,0,1,1]$ & $(0{,}008)^2\,\si{\radian\squared\per\second\squared}$ & $\omega_{b,z} - (\hat{\omega} + \hat{b}_{\omega_z})$; amostra IMU nova \\
-    Encoders ($v$) & \SI{1000}{\hertz} & $[0,0,0,1,0,0]$ & $m_{\mathrm{slip}}(18{,}0)^2\,\si{\milli\metre\squared\per\second\squared}$ & $v_{\mathrm{enc}} - \hat{v}$; $m_{\mathrm{slip}}=25$ se $\absval{\innov}>\SI{180}{\milli\metre\per\second}$ \\
-    Encoders ($\omega$) & \SI{1000}{\hertz} & $[0,0,0,0,1,0]$ & $m_{\mathrm{slip}}(0{,}10)^2\,\si{\radian\squared\per\second\squared}$ & $\omega_{\mathrm{enc}} - \hat{\omega}$; compartilha $m_{\mathrm{slip}}$ de $v$ \\
-    Paredes laterais & \SI{1000}{\hertz} & $\vet{e}_1\transp$ ou $\vet{e}_2\transp$ & $25{,}0$ / $121{,}0\,\si{\milli\metre\squared}$ & $z_{\mathrm{coord}} - \hat{x}_{i}$; $\absval{\psi}<0{,}30$, $\absval{\innov}<\SI{35}{\milli\metre}$ \\
-    Inclinação espacial & $\dsStep=\SI{2}{\milli\metre}$ & $[0,0,1,0,0,0]$ & $(0{,}045)^2\,\si{\radian\squared}$ & $\wrappifn{\theta_{\mathrm{corr}}+\psi_{\mathrm{meas}}-\hat{\theta}}$; trecho plano \\
-    Borda / Poste & $\dsStep=\SI{2}{\milli\metre}$ & $\vet{e}_1\transp$ ou $\vet{e}_2\transp$ & $(4{,}0)^2 = \SI{16,0}{\milli\metre\squared}$ & $p_{\mathrm{eixo,esp}} - \hat{x}_{i}$; $\absval{\innov}\le\SI{35}{\milli\metre}$ \\
+    Giroscópio $Z$ & \SI{400}{\hertz} & $[0,0,0,0,1,1]$ ou $[0,0,0,0,1,0]$ & $r_{\mathrm{vib}}(\num{0,010})^2$\,\si{\radian\squared\per\second\squared} & $\omega_{b,z}-(\hat{\omega}+\hat{b}_{\omega_z})$; se \texttt{bias\_freeze}, congela $\hat{b}_{\omega_z}$ \\
+    Encoders ($v$) & \SI{1000}{\hertz} & $[0,0,0,1,0,0]$ & $m_{\mathrm{slip}}(\num{16,0})^2$\,\si{\milli\metre\squared\per\second\squared} & $v_{\mathrm{enc}}-\hat{v}$; $m_{\mathrm{slip}}=25$ se $\absval{\innov}>\SI{95}{\milli\metre\per\second}$ \\
+    Encoders ($\omega$) & \SI{1000}{\hertz} & $[0,0,0,0,1,0]$ & $m_{\mathrm{slip}}(\num{0,09})^2$ ou $(\num{0,03})^2$ & $\omega_{\mathrm{enc}}-\hat{\omega}$; fallback modelo motor se sem encoders \\
+    Paredes laterais & \SI{1000}{\hertz} & $\vet{e}_1\transp$ ou $\vet{e}_2\transp$ & $\num{20,25}$ ou $\SI{100,0}{\milli\metre\squared}$ & $z_{\mathrm{coord}}-\hat{x}_i$; requer $\neg\texttt{turn\_gating}$ e $\absval{\innov}<\SI{17}{\milli\metre}$ \\
+    Inclinação espacial & \SI{2}{\milli\metre} & $[0,0,1,0,0,0]$ & $(\num{0,040})^2(1+4v_{\mathrm{vib}})$ & $\wrappifn{\theta_{\mathrm{corr}}+\psi_{\mathrm{meas}}-\hat{\theta}}$; plano e $\neg\texttt{turn\_gating}$ \\
+    Borda / Poste / Meta & \SI{2}{\milli\metre} & $\vet{e}_1\transp$ ou $\vet{e}_2\transp$ & $(\num{4,0})^2=\SI{16,0}{\milli\metre\squared}$ & $p_{\mathrm{eixo,esp}}-\hat{x}_i$; $\absval{\innov}\le\SI{15}{\milli\metre}$ ($\Delta_{\mathrm{tol}}=\SI{5}{\milli\metre}$) \\
     \bottomrule
   \end{tabularx}
   \fonte{Elaboração própria (2026), com base em \texttt{state\_estimator.c} e \texttt{robot\_params.h}.}
@@ -338,11 +356,11 @@ giram em falso e $v_{\mathrm{enc}}$ diverge da velocidade integrada pela IMU.
 Antes da atualização pelos encoders, o estimador testa o resíduo cinemático:
 \begin{align}
   \label{eq:cap4_slip_cond}
-  \absval{v_{\mathrm{enc}} - \hat{v}_{k|k-1}} > \SI{180,0}{\milli\metre\per\second}
+  \absval{v_{\mathrm{enc}} - \hat{v}_{k|k-1}} > \SI{95,0}{\milli\metre\per\second}
   &\;\Longrightarrow\;
   m_{\mathrm{slip}} = 25, \nonumber \\
-  R_{v,\mathrm{eff}} = 25\,R_{v,\mathrm{base}}, &\qquad
-  R_{\omega,\mathrm{eff}} = 25\,R_{\omega,\mathrm{base}}.
+  R_{v,\mathrm{eff}} = 25\,R_{v,\mathrm{base}}(1 + 4v_{\mathrm{vib}}), &\qquad
+  R_{\omega,\mathrm{eff}} = 25\,R_{\omega,\mathrm{base}}(1 + 4v_{\mathrm{vib}}).
 \end{align}
 Para um canal escalar desacoplado de variância predita $P_{vv}^{-}$, o ganho de
 Kalman vale $K_v = \frac{P_{vv}^{-}}{P_{vv}^{-} + m_{\mathrm{slip}}R_{v,\mathrm{base}}}$.
@@ -471,7 +489,7 @@ labirinto no domínio do tempo apresenta uma fragilidade estrutural: a assinatur
 temporal de uma abertura de parede ou poste estende-se por dezenas de amostras em
 baixa velocidade e encolhe a poucos milissegundos em alta velocidade. Para
 alcançar robustez idêntica entre \SI{40}{\milli\metre\per\second} e
-\SI{1400}{\milli\metre\per\second}, o estimador projeta as variáveis relevantes
+\SI{440}{\milli\metre\per\second}, o estimador projeta as variáveis relevantes
 sobre o domínio da distância percorrida $s(t) = \int_0^t \absval{v(\tau)}\,\mathrm{d}\tau$
 (\texttt{state\_estimator.c}).
 
@@ -533,7 +551,7 @@ indexados por $s$, o fator multiplicativo $v(t)$ desaparece por divisão
 algébrica: duas amostras separadas por $2\,\dsStep = \SI{4,0}{\milli\metre}$
 refletem exatamente a variação geométrica por unidade de deslocamento (\si{\milli\metre\per\milli\metre}),
 seja a velocidade \SI{80}{\milli\metre\per\second} em exploração ou
-\SI{1400}{\milli\metre\per\second} em corrida.
+\SI{440}{\milli\metre\per\second} em corrida.
 
 Considere agora o centro do eixo $O$ avançando ao longo de uma parede esquerda
 plana em coordenada transversal fixa $Y_{\mathrm{par},L}$ e parede direita em
@@ -584,12 +602,12 @@ exclusivos:
       \end{cases}
     \end{align}
     calcula-se a inovação longitudinal $\innov_{\mathrm{long}} = p_{\mathrm{eixo,esp}} - p_{\mathrm{eixo}}$.
-    Sob o \textit{gate} admissível de tolerância construtiva X~TUR ($\absval{\innov_{\mathrm{long}}} \le \Delta_{\mathrm{tol}} + \SI{5,0}{\milli\metre} = \SI{35,0}{\milli\metre}$),
+    Sob o \textit{gate} admissível de tolerância construtiva X~TUR ($\absval{\innov_{\mathrm{long}}} \le \Delta_{\mathrm{tol}} + \SI{10,0}{\milli\metre} = \SI{15,0}{\milli\metre}$),
     aplica-se uma atualização escalar de Joseph sobre a coordenada longitudinal
     ($x$ ou $y$) com variância $R_{\mathrm{edge}} = \SI{16,0}{\milli\metre\squared}$.
     Adicionalmente, quando a distância $\Delta s_{\mathrm{cel}}$ entre duas bordas
-    consecutivas situa-se em $[\cellStep - \Delta_{\mathrm{tol}},\, \cellStep + \Delta_{\mathrm{tol}}]
-    = [150,\, 210]\,\si{\milli\metre}$, atualiza-se o passo real da arena por
+    consecutivas situa-se em $[\cellStep - (\Delta_{\mathrm{tol}}+\SI{5}{\milli\metre}),\, \cellStep + (\Delta_{\mathrm{tol}}+\SI{5}{\milli\metre})]
+    = [170,\, 190]\,\si{\milli\metre}$, atualiza-se o passo real da arena por
     média móvel exponencial $\hat{L}_{\mathrm{cel}} \gets 0{,}7\,\hat{L}_{\mathrm{cel}}
     + 0{,}3\,\Delta s_{\mathrm{cel}}$.
 \end{enumerate}
@@ -672,10 +690,52 @@ imediatamente $s_{\mathrm{brk}} = v^2/(2\,a_{\mathrm{dec}})$.
 \end{demonstracao}
 
 Ao encerrar cada iteração de \SI{1}{\milli\second}, o estimador publica a pose
-global $\stateEKF_k$ e o estado discreto da célula em \texttt{TOPIC\_ROBOT\_POSE},
-expõe o retrato atômico das métricas espaciais e cinéticas ($s_{\mathrm{total}}$,
-$I_{\mathrm{kin}}$, $r_{\mathrm{kin}}$, $s_{\mathrm{brk}}$, $\hat{L}_{\mathrm{cel}}$
-e distâncias $\dPerp{F,L,R}$) para a malha de controle e dispara eventos
-\texttt{TOPIC\_CELL\_EVENT} nas trocas de célula e na passagem pelo raio central
-de \SI{24,0}{\milli\metre} para alimentar o mapeador Bayesiano tratado nos
-capítulos seguintes.
+global $\stateEKF_k$, a máscara \texttt{sensor\_health\_mask}, o estado de
+bloqueio \texttt{turn\_gating\_active} e o nível de vibração \texttt{vib\_level}
+em \texttt{TOPIC\_ROBOT\_POSE}, expõe o retrato atômico das métricas espaciais e
+cinéticas ($s_{\mathrm{total}}$, $I_{\mathrm{kin}}$, $r_{\mathrm{kin}}$,
+$s_{\mathrm{brk}}$, $\hat{L}_{\mathrm{cel}}$, $\omega_{\mathrm{ctrl}}$ e
+distâncias $\dPerp{F,L,R}$) para a malha de controle e dispara eventos
+\texttt{TOPIC\_CELL\_EVENT} (somente com $\neg\texttt{turn\_gating\_active}$)
+para alimentar o mapeador Bayesiano tratado nos capítulos seguintes.
+
+% ==============================================================================
+\section{Fusão Multi-Modal \texttt{CELL\_TRUTH}, \textit{Turn Gating}, Preservação de Referência e Degradação Graciosa}
+\label{sec:cap4_verdade_degradacao}
+% ==============================================================================
+
+Três salvaguardas arquiteturais adicionais blindam a consistência da pose $\stateEKF_k$
+em condições reais de competição ou área aberta:
+\begin{enumerate}
+  \item \textbf{Preservação estrita da referência angular sob tremor e curvas:}
+    em cada amostra da IMU, o filtro ML anti-tremor \texttt{ml\_heading\_vib\_step}
+    (\secref{ctrl_antitremor}) produz o indicador \texttt{bias\_freeze} sempre que
+    há rotação ativa ($\absval{\omega_z} > \SI{0,25}{\radian\per\second}$ ou
+    pivô) ou excesso de vibração mecânica ($v_{\mathrm{vib}} > \num{0,22}$).
+    Nessas janelas, a linha de observação do giroscópio reduz-se a
+    $\vet{h}_{\mathrm{frozen}}\transp = [0,0,0,0,1,0]$ (anulando identicamente o
+    ganho de Kalman $K_5$ sobre $\hat{b}_{\omega_z}$), enquanto a atualização ZUPT
+    estacionária restringe a âncora $\hat{b}_{\omega_z,\mathrm{ZUPT}}$ à banda
+    física $\pm\text{IMU\_BIAS\_WZ\_MAX\_ABS\_RAD\_S} = \pm\SI{0,035}{\radian\per\second}$,
+    eliminando perda de referência por corrupção do \textit{bias} durante tremores.
+  \item \textbf{Bloqueio estrito de coleta em curvas (\texttt{turn\_gating\_active}):}
+    durante todo pivô de $\SI{90}{\deg}$, durante os $\SI{60}{\milli\second}$ de
+    acomodação pós-giro (\texttt{MOTION\_POST\_TURN\_SETTLE\_MS = 60U}) e sempre que
+    $\absval{\hat{\omega}} > \SI{0,30}{\radian\per\second}$, desabilitam-se
+    as atualizações ópticas laterais/frontais, a inferência de inclinação de parede,
+    o detector de bordas no \textit{ring buffer} e a emissão de \texttt{CELL\_EVENT},
+    além de limpar o \textit{ring buffer} espacial no instante exato de saída do pivô.
+  \item \textbf{Verdade estrutural da célula (\texttt{CELL\_TRUTH}) e degradação graciosa:}
+    o mapa central publica atomicamente por \textit{spinlock} em \texttt{TOPIC\_CELL\_TRUTH}
+    os centros calibrados, larguras $w_x, l_y$, vãos úteis $\freeGap,x/y$,
+    paredes confirmadas e passagens adjacentes da célula corrente, permitindo ao
+    EKF corrigir alinhamentos com o início/fim de cada bloco sob a tolerância de
+    $\pm\SI{5,0}{\milli\metre}$. Simultaneamente, os bits \texttt{SENSOR\_HEALTH\_*}
+    monitoram em tempo real a integridade de IMU, encoders L/R, sensores IR e
+    presença de paredes: se faltarem apenas paredes (\texttt{OPEN}), a navegação
+    prossegue por IMU + encoders + lei \textit{cross-track}; se faltarem encoders,
+    a rotina \texttt{ml\_rls\_predict\_vel\_mm\_s} inverte o modelo RLS do motor
+    N20 $100{:}1$ e injeta $(v_{\mathrm{mod}}, \omega_{\mathrm{mod}})$ no EKF; e
+    se faltarem sensores IR ou giroscópio, o EKF comuta dinamicamente para o
+    subconjunto ativo sem interromper o avanço até a meta.
+\end{enumerate}

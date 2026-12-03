@@ -3,12 +3,12 @@
 % ==============================================================================
 % Descrição : Gráficos PGFPlots analítico-paramétricos (sem gnuplot) obtidos por
 %             avaliação exata da recorrência de prv_rls_step() em ml_adaptive.c
-%             (lambda = 0,995 a 100 Hz, dt = 0,01 s, theta_0 = [0,08; 0,0011; 4e-5]^T,
-%             P_0 = diag(10^-2, 10^-5, 10^-8)):
+%             (lambda = 0,995 a 100 Hz, dt = 0,01 s, theta_0 = [0,090; 0,00190; 2,5e-4]^T,
+%             P_0 = diag(0,010; 2e-6; 5e-8)):
 %             (a) Curva analítica do fator de ponderação exponencial lambda^j;
-%             (b) Adaptação paramétrica de K_v frente à queda da bateria 2S de
-%                 8,4 V para 6,8 V sob perfil senoidal de velocidade com excitação
-%                 persistente (360 +/- 310 mm/s).
+%             (b) Adaptação paramétrica de K_v frente à queda da bateria Li-Ion 2S de
+%                 8,4 V para 7,2 V sob perfil senoidal de velocidade com excitação
+%                 persistente (240 +/- 180 mm/s, motor N20 100:1 / 150 RPM).
 % Restrições: Ambiente tikzpicture puro (sem figure). Usa vírgula decimal.
 % ==============================================================================
 
@@ -61,23 +61,23 @@
 \end{axis}
 
 % ------------------------------------------------------------------------------
-% Painel (b): Adaptação paramétrica de K_v à descarga LiPo 2S (8,4 V -> 6,8 V)
+% Painel (b): Adaptação paramétrica de K_v à descarga Li-Ion 2S (8,4 V -> 7,2 V)
 % ------------------------------------------------------------------------------
 \begin{axis}[
   name=axKv,
   at={(0cm, 0cm)},
   width=13.6cm,
   height=4.5cm,
-  xmin=0, xmax=16.0,
-  ymin=0.90, ymax=1.26,
-  xtick={0, 2, 4, 6, 8, 10, 12, 14, 16},
-  ytick={0.95, 1.00, 1.05, 1.10, 1.15, 1.20, 1.25},
+  xmin=0, xmax=10.0,
+  ymin=1.65, ymax=2.12,
+  xtick={0, 2, 4, 6, 8, 10},
+  ytick={1.70, 1.80, 1.90, 2.00, 2.10},
   xticklabel style={/pgf/number format/fixed, /pgf/number format/use comma, font=\scriptsize},
   yticklabel style={/pgf/number format/fixed, /pgf/number format/precision=2, /pgf/number format/use comma, font=\scriptsize},
   xlabel style={font=\scriptsize},
   ylabel style={font=\scriptsize},
   title style={font=\footnotesize\bfseries, yshift=-3pt},
-  title={(b) Rastreio paramétrico analítico de $K_{v,m}$ sob queda de tensão \SI{8,4}{\volt} $\to$ \SI{6,8}{\volt}},
+  title={(b) Rastreio paramétrico analítico de $K_{v,m}$ sob queda de tensão \SI{8,4}{\volt} $\to$ \SI{7,2}{\volt} (\mbox{N20 100:1})},
   xlabel={Tempo de operação contínua $t$ (\si{\second})},
   ylabel={Ganho $K_{v,m}$ ($\times 10^{-3}\,\si{\second\per\milli\metre}$)},
   grid=major,
@@ -85,36 +85,30 @@
   axis line style={color=mrSlate},
   legend style={font=\tiny, at={(0.98,0.06)}, anchor=south east, draw=mrBorder, fill=white}
 ]
-  % Faixa sombreada da transição de tensão da bateria 2S (t in [4, 5] s)
-  \addplot[fill=mrAmber!14, draw=none, forget plot] coordinates {(4.0, 0.90) (5.0, 0.90) (5.0, 1.26) (4.0, 1.26)} \closedcycle;
-  \node[anchor=north, font=\tiny, color=mrAmber!85!black] at (axis cs:4.5, 1.245) {$\SI{8,4}{\volt} \to \SI{6,8}{\volt}$};
+  % Faixa sombreada da transição de tensão da bateria Li-Ion 2S (t in [5,0; 6,5] s)
+  \addplot[fill=mrAmber!14, draw=none, forget plot] coordinates {(5.0, 1.65) (6.5, 1.65) (6.5, 2.12) (5.0, 2.12)} \closedcycle;
+  \node[anchor=north, font=\tiny, color=mrAmber!85!black] at (axis cs:5.75, 2.10) {$\SI{8,4}{\volt} \to \SI{7,2}{\volt}$};
 
-  % Valor teórico de referência K_v,verd(V_bat) = 1,10e-3 * (7,4 / V_bat)
+  % Valor teórico de referência K_v,verd(V_bat) para motor N20 100:1 / 150 RPM
   \addplot[color=mrSlate, dashed, line width=1.1pt, mark=none] coordinates {
-    (0.00, 0.9690) (4.00, 0.9690) (4.25, 1.0175) (4.50, 1.0711)
-    (4.75, 1.1306) (5.00, 1.1971) (16.00, 1.1971)
+    (0.00, 1.746) (5.00, 1.746) (5.25, 1.789) (5.50, 1.834)
+    (5.75, 1.881) (6.00, 1.930) (6.25, 1.982) (6.50, 2.038) (10.00, 2.038)
   };
   \addlegendentry{Valor físico teórico $K_v^{\mathrm{verd}}(V_{\mathrm{bat}})$}
 
   % Trajetória simulada exata do estimador prv_rls_step() (ml_adaptive.c)
   \addplot[color=mrTeal, line width=1.25pt, mark=none] coordinates {
-    (0.00, 1.1000) (0.25, 0.9465) (0.50, 0.9516) (0.75, 0.9537)
-    (1.00, 0.9539) (1.25, 0.9544) (1.50, 0.9569) (1.75, 0.9595)
-    (2.00, 0.9597) (2.25, 0.9592) (2.50, 0.9601) (2.75, 0.9613)
-    (3.00, 0.9615) (3.25, 0.9618) (3.50, 0.9632) (3.75, 0.9648)
-    (4.00, 0.9652) (4.25, 0.9712) (4.50, 1.0049) (4.75, 1.0528)
-    (5.00, 1.0734) (5.25, 1.0655) (5.50, 1.0560) (5.75, 1.0395)
-    (6.00, 1.0247) (6.25, 1.0455) (6.50, 1.0986) (6.75, 1.1415)
-    (7.00, 1.1541) (7.25, 1.1517) (7.50, 1.1484) (7.75, 1.1427)
-    (8.00, 1.1364) (8.25, 1.1419) (8.50, 1.1600) (8.75, 1.1762)
-    (9.00, 1.1817) (9.25, 1.1810) (9.50, 1.1798) (9.75, 1.1779)
-    (10.00, 1.1754) (10.25, 1.1768) (10.50, 1.1830) (10.75, 1.1891)
-    (11.00, 1.1915) (11.25, 1.1913) (11.50, 1.1909) (11.75, 1.1903)
-    (12.00, 1.1893) (12.25, 1.1896) (12.50, 1.1917) (12.75, 1.1940)
-    (13.00, 1.1950) (13.25, 1.1950) (13.50, 1.1949) (13.75, 1.1946)
-    (14.00, 1.1943) (14.25, 1.1943) (14.50, 1.1950) (14.75, 1.1959)
-    (15.00, 1.1963) (15.25, 1.1963) (15.50, 1.1963) (15.75, 1.1962)
-    (16.00, 1.1961)
+    (0.00, 1.900) (0.25, 1.773) (0.50, 1.753) (0.75, 1.747)
+    (1.00, 1.745) (1.25, 1.745) (1.50, 1.746) (1.75, 1.747)
+    (2.00, 1.747) (2.25, 1.746) (2.50, 1.746) (2.75, 1.745)
+    (3.00, 1.745) (3.25, 1.745) (3.50, 1.745) (3.75, 1.746)
+    (4.00, 1.746) (4.25, 1.746) (4.50, 1.746) (4.75, 1.746)
+    (5.00, 1.746) (5.25, 1.744) (5.50, 1.739) (5.75, 1.727)
+    (6.00, 1.714) (6.25, 1.746) (6.50, 1.850) (6.75, 1.950)
+    (7.00, 1.981) (7.25, 1.972) (7.50, 1.953) (7.75, 1.928)
+    (8.00, 1.910) (8.25, 1.924) (8.50, 1.966) (8.75, 2.004)
+    (9.00, 2.018) (9.25, 2.015) (9.50, 2.008) (9.75, 2.000)
+    (10.00, 1.992)
   };
   \addlegendentry{Estimativa $\hat{K}_{v,m}(t)$ via RLS (\texttt{prv\_rls\_step})}
 \end{axis}

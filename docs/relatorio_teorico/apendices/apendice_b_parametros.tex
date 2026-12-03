@@ -20,10 +20,11 @@
 Este apêndice reúne, em formato tabular padronizado, todas as constantes
 geométricas, eletromecânicas, de controle adaptativo, estimação, mapeamento,
 planejamento, tempo real e consumo de memória extraídas diretamente dos
-arquivos-fonte do firmware do robô \textit{MicroRato} (\texttt{ESP-IDF v6.1.0}).
+arquivos-fonte da revisão v3 do firmware \textit{MicroRato} (\texttt{ESP-IDF v6.1.0}).
 A correspondência unívoca entre identificadores C17, valores numéricos e
 unidades no Sistema Internacional assegura reprodutibilidade integral em
-ensaios de bancada e pista no torneio X~TUR \cite{xtur_ufu_2026}.
+ensaios de bancada, suíte determinística C17 e pista no torneio X~TUR
+\cite{xtur_ufu_2026}.
 
 % ==============================================================================
 \section{Parâmetros Geométricos da Arena X~TUR, Chassi e Sensores Ópticos}
@@ -31,13 +32,13 @@ ensaios de bancada e pista no torneio X~TUR \cite{xtur_ufu_2026}.
 % ==============================================================================
 
 A \tabref{apend_arena_chassi} agrega as especificações dimensionais da arena,
-do chassi e da disposição física dos três sensores \texttt{APDS-9960} definidas
-em \texttt{robot\_params.h} e \texttt{calib\_types.h}.
+do chassi CAD assimétrico (Fusion~360) e da disposição física dos três sensores
+\texttt{APDS-9960} definidas em \texttt{robot\_params.h} e \texttt{calib\_types.h}.
 
 \begin{table}[htbp]
   \centering
   \SingleSpacing
-  \caption{Constantes da arena X~TUR, envoltória do chassi e offsets dos sensores IR.}
+  \caption{Constantes da arena X~TUR, envoltória assimétrica do chassi e offsets dos sensores IR.}
   \label{tab:apend_arena_chassi}
   \scriptsize
   \setlength{\tabcolsep}{4pt}
@@ -49,21 +50,21 @@ em \texttt{robot\_params.h} e \texttt{calib\_types.h}.
     \texttt{MAZE\_CELL\_SIZE\_MM}                & Passo nominal centro-a-centro ($\cellStep$) & \num{180,0}  & \si{\milli\metre} (\texttt{robot\_params.h}) \\
     \texttt{MAZE\_WALL\_THICKNESS\_MM}           & Espessura nominal das paredes             & \num{15,0}     & \si{\milli\metre} (\texttt{robot\_params.h}) \\
     \texttt{MAZE\_FREE\_GAP\_\allowbreak NOMINAL\_MM} & Vão livre nominal ($\freeGap$)       & \num{165,0}    & \si{\milli\metre} (\texttt{robot\_params.h}) \\
-    \texttt{MAZE\_CONSTRUCT\_TOL\_MM}            & Tolerância construtiva de projeto         & \num{\pm 30,0} & \si{\milli\metre} (\texttt{robot\_params.h}) \\
-    \texttt{MAZE\_WALL\_HEIGHT\_MM}              & Altura padrão adotada das paredes         & \num{50,0}     & \si{\milli\metre} (\texttt{robot\_params.h}) \\
+    \texttt{MAZE\_CONSTRUCT\_TOL\_MM}            & Tolerância construtiva por parede         & \num{\pm 5,0}  & \si{\milli\metre} ($\freeGap' \in [155;175]$) \\
+    \texttt{MAZE\_WALL\_HEIGHT\_MM}              & Altura regulamentar das paredes (X~TUR)   & \num{60,0}     & \si{\milli\metre} (\texttt{robot\_params.h}) \\
+    \texttt{CALIB\_WHEEL\_LONG\_\allowbreak CELLS/DIST} & Percurso calibração longa ($18\times 16$) & \num{16} / \num{2880,0} & céls / \si{\milli\metre} (\texttt{robot\_params.h}) \\
     \texttt{ROBOT\_MAX\_DIM\_MM}                 & Limite máximo regulamentar X~TUR          & \num{160,0}    & \si{\milli\metre} (\texttt{robot\_params.h}) \\
-    \texttt{ROBOT\_WIDTH\_MM}                    & Largura nominal do chassi ($W_{\mathrm{rob}}$) & \num{108,0} & \si{\milli\metre} (\texttt{robot\_params.h}) \\
-    \texttt{ROBOT\_LENGTH\_MM}                   & Comprimento nominal do chassi             & \num{118,0}    & \si{\milli\metre} (\texttt{robot\_params.h}) \\
-    \texttt{SENSOR\_IR\_L\_FRONT\_MM}            & Avanço longitudinal frontal ($\Lfront$)   & \num{52,0}     & \si{\milli\metre} (\texttt{robot\_params.h}) \\
-    \texttt{SENSOR\_IR\_L\_SIDE\_MM}             & Avanço longitudinal lateral ($\Lside$)    & \num{34,0}     & \si{\milli\metre} (\texttt{robot\_params.h}) \\
-    \texttt{SENSOR\_IR\_W\_SIDE\_MM}             & Afastamento lateral absoluto ($\Wside$)   & \num{44,0}     & \si{\milli\metre} (\texttt{robot\_params.h}) \\
-    \texttt{SENSOR\_IR\_SIDE\_YAW\_RAD}          & Ângulo nominal dos sensores laterais      & \num{0,0}      & \si{\radian} (\texttt{robot\_params.h}) \\
-    \texttt{SENSOR\_IR\_MIN\_VALID\_MM}          & Distância mínima válida calibrada         & \num{8,0}      & \si{\milli\metre} (\texttt{robot\_params.h}) \\
-    \texttt{SENSOR\_IR\_MAX\_VALID\_MM}          & Distância máxima válida calibrada         & \num{220,0}    & \si{\milli\metre} (\texttt{robot\_params.h}) \\
-    \texttt{WALL\_DETECT\_\allowbreak SIDE\_THRESH\_MM}  & Limiar de parede lateral ao centro & \num{125,0}    & \si{\milli\metre} (\texttt{robot\_params.h}) \\
-    \texttt{WALL\_DETECT\_\allowbreak FRONT\_THRESH\_MM} & Limiar de parede frontal ao centro & \num{145,0}    & \si{\milli\metre} (\texttt{robot\_params.h}) \\
-    \texttt{CALIB\_BLOB\_MAGIC}                  & Palavra mágica NVS (\texttt{"MMCB"})      & \texttt{0x4D4D4342} & \texttt{calib\_types.h} \\
-    \texttt{CALIB\_BLOB\_VERSION}                & Versão do layout binário de calibração    & \num{1}        & \texttt{calib\_types.h} \\
+    \texttt{ROBOT\_WIDTH\_MM}                    & Largura externa nos pneus ($W_{\mathrm{rob}}$) & \num{136,2} & \si{\milli\metre} (\texttt{robot\_params.h}) \\
+    \texttt{ROBOT\_LENGTH\_MM}                   & Comprimento total do envelope CAD         & \num{103,1}    & \si{\milli\metre} (\texttt{robot\_params.h}) \\
+    \texttt{ROBOT\_FRONT/\allowbreak REAR\_EXTENT\_MM} & Projeções dianteira / traseira ao eixo & \num{68,5} / \num{34,6} & \si{\milli\metre} (\texttt{robot\_params.h}) \\
+    \texttt{ROBOT\_ENVELOPE\_\allowbreak OFFSET\_X / PIVOT} & Offset centro envelope / raio pivô & \num{+16,95} / \num{77,3} & \si{\milli\metre} (\texttt{robot\_params.h}) \\
+    \texttt{ROBOT\_LAT\_CLEARANCE\_\allowbreak NOM\_MM} & Folga lateral nominal por lado      & \num{14,4}     & \si{\milli\metre} ($\num{28,8}/2$) \\
+    \texttt{SENSOR\_IR\_L\_FRONT\_MM}            & Avanço longitudinal frontal ($\Lfront$)   & \num{68,0}     & \si{\milli\metre} (\texttt{robot\_params.h}) \\
+    \texttt{SENSOR\_IR\_L\_SIDE\_MM}             & Avanço longitudinal lateral ($\Lside$)    & \num{50,1}     & \si{\milli\metre} (\texttt{robot\_params.h}) \\
+    \texttt{SENSOR\_IR\_W\_SIDE\_MM} / \texttt{Z} & Afastamento lateral ($\Wside$) / cota piso & \num{36,0} / \num{25,3} & \si{\milli\metre} (\texttt{robot\_params.h}) \\
+    \texttt{SENSOR\_IR\_MIN/\allowbreak MAX\_VALID\_MM} & Faixa útil calibrada dos \texttt{APDS-9960} & \num{6,0} / \num{220,0} & \si{\milli\metre} (\texttt{robot\_params.h}) \\
+    \texttt{WALL\_DETECT\_\allowbreak SIDE/FRONT\_THRESH} & Limiares parede ao centro ($d_{\mathrm{side}}\le 89$) & \num{125,0} / \num{145,0} & \si{\milli\metre} (\texttt{robot\_params.h}) \\
+    \texttt{CALIB\_BLOB\_MAGIC} / \texttt{VERSION} & Palavra NVS (\texttt{"MMCB"}) e versão & \texttt{0x4D4D4342} / \num{3} & \texttt{calib\_v3} (\texttt{calib\_types.h}) \\
     \bottomrule
   \end{tabular}
   \fonte{Extraído de \texttt{robot\_params.h}, \texttt{calib\_types.h} e regulamento X~TUR \cite{xtur_ufu_2026}.}
@@ -74,15 +75,16 @@ em \texttt{robot\_params.h} e \texttt{calib\_types.h}.
 \label{sec:apend_b_trem_forca}
 % ==============================================================================
 
-A \tabref{apend_trem_drivers} concentra os parâmetros dos micromotores N20,
-da modulação MCPWM em modo \textit{Slow Decay}, da decodificação PCNT e das
-configurações de registradores da IMU \texttt{LSM6DS3}, dos sensores
-\texttt{APDS-9960} e do LED \texttt{WS2812B}.
+A \tabref{apend_trem_drivers} concentra os parâmetros dos micromotores N20
+$\num{100}{:}1$ ($\SI{150}{RPM}$, $\SI{7,2}{}$--$\SI{8,4}{\volt}$), da modulação
+MCPWM em modo \textit{Slow Decay}, da inversão lógica de sentido, da decodificação
+PCNT $4\times$ e das configurações da IMU \texttt{LSM6DS3}/\texttt{TR-C}, dos
+sensores \texttt{APDS-9960} e do LED \texttt{WS2812B}.
 
 \begin{table}[htbp]
   \centering
   \SingleSpacing
-  \caption{Parâmetros do trem de força, modulação PWM, PCNT, IMU, IR e RMT.}
+  \caption{Parâmetros do trem de força N20 $100{:}1$, modulação PWM, PCNT, IMU, IR e RMT.}
   \label{tab:apend_trem_drivers}
   \scriptsize
   \setlength{\tabcolsep}{4pt}
@@ -90,57 +92,50 @@ configurações de registradores da IMU \texttt{LSM6DS3}, dos sensores
     \toprule
     \textbf{Macro / Símbolo C17} & \textbf{Descrição Funcional} & \textbf{Valor} & \textbf{Unidade / Fonte} \\
     \midrule
-    \texttt{N20\_ENC\_PPR\_MOTOR}                & Pulsos por rotação no eixo do motor       & \num{7,0}      & PPR (\texttt{robot\_params.h}) \\
-    \texttt{N20\_QUADRATURE\_FACTOR}             & Decodificação completa $4\times$          & \num{4,0}      & bordas/ciclo (\texttt{robot\_params.h}) \\
-    \texttt{N20\_GEAR\_RATIO}                    & Relação de redução padrão da caixa N20    & \num{50,0}     & $50{:}1$ (\texttt{robot\_params.h}) \\
-    \texttt{ENCODER\_CPR\_WHEEL}                 & Contagens totais por volta da roda        & \num{1400}     & ticks/volta (\texttt{robot\_params.h}) \\
-    \texttt{WHEEL\_DIAMETER\_\allowbreak MM\_DEFAULT} & Diâmetro nominal da roda de silicone & \num{32,0}     & \si{\milli\metre} (\texttt{robot\_params.h}) \\
-    \texttt{TRACK\_WIDTH\_\allowbreak MM\_DEFAULT} & Bitola nominal entre centros das rodas  & \num{88,0}     & \si{\milli\metre} (\texttt{robot\_params.h}) \\
-    \texttt{MM\_PER\_COUNT\_DEFAULT}             & Resolução linear nominal por pulso PCNT   & \num{0,07181}  & \si{\milli\metre\per\tick} (\texttt{robot\_params.h}) \\
-    \texttt{MOTOR\_PWM\_FREQ\_HZ}                & Portadora MCPWM (\textit{Slow Decay})     & \num{25000}    & \si{\hertz} (\texttt{robot\_params.h}) \\
-    \texttt{DRV8833\_MCPWM\_RES\_HZ}             & Clock do temporizador MCPWM Grupo~0       & \num{20000000} & \si{\hertz} (\texttt{drv\_drv8833.c}) \\
-    \texttt{DRV8833\_PWM\_\allowbreak PERIOD\_TICKS} & Resolução do período PWM              & \num{800}      & ticks (\texttt{drv\_drv8833.c}) \\
-    \texttt{DRV8833\_DEADBAND\_U}                & Banda morta mínima para acionamento       & \num{0,001}    & u.n. (\texttt{drv\_drv8833.c}) \\
-    \texttt{DRV8833\_FULL\_DUTY\_U}              & Limite prático de ciclo de trabalho       & \num{0,9995}   & u.n. (\texttt{drv\_drv8833.c}) \\
-    \texttt{MOTOR\_PWM\_MAX\_DUTY}               & Esforço normalizado máximo                & \num{1,0}      & u.n. (\texttt{robot\_params.h}) \\
-    \texttt{BATTERY\_NOMINAL\_V}                 & Tensão nominal da bateria LiPo 2S         & \num{7,4}      & \si{\volt} (\texttt{robot\_params.h}) \\
+    \texttt{N20\_ENC\_PPR\_MOTOR} / \texttt{QUAD} & Pulsos no eixo e quadratura $4\times$  & \num{7,0} / \num{4,0} & PPR / bordas (\texttt{robot\_params.h}) \\
+    \texttt{N20\_GEAR\_RATIO} / \texttt{TOL}     & Relação de redução e tolerância mecânica  & \num{100,0} / \num{\pm 1,5} & $100{:}1$ (\texttt{robot\_params.h}) \\
+    \texttt{MOTOR\_NO\_LOAD\_RPM}                & Velocidade sem carga na saída do eixo     & \num{150,0}    & \si{RPM} (\texttt{robot\_params.h}) \\
+    \texttt{MOTOR\_MIN/NOM/\allowbreak MAX\_OP\_V} & Faixa Li-Ion 2S e nominal (\texttt{BATTERY}) & \num{7,2}/\num{7,4}/\num{8,4} & \si{\volt} (\texttt{robot\_params.h}) \\
+    \texttt{MOTOR\_RA\_OHM} / \texttt{KE}        & Resistência de armadura e const. contra-FEM & \num{6,5} / \num{0,01417} & \si{\ohm} / \si{\volt\cdot\second\per\milli\metre} \\
+    \texttt{DRV8833\_MAX\_SAFE\_\allowbreak CURRENT\_A} & Limitador preditivo de corrente EMF & \num{1,45}   & \si{\ampere} ($< \SI{2,0}{\ampere}$ OCP) \\
+    \texttt{ENCODER\_CPR\_WHEEL}                 & Contagens totais por volta da roda        & \num{2800}     & ticks/volta (\texttt{robot\_params.h}) \\
+    \texttt{WHEEL\_DIAMETER\_\allowbreak MM\_DEFAULT} & Diâmetro nominal do pneu             & \num{66,5}     & \si{\milli\metre} ($C = \SI{208,92}{\milli\metre}$) \\
+    \texttt{TRACK\_WIDTH\_\allowbreak MM\_DEFAULT} & Bitola nominal entre centros dos pneus  & \num{111,2}    & \si{\milli\metre} (\texttt{robot\_params.h}) \\
+    \texttt{MM\_PER\_COUNT\_DEFAULT}             & Resolução linear nominal por pulso PCNT   & \num{0,07461}  & \si{\milli\metre\per\tick} (\texttt{robot\_params.h}) \\
+    \texttt{TICKS / REVS\_PER\_CELL}             & Ticks e voltas nominais do rotor por bloco & \num{2412,45} / \num{86,16} & ticks / voltas ($\SI{180}{\milli\metre}$) \\
+    \texttt{MOTOR/ENC\_*\_DIR\_SIGN}             & Inversão lógica de sentido ($100{:}1$)    & \num{-1}       & E/D (\texttt{robot\_params.h}) \\
+    \texttt{MOTOR\_PWM\_FREQ\_HZ} / \texttt{DUTY} & Portadora MCPWM e teto útil de esforço   & \num{25000} / \num{0,95} & \si{\hertz} / u.n. (\texttt{robot\_params.h}) \\
+    \texttt{DRV8833\_MCPWM\_RES\_HZ} / \texttt{PER} & Clock MCPWM Grupo~0 e período          & \num{20000000} / \num{800} & \si{\hertz} / ticks (\texttt{drv\_drv8833.c}) \\
+    \texttt{DRV8833\_DEADBAND} / \texttt{FULL\_U} & Banda morta e saturação prática MCPWM    & \num{0,001} / \num{0,9995} & u.n. (\texttt{drv\_drv8833.c}) \\
     \texttt{PCNT\_ENC\_LOW/\allowbreak HIGH\_LIMIT} & Pontos de observação PCNT              & \num{\pm 30000}& ticks (\texttt{drv\_encoder\_pcnt.c}) \\
-    \texttt{PCNT\_ENC\_GLITCH\_NS}               & Filtro hardware anti-\textit{glitch} PCNT & \num{1000}     & \si{\nano\second} (\texttt{drv\_encoder\_pcnt.c}) \\
-    \texttt{LSM6\_CTRL1\_XL\_\allowbreak 416HZ\_4G} & Acelerômetro (\SI{416}{\hertz}, $\pm 4g$, \SI{100}{\hertz}) & \texttt{0x6A} & \texttt{drv\_lsm6ds3.c} \cite{st_lsm6ds3_2017} \\
-    \texttt{LSM6\_CTRL2\_G\_\allowbreak 416HZ\_1000DPS} & Giroscópio (\SI{416}{\hertz}, $\pm \SI{1000}{\dps}$) & \texttt{0x68} & \texttt{drv\_lsm6ds3.c} \cite{st_lsm6ds3_2017} \\
-    \texttt{LSM6\_CTRL3\_BDU\_IF\_INC}           & BDU e autoincremento de registrador       & \texttt{0x44}  & \texttt{drv\_lsm6ds3.c} \\
-    \texttt{LSM6\_GYRO\_SENS\_\allowbreak RAD\_S\_LSB}  & Sensibilidade do giroscópio        & \num{6,1087e-4}& \si{\radian\per\second\per\lsb} \\
-    \texttt{LSM6\_ACCEL\_SENS\_\allowbreak M\_S2\_LSB}  & Sensibilidade do acelerômetro      & \num{0,0011964}& \si{\metre\per\second\squared\per\lsb} \\
-    \texttt{LSM6\_TIMER\_PERIOD\_US}             & Período \texttt{esp\_timer} IMU (\SI{400}{\hertz}) & \num{2500} & \si{\micro\second} (\texttt{drv\_lsm6ds3.c}) \\
-    \texttt{LSM6\_TEMP\_DIVIDER}                 & Divisor de leitura térmica ($\approx \SI{10}{\hertz}$) & \num{40} & ciclos (\texttt{drv\_lsm6ds3.c}) \\
-    \texttt{APDS\_ENABLE\_PROX\_ONLY}            & Habilitação \texttt{PON | PEN}            & \texttt{0x05}  & \texttt{drv\_apds9960.c} \cite{broadcom_apds9960_2015} \\
-    \texttt{APDS\_PPULSE\_8US\_\allowbreak 8PULSES} & Largura \SI{8}{\micro\second}, \num{8} pulsos IR & \texttt{0x47} & \texttt{drv\_apds9960.c} \\
-    \texttt{APDS\_CONTROL\_50MA\_2X}             & Corrente \SI{50}{\milli\ampere}, \texttt{PGAIN} $2\times$ & \texttt{0x44} & \texttt{drv\_apds9960.c} \\
-    \texttt{APDS\_I2C\_TIMEOUT\_MS}              & Timeout por transação I\textsuperscript{2}C & \num{5}      & \si{\milli\second} (\texttt{drv\_apds9960.c}) \\
-    \texttt{APDS\_ERR\_STREAK\_\allowbreak RECOVER} & Falhas seguidas para \textit{bus recovery} & \num{3}     & eventos (\texttt{drv\_apds9960.c}) \\
-    \texttt{APDS\_ALS\_POLL\_DIVIDER}            & Divisor amostragem \texttt{CDATA} ($\approx \SI{5}{\hertz}$) & \num{40} & ciclos (\texttt{drv\_apds9960.c}) \\
-    \texttt{APDS\_GLITCH\_DELTA\_MIN}            & Salto mínimo \textit{glitch} \texttt{0x00/0xFF} & \num{20} & \texttt{PDATA} (\texttt{drv\_apds9960.c}) \\
+    \texttt{PCNT\_ENC\_GLITCH\_NS} / \texttt{WIN} & Filtro hardware e janela velocidade      & \num{1000} / \num{8} & \si{\nano\second} / ms (\texttt{drv\_encoder\_pcnt.c}) \\
+    \texttt{LSM6\_WHO\_AM\_I}                    & Chips aceitos (\texttt{DS3} / \texttt{DS3TR-C}) & \texttt{0x69} / \texttt{0x6A} & \texttt{drv\_lsm6ds3.c} \cite{st_lsm6ds3_2017} \\
+    \texttt{LSM6\_CTRL1\_XL / CTRL2\_G}          & \SI{416}{\hertz} ($\pm 4g$, \SI{100}{\hertz}) / $\pm \SI{1000}{\dps}$ & \texttt{0x6A} / \texttt{0x68} & \texttt{CTRL3=0x44} (\texttt{drv\_lsm6ds3.c}) \\
+    \texttt{LSM6\_GYRO / ACCEL\_SENS}            & Sensibilidades em SI                      & \num{6,1087e-4} / \num{1,1964e-3} & \si{\radian\per\second\per\lsb} / \si{\metre\per\second\squared\per\lsb} \\
+    \texttt{LSM6\_TIMER\_PERIOD\_US} / \texttt{TEMP} & Período IMU (\SI{400}{\hertz}) e temp. & \num{2500} / \num{40} & \si{\micro\second} / ciclos \\
+    \texttt{APDS\_ENABLE / PPULSE / CTRL}        & Prox. ativa, \SI{8}{\micro\second}$\times$8, \SI{50}{\milli\ampere} $2\times$ & \texttt{0x05}/\texttt{0x47}/\texttt{0x44} & \texttt{drv\_apds9960.c} \cite{broadcom_apds9960_2015} \\
+    \texttt{APDS\_I2C\_TO / ERR / ALS / GL}      & Timeout I\textsuperscript{2}C, rec., ALS e glitch & \num{5}/\num{3}/\num{40}/\num{20} & \si{\milli\second} / ev. / cic. / \texttt{LSB} \\
     \texttt{HAL\_I2C\_RECOVER\_\allowbreak HALF\_US} & Semiperíodo \textit{bit-bang} recuperação & \num{5}     & \si{\micro\second} (\texttt{hal\_i2c\_bus.c}) \\
-    \texttt{WS2812\_RMT\_RES\_HZ}                & Resolução RMT TX para LED RGB             & \num{10000000} & \si{\hertz} (\texttt{drv\_ws2812\_rmt.c}) \\
-    \texttt{WS2812\_MAX\_BRIGHTNESS}             & Teto de brilho RGB (\SI{25}{\percent})    & \num{64}       & \num{64}/255 \cite{xinglight_ws2812b_2022} \\
+    \texttt{WS2812\_RMT\_RES\_HZ} / \texttt{BR}  & Resolução RMT e teto de brilho (\SI{25}{\percent}) & \num{10000000} / \num{64} & \si{\hertz} / LSB \cite{xinglight_ws2812b_2022} \\
     \bottomrule
   \end{tabular}
   \fonte{Extraído de \texttt{robot\_params.h}, \texttt{drv\_drv8833.c}, \texttt{drv\_encoder\_pcnt.c}, \texttt{drv\_lsm6ds3.c}, \texttt{drv\_apds9960.c} e \texttt{drv\_ws2812\_rmt.c}.}
 \end{table}
 
 % ==============================================================================
-\section{Perfis Dinâmicos e Planejamento Contínuo de Trajetórias}
+\section{Perfis Dinâmicos, Ortogonalidade Estrita e Suavização de Pivôs}
 \label{sec:apend_b_perfis_traj}
 % ==============================================================================
 
-A \tabref{apend_trajetoria} lista os tetos cinemáticos dos modos
-\texttt{PROFILE\_EXPLORE} e \texttt{PROFILE\_FAST\_RUN}, bem como as constantes
-geométricas de clotoides, diagonais e perfilagem \textit{Forward--Backward}.
+A \tabref{apend_trajetoria} lista os tetos cinemáticos recalibrados para os
+motores N20 $\num{100}{:}1$ ($\SI{150}{RPM}$) nos modos \texttt{PROFILE\_EXPLORE}
+e \texttt{PROFILE\_FAST\_RUN}, bem como os parâmetros da variação de velocidade e
+do perfil angular \textit{S-curve} em giros de \SI{90}{\deg} no próprio eixo.
 
 \begin{table}[htbp]
   \centering
   \SingleSpacing
-  \caption{Limites cinemáticos dos perfis e constantes do compilador de trajetórias.}
+  \caption{Limites cinemáticos dos perfis e constantes do planejador ortogonal de pivôs \SI{90}{\deg}.}
   \label{tab:apend_trajetoria}
   \scriptsize
   \setlength{\tabcolsep}{4pt}
@@ -148,46 +143,42 @@ geométricas de clotoides, diagonais e perfilagem \textit{Forward--Backward}.
     \toprule
     \textbf{Macro / Símbolo C17} & \textbf{Descrição Funcional} & \textbf{Valor} & \textbf{Unidade / Fonte} \\
     \midrule
-    \texttt{EXPLORE\_V\_MAX\_MM\_S}              & Velocidade máxima em reta (exploração)    & \num{450,0}   & \si{\milli\metre\per\second} \\
-    \texttt{EXPLORE\_V\_TURN\_MM\_S}             & Velocidade em curva (exploração)          & \num{260,0}   & \si{\milli\metre\per\second} \\
-    \texttt{EXPLORE\_ACCEL\_MM\_S2}              & Aceleração longitudinal (exploração)      & \num{1800,0}  & \si{\milli\metre\per\second\squared} \\
-    \texttt{EXPLORE\_DECEL\_MM\_S2}              & Desaceleração longitudinal (exploração)   & \num{2000,0}  & \si{\milli\metre\per\second\squared} \\
-    \texttt{EXPLORE\_OMEGA\_\allowbreak MAX\_RAD\_S} & Teto de velocidade angular (exploração) & \num{8,0}    & \si{\radian\per\second} \\
-    \texttt{EXPLORE\_ALPHA\_\allowbreak MAX\_RAD\_S2} & Teto de aceleração angular (exploração) & \num{45,0}  & \si{\radian\per\second\squared} \\
-    \texttt{FAST\_V\_MAX\_MM\_S}                 & Velocidade máxima em reta (\texttt{FAST\_RUN}) & \num{1400,0} & \si{\milli\metre\per\second} \\
-    \texttt{FAST\_V\_TURN\_90\_MM\_S}            & Velocidade nominal em curva \SI{90}{\deg} & \num{550,0}   & \si{\milli\metre\per\second} \\
-    \texttt{FAST\_V\_TURN\_180\_MM\_S}           & Velocidade nominal em curva \SI{180}{\deg}& \num{480,0}   & \si{\milli\metre\per\second} \\
-    \texttt{FAST\_V\_DIAG\_MM\_S}                & Velocidade em reta diagonal \SI{45}{\deg} & \num{1100,0}  & \si{\milli\metre\per\second} \\
-    \texttt{FAST\_ACCEL\_MM\_S2}                 & Aceleração máxima (\texttt{FAST\_RUN})    & \num{4500,0}  & \si{\milli\metre\per\second\squared} \\
-    \texttt{FAST\_DECEL\_MM\_S2}                 & Desaceleração máxima (\texttt{FAST\_RUN}) & \num{5000,0}  & \si{\milli\metre\per\second\squared} \\
-    \texttt{FAST\_JERK\_MAX\_MM\_S3}             & Limite de \textit{jerk} \textit{S-curve} (\texttt{FAST\_RUN}) & \num{35000,0} & \si{\milli\metre\per\second\cubed} \\
-    \texttt{FAST\_OMEGA\_MAX\_RAD\_S}            & Teto de velocidade angular (\texttt{FAST\_RUN}) & \num{14,0} & \si{\radian\per\second} \\
-    \texttt{FAST\_ALPHA\_MAX\_RAD\_S2}           & Teto de aceleração angular (\texttt{FAST\_RUN}) & \num{90,0} & \si{\radian\per\second\squared} \\
-    \texttt{MU\_FLOOR\_DEFAULT}                  & Coeficiente de atrito padrão ($\muFloor$) & \num{0,65}    & adimensional \\
-    \texttt{GRAVITY\_DEFAULT\_M\_S2}             & Gravidade padrão pré-calibração           & \num{9,80665} & \si{\metre\per\second\squared} \\
-    \texttt{TRAJ\_CLOTHOID\_\allowbreak NOMINAL\_MM} & Clotoide nominal em \texttt{FAST\_RUN} & \num{15,0}   & \si{\milli\metre} (\SI{10,0} exploração) \\
-    \texttt{TRAJ\_CORNER\_MARGIN\_MM}            & Margem geométrica no cálculo de $R_{\max}$ & \num{10,0}  & \si{\milli\metre} \\
-    \texttt{TRAJ\_LAT\_MU\_FACTOR}               & Fator de reserva lateral ($0{,}75\,\muFloor g$) & \num{0,75} & adimensional \\
-    \texttt{TRAJ\_MIN\_RADIUS\_MM}               & Raio mínimo não degenerado ($R_{\min}$)   & \num{25,0}    & \si{\milli\metre} \\
-    \texttt{TRAJ\_DIAG\_MIN\_GAP\_MM}            & Vão mínimo para liberar diagonal \SI{45}{\deg} & \num{152,0} & \si{\milli\metre} \\
+    \texttt{EXPLORE\_V\_MAX\_MM\_S}              & Velocidade máxima em reta (exploração)    & \num{260,0}   & \si{\milli\metre\per\second} (\texttt{robot\_params.h}) \\
+    \texttt{EXPLORE\_V\_TURN\_MM\_S}             & Teto pré/pós-pivô de \SI{90}{\deg} (exploração) & \num{140,0} & \si{\milli\metre\per\second} (\texttt{robot\_params.h}) \\
+    \texttt{EXPLORE\_ACCEL / DECEL\_MM\_S2}      & Aceleração / desaceleração (exploração)   & \num{900,0} / \num{1100,0} & \si{\milli\metre\per\second\squared} \\
+    \texttt{EXPLORE\_OMEGA / ALPHA\_MAX}         & Tetos angulares em reta (exploração)      & \num{3,8} / \num{18,0} & \si{\radian\per\second} / \si{\radian\per\second\squared} \\
+    \texttt{EXPLORE\_PIVOT\_OMEGA / ALPHA}       & Tetos angulares em pivô \SI{90}{\deg} (expl.) & \num{2,20} / \num{7,5} & \si{\radian\per\second} / \si{\radian\per\second\squared} \\
+    \texttt{FAST\_V\_MAX\_MM\_S}                 & Velocidade máxima em reta (\texttt{FAST\_RUN}) & \num{440,0} & \si{\milli\metre\per\second} ($v_{\mathrm{nl}}=522,3$) \\
+    \texttt{FAST\_V\_TURN\_90 / 180\_MM\_S}      & Teto entrada/saída pivô \SI{90}{\deg} / \SI{180}{\deg} & \num{200,0} / \num{160,0} & \si{\milli\metre\per\second} (\texttt{robot\_params.h}) \\
+    \texttt{FAST\_ACCEL / DECEL\_MM\_S2}         & Aceleração / desaceleração (\texttt{FAST\_RUN}) & \num{1500,0} / \num{1800,0} & \si{\milli\metre\per\second\squared} \\
+    \texttt{FAST\_JERK\_MAX\_MM\_S3}             & Limite de \textit{jerk} linear (\texttt{FAST\_RUN}) & \num{12000,0} & \si{\milli\metre\per\second\cubed} (\num{18000} expl.) \\
+    \texttt{FAST\_OMEGA / ALPHA\_MAX}            & Tetos angulares em reta (\texttt{FAST\_RUN}) & \num{5,2} / \num{28,0} & \si{\radian\per\second} / \si{\radian\per\second\squared} \\
+    \texttt{FAST\_PIVOT\_OMEGA / ALPHA}          & Tetos angulares em pivô \SI{90}{\deg} (\texttt{FAST}) & \num{2,80} / \num{10,5} & \si{\radian\per\second} / \si{\radian\per\second\squared} \\
+    \texttt{TURN\_APPROACH\_SLOW\_DIST\_MM}      & Janela rampa cossenoidal pré-pivô         & \num{90,0}    & \si{\milli\metre} (\texttt{robot\_params.h}) \\
+    \texttt{TURN\_APPROACH\_DECEL\_SCALE}        & Atenuação de desaceleração pré-pivô       & \num{0,72}    & fator (\texttt{robot\_params.h}) \\
+    \texttt{TURN\_EXIT\_ACCEL\_SCALE}            & Atenuação de arrancada pós-pivô \SI{90}{\deg} & \num{0,80} & fator (\texttt{robot\_params.h}) \\
+    \texttt{PIVOT\_JERK\_MAX\_RAD\_S3}           & Limite de \textit{jerk} angular \textit{S-curve} & \num{85,0} & \si{\radian\per\second\cubed} ($2\times$ frenagem) \\
+    \texttt{PIVOT\_MIN\_START\_OMEGA} / \texttt{CREEP} & Banda inicial e zona de pouso linear & \num{0,45} / \num{0,14} & \si{\radian\per\second} / \si{\radian} \\
+    \texttt{MOTION\_POST\_TURN\_SETTLE\_MS}      & Bloqueio IR pós-pivô (\texttt{turn\_gating}) & \num{60}     & \si{\milli\second} (\texttt{robot\_params.h}) \\
+    \texttt{MU\_FLOOR\_DEFAULT} / \texttt{GRAVITY} & Atrito padrão e gravidade local inicial & \num{0,65} / \num{9,80665} & adim. / \si{\metre\per\second\squared} \\
     \bottomrule
   \end{tabular}
   \fonte{Extraído de \texttt{robot\_params.h}, \texttt{trajectory\_planner.h} e \texttt{trajectory\_planner.c} (2026).}
 \end{table}
 
 % ==============================================================================
-\section{Controle em Malha Fechada, RLS \texorpdfstring{$3\times 3$}{3x3} e Fuzzy-PID}
+\section{Controle em Malha Fechada, RLS \texorpdfstring{$3\times 3$}{3x3}, Fuzzy-PID e Anti-Tremor}
 \label{sec:apend_b_controle_ml}
 % ==============================================================================
 
-A \tabref{apend_controle_ml} reúne todos os ganhos iniciais de controle,
-parâmetros do filtro derivativo, constantes de \textit{anti-windup}, limites de
-segurança frontal e faixas de adaptação do componente \texttt{mm\_ml\_adaptive}.
+A \tabref{apend_controle_ml} reúne todos os ganhos de controle cascata e de
+pivô suavizado, parâmetros do filtro derivativo, limites frontais e adaptativos
+de \texttt{motion\_ctrl.c} e \texttt{ml\_adaptive.c}.
 
 \begin{table}[htbp]
   \centering
   \SingleSpacing
-  \caption{Parâmetros do controlador unificado (\SI{1000}{\hertz}), RLS $3\times 3$, Fuzzy-PID e atrito.}
+  \caption{Parâmetros do controlador unificado (\SI{1000}{\hertz}), RLS $3\times 3$, Fuzzy-PID e anti-tremor.}
   \label{tab:apend_controle_ml}
   \scriptsize
   \setlength{\tabcolsep}{4pt}
@@ -196,33 +187,28 @@ segurança frontal e faixas de adaptação do componente \texttt{mm\_ml\_adaptiv
     \textbf{Macro / Símbolo C17} & \textbf{Descrição Funcional} & \textbf{Valor} & \textbf{Unidade / Fonte} \\
     \midrule
     \texttt{CTRL\_LOOP\_HZ} / \texttt{DT\_S}     & Taxa e passo da malha de controle         & \num{1000} / \num{0,001} & \si{\hertz} / \si{\second} \\
-    \texttt{KP\_VEL\_LIN\_INIT}                  & Ganho P velocidade linear                 & \num{0,0014}  & $(\si{\milli\metre\per\second})\inv$ \\
-    \texttt{KI\_VEL\_LIN\_INIT}                  & Ganho I velocidade linear                 & \num{0,0120}  & $(\si{\milli\metre})\inv$ \\
-    \texttt{KD\_VEL\_LIN\_INIT}                  & Ganho D velocidade linear (medição)       & \num{0,00002} & \si{\second\squared\per\milli\metre} \\
-    \texttt{KP\_OMEGA\_INIT}                     & Ganho P velocidade angular                & \num{0,065}   & \si{\second\per\radian} \\
-    \texttt{KI\_OMEGA\_INIT}                     & Ganho I velocidade angular                & \num{0,450}   & \si{\radian\inv} \\
-    \texttt{KD\_OMEGA\_INIT}                     & Ganho D velocidade angular                & \num{0,0008}  & \si{\second\squared\per\radian} \\
-    \texttt{KP\_HEADING\_INIT} / \texttt{KD}     & Malha externa de orientação               & \num{6,0} / \num{0,18} & \si{\second\inv} / adim. \\
-    \texttt{KP\_WALL\_ALIGN\_INIT} / \texttt{KD} & Alinhamento lateral por paredes           & \num{0,025} / \num{0,004} & \si{\radian\per\second\per\milli\metre} / \si{\radian\per\milli\metre} \\
-    \texttt{WALL\_ALIGN\_MAX\_\allowbreak OMEGA\_RAD\_S} & Saturação de correção lateral    & \num{2,5}     & \si{\radian\per\second} \\
-    \texttt{MC\_LPF\_40HZ\_ALPHA}                & Coeficiente LPF \SI{40}{\hertz} ($dt=\SI{1}{\milli\second}$) & \num{0,200852} & \texttt{motion\_ctrl.c} \\
-    \texttt{MC\_ANTI\_WINDUP\_KB}                & Ganho de \textit{back-calculation} ($K_b$) & \num{12,0}   & \si{\second\inv} (\texttt{motion\_ctrl.c}) \\
-    \texttt{MC\_INTEGRAL\_MAX\_U}                & Saturação dos termos integrais            & \num{\pm 0,60}& u.n. (\texttt{motion\_ctrl.c}) \\
-    \texttt{MC\_FRONT\_HARD\_\allowbreak STOP\_MM} & Trava de parada absoluta IR frontal     & \num{16,0}    & \si{\milli\metre} (\texttt{motion\_ctrl.c}) \\
-    \texttt{FRONT\_STOP\_DIST\_MM}               & Limiar de desaceleração preventiva IR     & \num{42,0}    & \si{\milli\metre} (\texttt{robot\_params.h}) \\
-    \texttt{MC\_FRONT\_GOAL\_\allowbreak TARGET\_MM} & Distância alvo à parede na meta       & \num{30,5}    & \si{\milli\metre} (\texttt{motion\_ctrl.c}) \\
-    \texttt{MC\_PIVOT\_TOL\_RAD} / \texttt{TO}   & Tolerância e timeout em \texttt{SEG\_PIVOT} & \num{0,025} / \num{2,5} & \si{\radian} / \si{\second} \\
-    \texttt{STALL\_PWM\_MIN} / \texttt{VEL\_MAX} & Critério de detecção de \textit{stall}    & \num{0,45} / \num{15,0} & u.n. / \si{\milli\metre\per\second} \\
-    \texttt{STALL\_TIMEOUT\_MS}                  & Persistência mínima para travar \textit{stall} & \num{250} & \si{\milli\second} \\
+    \texttt{KP\_VEL\_LIN\_INIT}                  & Ganho P linear ($100{:}1$ / $\SI{150}{RPM}$) & \num{0,0022} & $(\si{\milli\metre\per\second})\inv$ \\
+    \texttt{KI\_VEL\_LIN\_INIT} / \texttt{KD}    & Ganhos I / D lineares na medição          & \num{0,0180} / \num{3e-5} & $(\si{\milli\metre})\inv$ / \si{\second\squared\per\milli\metre} \\
+    \texttt{KP\_OMEGA\_INIT}                     & Ganho P angular nominal                   & \num{0,140}   & \si{\second\per\radian} (\texttt{robot\_params.h}) \\
+    \texttt{KI\_OMEGA\_INIT} / \texttt{KD}       & Ganhos I / D angulares nominais           & \num{0,900} / \num{0,0015} & \si{\radian\inv} / \si{\second\squared\per\radian} \\
+    \texttt{PIVOT\_PID\_KP/KI/KD\_SCALE}         & Escala suave do PID em \texttt{SEG\_PIVOT} & \num{0,72}/\num{0,45}/\num{1,15} & multiplicadores (\texttt{robot\_params.h}) \\
+    \texttt{KP\_HEADING\_INIT} / \texttt{KD}     & Malha externa de orientação               & \num{5,5} / \num{0,20} & \si{\second\inv} / adim. \\
+    \texttt{KP\_WALL\_ALIGN\_INIT} / \texttt{KD} & Alinhamento lateral ($\pm\SI{5}{\milli\metre}$) & \num{0,032} / \num{0,005} & \si{\radian\per\second\per\milli\metre} / \si{\radian\per\milli\metre} \\
+    \texttt{WALL\_ALIGN\_MAX\_\allowbreak OMEGA\_RAD\_S} & Saturação de correção lateral    & \num{2,0}     & \si{\radian\per\second} (\texttt{robot\_params.h}) \\
+    \texttt{MC\_LPF\_40HZ\_ALPHA} / \texttt{KB}  & LPF \SI{40}{\hertz} e \textit{anti-windup} ($K_b$) & \num{0,200852} / \num{12,0} & adim. / \si{\second\inv} ($I_{\max}=\pm\num{0,60}$) \\
+    \texttt{KP\_FRONT\_DIST\_INIT} / \texttt{LOCK} & Ganho frontal IR e janela de meta      & \num{3,5} / \num{58,0} & adim. / \si{\milli\metre} (\texttt{motion\_ctrl.c}) \\
+    \texttt{MC\_FRONT\_HARD / STOP / GOAL}       & Travas frontais hard / pré / meta         & \num{8,5} / \num{24,0} / \num{31,45} & \si{\milli\metre} (\texttt{motion\_ctrl.c}) \\
+    \texttt{MC\_PIVOT\_PREBACK}                  & Pré-recuo se face $< \SI{18}{\milli\metre}$ & \num{24,0} (máx \num{20}) & \si{\milli\metre} (\texttt{motion\_ctrl.c}) \\
+    \texttt{MC\_PIVOT\_TOL\_RAD} / \texttt{TO}   & Tolerância e timeout em \texttt{SEG\_PIVOT} & \num{0,016} / \num{2,6} & \si{\radian} / \si{\second} \\
+    \texttt{STALL\_PWM\_MIN} / \texttt{VEL} / \texttt{TO} & Critério \textit{stall} (IMU: \num{0,45}/\SI{430}{\milli\second}) & \num{0,30} / \num{10,0} / \num{250} & u.n. / \si{\milli\metre\per\second} / \si{\milli\second} \\
     \texttt{RLS\_LAMBDA\_FORGET}                 & Fator de esquecimento RLS ($\lambdaForget$) & \num{0,995} & \SI{100}{\hertz} (\texttt{robot\_params.h}) \\
-    \texttt{ML\_RLS\_KS\_INIT/MIN/MAX}           & Atrito seco $K_s$ inicial e faixa         & \num{0,080}   & [\num{0,020}; \num{0,350}] u.n. \\
-    \texttt{RLS\_KV\_INIT} / \texttt{MIN/MAX}    & Ganho $K_v$ inicial e faixa               & \num{0,0011}  & [\num{3e-4}; \num{4e-3}] $(\si{\milli\metre\per\second})\inv$ \\
-    \texttt{ML\_RLS\_KA\_INIT/MIN/MAX}           & Inércia $K_a$ inicial e faixa             & \num{4e-5}    & [0; \num{5e-4}] $(\si{\milli\metre\per\second\squared})\inv$ \\
-    \texttt{ML\_RLS\_V\_GATE\_MM\_S}             & Velocidade mínima para atualização RLS    & \num{30,0}    & \si{\milli\metre\per\second} (\texttt{ml\_adaptive.c}) \\
-    \texttt{ML\_RLS\_PWM\_DEAD/SAT}              & Faixa linear PWM admitida no RLS          & [\num{0,03}; \num{0,95}] & u.n. (\texttt{ml\_adaptive.c}) \\
-    \texttt{ML\_MU\_MIN} / \texttt{MAX}          & Faixa admissível para $\muFloor$ online   & [\num{0,35}; \num{1,15}] & adim. (\texttt{ml\_adaptive.c}) \\
-    \texttt{ML\_IR\_ADAPT\_ETA} / \texttt{SCALE} & Taxa e faixa da escala adaptativa IR      & \num{0,002}   & [\num{0,85}; \num{1,15}] (\texttt{ml\_adaptive.c}) \\
-    $\gammaP, \gammaI, \gammaD$ (limites)        & Saturação dos fatores Fuzzy-PID Sugeno    & [\num{0,60}; \num{1,80}] & $\gammaI \in [\num{0,40}; \num{1,30}]$, $\gammaD \in [\num{0,70}; \num{1,80}]$ \\
+    \texttt{ML\_RLS\_KS\_INIT/MIN/MAX}           & Atrito seco $K_s$ inicial e faixa         & \num{0,090}   & [\num{0,015}; \num{0,400}] u.n. \\
+    \texttt{RLS\_KV\_INIT} / \texttt{MIN/MAX}    & Ganho $K_v$ inicial e faixa ($100{:}1$)   & \num{0,00190} & [\num{4e-4}; \num{6,5e-3}] $(\si{\milli\metre\per\second})\inv$ \\
+    \texttt{ML\_RLS\_KA\_INIT/MIN/MAX}           & Inércia $K_a$ inicial e faixa             & \num{2,5e-4}  & [0; \num{2e-3}] $(\si{\milli\metre\per\second\squared})\inv$ \\
+    \texttt{ML\_RLS\_V\_GATE} / \texttt{PWM}     & Gate velocidade e faixa PWM linear        & \num{30,0}    & [\num{0,03}; \num{0,92}] u.n. \\
+    \texttt{ML\_MU\_MIN} / \texttt{MAX} / \texttt{IR\_ETA} & Faixa $\muFloor$ e taxa $\hat{\sigma}_{\mathrm{IR}}$ & [\num{0,35};\num{1,15}] / \num{0,002} & $[\num{0,85}; \num{1,15}]$ (\texttt{ml\_adaptive.c}) \\
+    Anti-tremor (\texttt{ml\_heading\_vib\_step}) & Extrator, biquad $H(0)=1$, trava viés     & \SI{32}{\hertz} / \num{70}\to\SI{18}{\hertz} & freeze $L_{\mathrm{vib}}>\num{0,22}$ \\
+    Fuzzy-PID ($\gamma_P,\gamma_I,\gamma_D$)     & Normalização ($\SI{14,4}{\milli\metre}$; $\SI{80}{\milli\metre\per\second}$) & [\num{0,60}; \num{1,80}] & $\gamma_I\in[\num{0,40};\num{1,30}]$, $\gamma_D\in[\num{0,70};\num{1,80}]$ \\
     \bottomrule
   \end{tabular}
   \fonte{Extraído de \texttt{robot\_params.h}, \texttt{motion\_ctrl.c} e \texttt{ml\_adaptive.c} (2026).}
@@ -234,14 +220,14 @@ segurança frontal e faixas de adaptação do componente \texttt{mm\_ml\_adaptiv
 % ==============================================================================
 
 A \tabref{apend_calib_ekf} documenta as constantes de convergência da
-autocalibração em quatro fases, bem como os ruídos $\procQ(\Delta t)$,
-variâncias $\measR$, fator de inflação de escorregamento e parâmetros do
-\textit{ring buffer} espacial de \texttt{mm\_kinematics}.
+autocalibração 3D arbitrária, metrologia longa de rodas ($\SI{2880}{\milli\metre}$)
+e regressão IRLS Huber--Cauchy, bem como os ruídos $\procQ(\Delta t)$, variâncias
+$\measR$ e parâmetros do \textit{ring buffer} espacial de \texttt{mm\_kinematics}.
 
 \begin{table}[htbp]
   \centering
   \SingleSpacing
-  \caption{Parâmetros da autocalibração 3D e do EKF 6-DOF no domínio espacial.}
+  \caption{Parâmetros da autocalibração 3D, regressão IR robusta e do EKF 6-DOF no domínio espacial.}
   \label{tab:apend_calib_ekf}
   \scriptsize
   \setlength{\tabcolsep}{4pt}
@@ -249,26 +235,26 @@ variâncias $\measR$, fator de inflação de escorregamento e parâmetros do
     \toprule
     \textbf{Macro / Símbolo C17} & \textbf{Descrição Funcional} & \textbf{Valor} & \textbf{Unidade / Fonte} \\
     \midrule
-    \texttt{CALIB\_REST\_DURATION\_MS}           & Janela de repouso (Fase~1, Welford)       & \num{1000}    & \si{\milli\second} (\texttt{imu\_auto\_calib.c}) \\
-    \texttt{CALIB\_REST\_MAX\_\allowbreak GYRO\_VAR} & Variância máxima admitida em repouso  & \num{1e-4}    & \si{\radian\squared\per\second\squared} \\
-    \texttt{CALIB\_LINEAR\_PULSE\_MM}            & Deslocamento do pulso linear (Fase~2)     & \num{\pm 50,0}& \si{\milli\metre} (\texttt{imu\_auto\_calib.c}) \\
-    \texttt{CALIB\_ROTATE\_RAD}                  & Giro \textit{in-place} $\pm\pi/2$ (Fase~3)& \num{1,5708}  & \si{\radian} (\SI{90}{\deg}) \\
-    \texttt{CALIB\_GN\_ITERS}                    & Iterações Gauss--Newton para curvas IR    & \num{5}       & iterações (\texttt{imu\_auto\_calib.c}) \\
-    \texttt{CALIB\_IR\_MAX\_SAMPLES}             & Capacidade do buffer de captura IR        & \num{256}     & amostras (\texttt{imu\_auto\_calib.c}) \\
-    \texttt{EST\_SG\_LEN}                        & Janela Savitzky--Golay para $\alphaz$     & \num{5}       & pontos (\texttt{state\_estimator.c}) \\
-    \texttt{EST\_SPATIAL\_DS\_MM}                & Incremento do domínio espacial ($\dsStep$) & \num{2,0}     & \si{\milli\metre} (\texttt{state\_estimator.c}) \\
-    \texttt{EST\_SPATIAL\_RING\_LEN}             & Comprimento do \textit{ring buffer} (\SI{256}{\milli\metre}) & \num{128} & bins (\texttt{state\_estimator.c}) \\
-    \texttt{EST\_EDGE\_SLOPE\_THRESH}            & Limiar de borda $\absval{\mathrm{d}\dPerp{}/\mathrm{d}s}$ & \num{3,5} & \si{\milli\metre\per\milli\metre} \\
-    \texttt{EST\_EDGE\_MIN\_GAP\_MM}             & Distância mínima entre resets de borda    & \num{80,0}    & \si{\milli\metre} (\texttt{state\_estimator.c}) \\
-    \texttt{EST\_R\_V\_ENC\_BASE}                & Variância base vel. linear (encoder)      & \num{324,0}   & $18^2$ \si{\milli\metre\squared\per\second\squared} \\
-    \texttt{EST\_R\_W\_ENC\_BASE}                & Variância base vel. angular (encoder)     & \num{0,01}    & $0{,}10^2$ \si{\radian\squared\per\second\squared} \\
-    \texttt{EST\_R\_GYRO\_Z}                     & Variância do giroscópio Z no EKF          & \num{6,4e-5}  & $0{,}008^2$ \si{\radian\squared\per\second\squared} \\
-    \texttt{EST\_R\_WALL\_2\_LAT} / \texttt{1\_LAT} & Variância lateral (2 vs. 1 parede)     & \num{25,0} / \num{121,0} & $5^2$ / $11^2$ \si{\milli\metre\squared} \\
-    \texttt{EST\_R\_WALL\_THETA} / \texttt{EDGE} & Variância angular / borda longitudinal    & \num{2,025e-3} / \num{16,0} & \si{\radian\squared} / \si{\milli\metre\squared} \\
-    \texttt{SLIP\_RESIDUAL\_\allowbreak THRESH\_MM\_S} & Limiar de detecção de \textit{slip} & \num{180,0}   & \si{\milli\metre\per\second} (\texttt{robot\_params.h}) \\
+    \texttt{CALIB\_REST\_DURATION\_MS}           & Janela de repouso (Fase~1, Welford)       & \num{1200}    & \si{\milli\second} (\texttt{imu\_auto\_calib.c}) \\
+    \texttt{CALIB\_REST\_MAX\_\allowbreak GYRO\_VAR} & Variância máxima admitida em repouso  & \num{2e-4}    & \si{\radian\squared\per\second\squared} \\
+    \texttt{CALIB\_LINEAR\_PULSE\_MM}            & Deslocamento do pulso linear (Fase~3A)    & \num{\pm 70,0}& \si{\milli\metre} (\texttt{imu\_auto\_calib.c}) \\
+    \texttt{CALIB\_ROTATE\_RAD}                  & Giro \textit{in-place} $\pm\pi/2$ (Fase~2/3B) & \num{1,5708} & \si{\radian} (\SI{90}{\deg}) \\
+    Iterações LM / \texttt{CALIB\_IR\_MAX}       & IRLS Huber--Cauchy LM e buffer IR         & \num{10} / \num{256} & iters / amostras (\texttt{imu\_auto\_calib.c}) \\
+    \texttt{EST\_SG\_LEN}                        & Janela Savitzky--Golay 3D ($\vet{\alpha}_b$) & \num{5}    & pontos (\texttt{state\_estimator.c}) \\
+    \texttt{EST\_SPATIAL\_DS\_MM} / \texttt{RING} & Passo espacial ($\dsStep$) e \textit{ring buffer} & \num{2,0} / \num{128} & \si{\milli\metre} / bins (\SI{256}{\milli\metre}) \\
+    \texttt{EST\_EDGE\_SLOPE} / \texttt{GAP} / \texttt{GATE} & Borda IR ($\absval{\mathrm{d}d/\mathrm{d}s}$), passo e janela & \num{3,5}/\num{80,0}/\num{15,0} & - / \si{\milli\metre} / \si{\milli\metre} \\
+    \texttt{EST\_R\_V\_ENC\_BASE}                & Variância base vel. linear (encoder)      & \num{256,0}   & $16^2$ \si{\milli\metre\squared\per\second\squared} \\
+    \texttt{EST\_R\_W\_ENC\_BASE} / \texttt{NO\_IMU} & Variância angular enc. (com / sem IMU) & \num{0,0081} / \num{9e-4} & $0{,}09^2$ / $0{,}03^2$ \si{\radian\squared\per\second\squared} \\
+    \texttt{EST\_R\_V / W\_MODEL\_FALLBACK}      & Variância do observador motor sem encoders & \num{2025,0} / \num{0,0784} & $45^2$ / $0{,}28^2$ \\
+    \texttt{EST\_R\_GYRO\_Z}                     & Variância base do giroscópio Z no EKF     & \num{1,0e-4}  & $0{,}010^2$ \si{\radian\squared\per\second\squared} \\
+    \texttt{EST\_R\_WALL\_2\_LAT} / \texttt{1\_LAT} & Variância lateral (2 vs. 1 parede)     & \num{20,25} / \num{100,0} & $4{,}5^2$ / $10^2$ \si{\milli\metre\squared} \\
+    \texttt{EST\_R\_WALL\_FRONT\_LONG}           & Variância bloqueio longitudinal frontal   & \num{25,0}    & $5{,}0^2$ \si{\milli\metre\squared} \\
+    \texttt{EST\_R\_WALL\_THETA} / \texttt{EDGE} & Variância angular / borda longitudinal    & \num{1,6e-3} / \num{16,0} & \si{\radian\squared} / \si{\milli\metre\squared} \\
+    \texttt{SLIP\_RESIDUAL\_\allowbreak THRESH\_MM\_S} & Limiar de detecção de \textit{slip} & \num{95,0}    & \si{\milli\metre\per\second} (\texttt{robot\_params.h}) \\
     \texttt{EST\_SLIP\_INFLATE\_\allowbreak FACTOR} & Inflação $\measR_{\mathrm{enc}}$ no \textit{slip} & \num{25,0} & multiplicador \\
-    $\diag{\procQ}$ (\texttt{state\_estimator.c}) & Ruído de processo $[x, y, \theta, v, \omega, \biasWz]$ & \multicolumn{2}{>{\raggedright\arraybackslash}p{5.8cm}@{}}{$[0{,}02\Delta t,\; 0{,}02\Delta t,\; 10^{-5}\Delta t,$ \newline $2{,}5{\cdot}10^5\Delta t^2,\; 8000\Delta t^2,\; 10^{-6}\Delta t]$} \\
-    $\diag{\covEKF_0}$ (reset EKF)               & Covariância inicial após reset de pose    & \multicolumn{2}{>{\raggedright\arraybackslash}p{5.8cm}@{}}{$[25{,}0;\; 25{,}0;\; 0{,}02;\; 100{,}0;\; 0{,}25;\; 0{,}002]$} \\
+    \texttt{IMU\_BIAS\_WZ\_MAX\_ABS\_RAD\_S}     & Teto de segurança para deriva de $\biasWz$ & \num{0,035}  & \si{\radian\per\second} (\texttt{robot\_params.h}) \\
+    $\diag{\procQ}$ (\texttt{state\_estimator.c}) & Ruído processo ($s_a = \min(30, r_a)$) & \multicolumn{2}{>{\raggedright\arraybackslash}p{5.8cm}@{}}{$[0{,}02\Delta t,\; 0{,}02\Delta t,\; 10^{-5}\Delta t,$ \newline $2{,}0{\cdot}10^5\Delta t^2 s_a,\; 9000\Delta t^2,\; 2{\cdot}10^{-7}\Delta t]$} \\
+    $\diag{\covEKF_0}$ (reset EKF)               & Covariância inicial após reset de pose    & \multicolumn{2}{>{\raggedright\arraybackslash}p{5.8cm}@{}}{$[20{,}0;\; 20{,}0;\; 0{,}015;\; 80{,}0;\; 0{,}20;\; 0{,}0008]$} \\
     \bottomrule
   \end{tabular}
   \fonte{Extraído de \texttt{imu\_auto\_calib.c}, \texttt{state\_estimator.c} e \texttt{robot\_params.h} (2026).}
@@ -280,9 +266,9 @@ variâncias $\measR$, fator de inflação de escorregamento e parâmetros do
 % ==============================================================================
 
 A \tabref{apend_mapa_solver_sup} organiza as constantes do filtro Bayesiano em
-\textit{log-odds}, o modelo físico de custos em milissegundos do planejador
-Dijkstra/A* de \num{1024} estados, a supervisão de aceno/\textit{stall} e os
-limites de tempo do torneio X~TUR.
+\textit{log-odds}, os limiares do mapeador adaptados à tolerância de $\pm\SI{5}{\milli\metre}$,
+o modelo físico de custos em milissegundos do planejador Dijkstra/A* de \num{1024}
+estados, a supervisão de aceno/\textit{stall} e os limites da competição X~TUR.
 
 \begin{table}[htbp]
   \centering
@@ -298,16 +284,17 @@ limites de tempo do torneio X~TUR.
     \texttt{MAZE\_LOGODDS\_MAX} / \texttt{BORDER} & Saturação \textit{log-odds} e borda externa & \num{12,0} / \num{12,0} & nats (\texttt{maze\_map.h}) \\
     \texttt{MAZE\_LOGODDS\_\allowbreak CONF\_THRESH} & Limiar absoluto de confirmação & \num{1,2} & nats (\texttt{maze\_map.h}) \\
     \texttt{MAZE\_LOGODDS\_OBS\_\allowbreak EVENT/CONT} & Pesos de evidência (evento / \SI{100}{\hertz}) & \num{2,0} / \num{0,7} & nats (\texttt{maze\_map.h}) \\
-    \texttt{MAZE\_DIM\_ANOMALY\_\allowbreak THRESH\_MM} & Limiar de anomalia dimensional & \num{15,0} & \si{\milli\metre} (\texttt{maze\_map.h}) \\
+    \texttt{MAZE\_DIM\_ANOMALY\_\allowbreak THRESH\_MM} & Limiar de anomalia dimensional & \num{5,0} & \si{\milli\metre} (\texttt{maze\_map.h}) \\
     \texttt{MAPPER\_GEOM\_EMA\_ALPHA}            & Fator EMA da geometria medida ($\alpha_{\mathrm{EMA}}$) & \num{0,35} & adim. (\texttt{maze\_map.c}) \\
-    \texttt{MAPPER\_SIDE\_TANG\_MAX\_MM}         & Janela tangencial anti-postes IR          & \num{52,0}    & \si{\milli\metre} (\texttt{maze\_map.c}) \\
+    \texttt{MAPPER\_MAX\_HEADING\_\allowbreak ERR\_RAD} & Alinhamento angular máximo IR     & \num{0,16} & \si{\radian} ($\approx \SI{9,2}{\deg}$) \\
+    \texttt{MAPPER\_SIDE\_TANG\_MAX\_MM}         & Janela tangencial anti-postes IR          & \num{68,0}    & \si{\milli\metre} (\texttt{maze\_map.c}) \\
     \texttt{SOLVER\_CELL\_COUNT} / \texttt{STATE}& Células e estados orientados $(x,y,\mathrm{dir})$ & \num{256} / \num{1024} & \texttt{maze\_solver.c} \\
     \texttt{SOLVER\_STRAIGHT\_F1/F2/F3}          & Progressão de velocidade em retas         & \num{0,55}/\num{0,78}/\num{1,00} & \texttt{maze\_solver.c} \\
-    \texttt{SOLVER\_TURN90\_\allowbreak OVERHEAD\_MS} & Penalidade base por curva \SI{90}{\deg} & \num{85,0} & \si{\milli\second} (\texttt{maze\_solver.c}) \\
-    \texttt{SOLVER\_UTURN180\_\allowbreak PENALTY\_MS} & Penalidade por inversão \SI{180}{\deg} & \num{650,0} & \si{\milli\second} (\texttt{maze\_solver.c}) \\
-    \texttt{SOLVER\_A\_STAR\_\allowbreak MIN\_STEP\_MS} & Custo mínimo admissível por passo A* & \num{74,0} & \si{\milli\second} (\texttt{maze\_solver.c}) \\
+    \texttt{SOLVER\_TURN90\_\allowbreak OVERHEAD\_MS} & Penalidade por pivô estrito de \SI{90}{\deg} & \num{680,0} & \si{\milli\second} (\texttt{maze\_solver.c}) \\
+    \texttt{SOLVER\_UTURN180\_\allowbreak PENALTY\_MS} & Penalidade por reversão $2\times\SI{90}{\deg}$ & \num{1400,0} & \si{\milli\second} (\texttt{maze\_solver.c}) \\
+    \texttt{SOLVER\_A\_STAR\_\allowbreak MIN\_STEP\_MS} & Custo mínimo admissível ($\num{0,95}\cdot\frac{175}{0,44}$) & \num{377,84} & \si{\milli\second} (\texttt{maze\_solver.c}) \\
     Critério \texttt{fast\_run\_ready}           & Razão de otimalidade ($\tOpt / \tKnown$)  & $\ge \num{0,98}$ & \texttt{maze\_solver.c} \\
-    \texttt{SUP\_MAX\_FAST\_SEGS}                & Capacidade do buffer de segmentos PSRAM   & \num{256}     & segs (\texttt{supervisor.c}) \\
+    \texttt{SUP\_MAX\_FAST\_SEGS}                & Capacidade do buffer de segmentos PSRAM   & \num{384}     & segs (\texttt{supervisor.c}) \\
     \texttt{SUP\_EXPLORE\_SETTLE\_US} / \texttt{STEP} & Assentamento centro / entre passos   & \num{60} / \num{40} & \si{\milli\second} (\texttt{supervisor.c}) \\
     \texttt{SUP\_STALL\_RECOVERY\_\allowbreak BACK\_MM} & Recuo de recuperação pós-\textit{stall} & \num{45,0} & \si{\milli\metre} (\texttt{supervisor.c}) \\
     \texttt{SUP\_MAX\_STALL\_RECOVERIES}         & Tentativas antes de \texttt{STATE\_FAULT} & \num{3}       & ciclos (\texttt{supervisor.c}) \\
@@ -326,12 +313,12 @@ limites de tempo do torneio X~TUR.
 \label{sec:apend_b_hw_memoria}
 % ==============================================================================
 
-A \tabref{apend_pinout} documenta a atribuição definitiva de pinos da placa
-\texttt{Waveshare ESP32-DEV-KIT-XX} com módulo \texttt{ESP32-WROVER-E}, e as
-\tabref{apend_flash_bus} e \tabref{apend_size_components} registram a tabela
-de partições Flash, os tamanhos das filas do \texttt{mm\_topic\_bus} e o
-consumo real de memória de todos os \num{16} componentes \texttt{mm\_*}
-medido por \texttt{idf.py size-components}.
+A \tabref{apend_pinout} documenta a atribuição definitiva e validada de pinos
+(\texttt{board\_pins.h}) da placa \texttt{Waveshare ESP32-DEV-KIT-XX} com módulo
+\texttt{ESP32-WROVER-E}, e as \tabref{apend_flash_bus} e \tabref{apend_size_components}
+registram a tabela de partições Flash, as capacidades das filas e dos
+\num{9} \textit{mailboxes} do \texttt{mm\_topic\_bus} e o consumo real de
+memória de todos os módulos medido por \texttt{idf.py size-components}.
 
 \begin{table}[htbp]
   \centering
@@ -351,11 +338,11 @@ medido por \texttt{idf.py size-components}.
     \texttt{PIN\_I2C1\_SCL}       & \num{23}      & \texttt{I2C\_NUM\_1} SCL (\SI{400}{\kilo\hertz}) & Compartilhado \texttt{APDS\_LEFT/RIGHT} \\
     \texttt{PIN\_I2C1\_SDA\_LEFT} & \num{5}       & \texttt{I2C\_NUM\_1} SDA Esquerdo (\texttt{0x39}) & SDA-Mux GPIO Matrix; \textit{pull-up} externo \\
     \texttt{PIN\_I2C1\_SDA\_RIGHT}& \num{15}      & \texttt{I2C\_NUM\_1} SDA Direito (\texttt{0x39}) & SDA-Mux GPIO Matrix; \texttt{MTDO} HIGH no boot \\
-    \texttt{PIN\_ENC\_L\_A} / \texttt{B} & \num{18}/\num{19} & PCNT Unidade 0 (Esq. $4\times$) & \textit{Pull-up} interno + filtro \SI{1000}{\nano\second} \\
-    \texttt{PIN\_ENC\_R\_A} / \texttt{B} & \num{14}/\num{13} & PCNT Unidade 1 (Dir. $4\times$) & \textit{Pull-up} interno + filtro \SI{1000}{\nano\second} \\
-    \texttt{PIN\_DRV\_AIN1} / \texttt{2} & \num{33}/\num{25} & MCPWM G0 Op. 0 (Motor Esq.) & \SI{25}{\kilo\hertz}, modo \textit{Slow Decay} \\
-    \texttt{PIN\_DRV\_BIN1} / \texttt{2} & \num{26}/\num{4}  & MCPWM G0 Op. 1 (Motor Dir.) & \texttt{GPIO4} exclusivo \texttt{BIN2} \\
-    \texttt{PIN\_DRV\_NSLEEP}     & \num{32}      & Saída \texttt{nSLEEP} \texttt{DRV8833} & Forçada \texttt{LOW} antes do MCPWM \\
+    \texttt{PIN\_ENC\_L\_A} / \texttt{B} & \num{13}/\num{14} & PCNT Unidade 0 (Esq. $4\times$) & \textit{Pull-up} interno + filtro \SI{1000}{\nano\second} \\
+    \texttt{PIN\_ENC\_R\_A} / \texttt{B} & \num{18}/\num{19} & PCNT Unidade 1 (Dir. $4\times$) & \textit{Pull-up} interno + filtro \SI{1000}{\nano\second} \\
+    \texttt{PIN\_DRV\_AIN1} / \texttt{2} & \num{25}/\num{33} & MCPWM G0 Op. 0 (Motor Esq.) & \SI{25}{\kilo\hertz}, modo \textit{Slow Decay} \\
+    \texttt{PIN\_DRV\_BIN1} / \texttt{2} & \num{26}/\num{32} & MCPWM G0 Op. 1 (Motor Dir.) & \texttt{DRV8833} canal B em \textit{Slow Decay} \\
+    \texttt{PIN\_DRV\_NSLEEP}     & \num{4}       & Saída \texttt{nSLEEP} \texttt{DRV8833} & \texttt{GPIO4} exclusivo; forçada \texttt{LOW} no boot \\
     \texttt{PIN\_BAT\_ADC\_OPT}   & \num{35}      & Opcional: \texttt{ADC1\_CH7} bateria & \textit{Input-only} (sem \textit{pull-up/down}) \\
     \texttt{PIN\_DRV\_NFAULT\_OPT}& \num{36}      & Opcional: falha \texttt{nFAULT} & \textit{Input-only} (requer \textit{pull-up} externo) \\
     \bottomrule
@@ -374,13 +361,13 @@ medido por \texttt{idf.py size-components}.
     \toprule
     \textbf{Partição} & \textbf{Tipo / Subtipo} & \textbf{Offset / Tamanho} & \textbf{Recurso \texttt{topic\_bus}} & \textbf{Mecanismo} & \textbf{Capac.} \\
     \midrule
-    \texttt{nvs}      & \texttt{data / nvs}      & \texttt{0x9000} / \SI{128}{\kbyte} & \texttt{ODOM..MAZE\_SUMMARY} (8) & Mailbox & \num{1} item \\
+    \texttt{nvs}      & \texttt{data / nvs}      & \texttt{0x9000} / \SI{128}{\kbyte} & \texttt{ODOM..CELL\_TRUTH} (\num{9}) & Mailbox & \num{1} item \\
     \texttt{phy\_init}& \texttt{data / phy}      & auto / \SI{4}{\kbyte}              & \texttt{HMI\_EVENT}              & FIFO    & \num{16} itens \\
     \texttt{factory}  & \texttt{app / factory}   & \texttt{0x30000} / \SI{4}{\mbyte}  & \texttt{CELL\_EVENT}             & FIFO    & \num{16} itens \\
     \texttt{coredump} & \texttt{data / coredump} & auto / \SI{64}{\kbyte}             & \texttt{TRAJECTORY\_CMD}         & FIFO    & \num{32} segs \\
     \bottomrule
   \end{tabular}
-  \fonte{Extraído de \texttt{partitions.csv} e \texttt{topic\_bus.h} (2026).}
+  \fonte{Extraído de \texttt{partitions.csv} e \texttt{topic\_bus.h} (2026). \texttt{CELL\_TRUTH} sincronizado por spinlock dedicado.}
 \end{table}
 
 \begin{table}[htbp]
@@ -394,22 +381,22 @@ medido por \texttt{idf.py size-components}.
     \toprule
     \textbf{Arquivo de Biblioteca} & \textbf{Total (\si{\byte})} & \textbf{DRAM (\si{\byte})} & \textbf{IRAM (\si{\byte})} & \textbf{Flash C. (\si{\byte})} & \textbf{Flash D. (\si{\byte})} & \textbf{PSRAM (\si{\byte})} \\
     \midrule
-    \texttt{libmm\_supervisor.a}   & \num{39122} & \num{11105} & \num{0}   & \num{8537}  & \num{0}   & \num{19480} \\
-    \texttt{libmm\_maze\_solver.a} & \num{27540} & \num{98}    & \num{0}   & \num{4882}  & \num{8}   & \num{22552} \\
-    \texttt{libmm\_kinematics.a}   & \num{23925} & \num{7527}  & \num{0}   & \num{16350} & \num{48}  & \num{0}     \\
-    \texttt{libmm\_topic\_bus.a}   & \num{23197} & \num{20209} & \num{0}   & \num{2988}  & \num{0}   & \num{0}     \\
-    \texttt{libmm\_console\_viz.a} & \num{21283} & \num{4809}  & \num{0}   & \num{8282}  & \num{0}   & \num{8192}  \\
-    \texttt{libmm\_maze\_map.a}    & \num{10831} & \num{4234}  & \num{0}   & \num{6573}  & \num{24}  & \num{0}     \\
-    \texttt{libmm\_drv\_apds9960.a}& \num{8938}  & \num{4521}  & \num{0}   & \num{4304}  & \num{113} & \num{0}     \\
-    \texttt{libmm\_trajectory.a}   & \num{8562}  & \num{0}     & \num{0}   & \num{8514}  & \num{48}  & \num{0}     \\
-    \texttt{libmm\_drv\_motors.a}  & \num{8460}  & \num{3869}  & \num{0}   & \num{4263}  & \num{328} & \num{0}     \\
-    \texttt{libmm\_hmi.a}          & \num{7252}  & \num{3817}  & \num{138} & \num{3175}  & \num{122} & \num{0}     \\
-    \texttt{libmm\_motion\_ctrl.a} & \num{7193}  & \num{189}   & \num{0}   & \num{6980}  & \num{24}  & \num{0}     \\
-    \texttt{libmm\_drv\_lsm6ds3.a} & \num{6015}  & \num{4220}  & \num{29}  & \num{1668}  & \num{98}  & \num{0}     \\
-    \texttt{libmm\_ml\_adaptive.a} & \num{3616}  & \num{152}   & \num{0}   & \num{3332}  & \num{132} & \num{0}     \\
-    \texttt{libmm\_hal\_i2c.a}     & \num{3434}  & \num{200}   & \num{0}   & \num{3056}  & \num{178} & \num{0}     \\
-    \texttt{libmm\_storage.a}      & \num{1812}  & \num{249}   & \num{0}   & \num{1563}  & \num{0}   & \num{0}     \\
-    \texttt{libmain.a}             & \num{1101}  & \num{0}     & \num{0}   & \num{1101}  & \num{0}   & \num{0}     \\
+    \texttt{libmm\_kinematics.a}   & \num{59046} & \num{11286} & \num{0}   & \num{47604} & \num{156} & \num{0}     \\
+    \texttt{libmm\_supervisor.a}   & \num{55057} & \num{11297} & \num{0}   & \num{15992} & \num{96}  & \num{27672} \\
+    \texttt{libmm\_maze\_solver.a} & \num{28174} & \num{98}    & \num{0}   & \num{5004}  & \num{8}   & \num{23064} \\
+    \texttt{libmm\_topic\_bus.a}   & \num{23580} & \num{20290} & \num{0}   & \num{3290}  & \num{0}   & \num{0}     \\
+    \texttt{libmm\_console\_viz.a} & \num{21968} & \num{4809}  & \num{0}   & \num{8967}  & \num{0}   & \num{8192}  \\
+    \texttt{libmm\_maze\_map.a}    & \num{12393} & \num{4234}  & \num{0}   & \num{8135}  & \num{24}  & \num{0}     \\
+    \texttt{libmm\_drv\_motors.a}  & \num{9627}  & \num{4067}  & \num{0}   & \num{5185}  & \num{375} & \num{0}     \\
+    \texttt{libmm\_motion\_ctrl.a} & \num{9423}  & \num{221}   & \num{0}   & \num{9178}  & \num{24}  & \num{0}     \\
+    \texttt{libmm\_drv\_apds9960.a}& \num{9256}  & \num{4521}  & \num{0}   & \num{4622}  & \num{113} & \num{0}     \\
+    \texttt{libmm\_hmi.a}          & \num{7308}  & \num{3817}  & \num{138} & \num{3231}  & \num{122} & \num{0}     \\
+    \texttt{libmm\_drv\_lsm6ds3.a} & \num{6742}  & \num{4225}  & \num{29}  & \num{2409}  & \num{79}  & \num{0}     \\
+    \texttt{libmm\_ml\_adaptive.a} & \num{5460}  & \num{152}   & \num{0}   & \num{5176}  & \num{132} & \num{0}     \\
+    \texttt{libmm\_trajectory.a}   & \num{4454}  & \num{0}     & \num{0}   & \num{4406}  & \num{48}  & \num{0}     \\
+    \texttt{libmm\_hal\_i2c.a}     & \num{3738}  & \num{200}   & \num{0}   & \num{3342}  & \num{196} & \num{0}     \\
+    \texttt{libmm\_storage.a}      & \num{2188}  & \num{305}   & \num{0}   & \num{1883}  & \num{0}   & \num{0}     \\
+    \texttt{libmain.a}             & \num{1441}  & \num{0}     & \num{0}   & \num{1441}  & \num{0}   & \num{0}     \\
     \bottomrule
   \end{tabular}
   \fonte{Medições reais de \texttt{idf.py size-components} registradas em \texttt{PROJECT\_MAP.md} (2026).}

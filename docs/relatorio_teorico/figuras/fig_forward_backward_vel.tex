@@ -1,163 +1,108 @@
 % ==============================================================================
-% fig_forward_backward_vel.tex — Perfil Ótimo de Velocidade Forward–Backward Pass
+% fig_forward_backward_vel.tex — Perfil Ótimo Forward--Backward (v3 Ortogonal)
 % ==============================================================================
-% Projeto   : Micromouse MicroRato — X Torneio Universitário de Robótica (X TUR)
-% Capítulo  : Capítulo 8 (cap08_trajetoria_clotoides.tex)
-% Restrição : Apenas ambiente tikzpicture puro (sem figure) e sem gnuplot.
-% Descrição : Simulação analítica exata em PGFPlots do algoritmo O(M) implementado
-%             em prv_run_forward_backward_pass() (trajectory_planner.c) sobre
-%             uma trajetória representativa de 5 segmentos em PROFILE_FAST_RUN:
-%               Seg 0: SEG_STRAIGHT  (L = 450,0 mm, v_max = 1400 mm/s)
-%               Seg 1: SEG_ARC_90    (R = 82,5 mm, L = 144,6 mm, v_cap = 550 mm/s)
-%               Seg 2: SEG_STRAIGHT  (L = 200,0 mm, v_max = 1400 mm/s)
-%               Seg 3: SEG_ARC_90    (R = 50,0 mm, L = 93,5 mm, v_lat = 488,9 mm/s)
-%               Seg 4: SEG_STOP_GOAL (L = 180,0 mm, v_exit = 0 mm/s - Regra 6.3)
-%             Parâmetros: a_acc = 4500 mm/s^2, a_dec = 5000 mm/s^2, mu = 0,65.
+% Projeto   : Micromouse MicroRato (X TUR — UFU 2026)
+% Conteúdo  : Ambiente tikzpicture puro (sem figure) apresentando o perfil
+%             ótimo v*(s) calculado por prv_run_forward_backward_pass() em
+%             PROFILE_FAST_RUN sobre sequência de 5 segmentos ortogonais:
+%             Seg 0 (SEG_STRAIGHT 360 mm) -> Seg 1 (SEG_PIVOT +/-90 deg) ->
+%             Seg 2 (SEG_STRAIGHT curto 180 mm, teto 200 mm/s) ->
+%             Seg 3 (SEG_PIVOT +/-90 deg) -> Seg 4 (SEG_STOP_GOAL 270 mm).
+% Dependências: tikz, pgfplots, cores mr*, siunitx.
 % ==============================================================================
-\begin{tikzpicture}
-  \begin{axis}[
-    width=14.6cm,
-    height=7.8cm,
-    xlabel={Distância acumulada ao longo da trajetória $\arcLen$ [\si{\milli\metre}]},
-    ylabel={Velocidade linear $v(\arcLen)$ [\si{\milli\metre\per\second}]},
-    xlabel style={font=\small},
-    ylabel style={font=\small},
-    xmin=0, xmax=1068.1,
-    ymin=0, ymax=1620,
-    xtick={0, 217.8, 284.3, 450, 594.6, 696.5, 794.6, 888.1, 970.3, 1068.1},
-    xticklabels={$0$, $218$, $284$, $450$, $595$, $697$, $795$, $888$, $970$, $1068$},
-    ytick={0, 488.9, 989.2, 1104.4, 1400},
-    yticklabels={$0$, $488{,}9$, $989$, $1104$, $1400$},
-    tick label style={font=\scriptsize},
-    grid=major,
-    grid style={mrBorder!55, dashed},
-    axis lines=left,
-    legend style={
-      at={(0.5, 1.03)},
-      anchor=south,
-      legend columns=4,
-      font=\scriptsize,
-      draw=mrBorder,
-      fill=mrBgSoft,
-      /tikz/every even column/.append style={column sep=8pt}
-    }
-  ]
 
-    % ------------------------------------------------------------------------
-    % 1. Faixas verticais de fundo identificando os 5 segmentos (s_0 .. s_4)
-    % ------------------------------------------------------------------------
-    \fill[mrBgSoft] (axis cs:0, 0) rectangle (axis cs:450, 1560);
-    \fill[mrAmber!10] (axis cs:450, 0) rectangle (axis cs:594.6, 1560);
-    \fill[mrBgSoft] (axis cs:594.6, 0) rectangle (axis cs:794.6, 1560);
-    \fill[mrCrimson!8] (axis cs:794.6, 0) rectangle (axis cs:888.1, 1560);
-    \fill[mrTeal!10] (axis cs:888.1, 0) rectangle (axis cs:1068.1, 1560);
+\begin{tikzpicture}[font=\footnotesize]
+\begin{axis}[
+  width=14.3cm,
+  height=6.2cm,
+  xmin=0, xmax=810,
+  ymin=0, ymax=535,
+  xtick={0, 90, 180, 270, 360, 450, 540, 630, 720, 810},
+  ytick={0, 100, 200, 300, 400, 440, 500},
+  xticklabel style={/pgf/number format/fixed, font=\scriptsize},
+  yticklabel style={/pgf/number format/fixed, font=\scriptsize},
+  xlabel style={font=\scriptsize},
+  ylabel style={font=\scriptsize},
+  xlabel={Distância linear acumulada $\arcLen$ (\si{\milli\metre})},
+  ylabel={Velocidade longitudinal $v(\arcLen)$ (\si{\milli\metre\per\second})},
+  grid=major,
+  major grid style={color=mrBorder, dotted, line width=0.5pt},
+  axis line style={color=mrSlate},
+  legend style={font=\tiny, at={(0.985, 0.96)}, anchor=north east, draw=mrBorder, fill=white, inner sep=2pt}
+]
 
-    % Linhas tracejadas separadoras de segmento
-    \draw[mrBorder, dashed, line width=0.6pt] (axis cs:450, 0) -- (axis cs:450, 1560);
-    \draw[mrBorder, dashed, line width=0.6pt] (axis cs:594.6, 0) -- (axis cs:594.6, 1560);
-    \draw[mrBorder, dashed, line width=0.6pt] (axis cs:794.6, 0) -- (axis cs:794.6, 1560);
-    \draw[mrBorder, dashed, line width=0.6pt] (axis cs:888.1, 0) -- (axis cs:888.1, 1560);
+  % Faixas de fundo dos segmentos lineares e marcações dos pivôs estacionários
+  \addplot[fill=mrAmber!12, draw=none, forget plot]
+    coordinates {(270, 0) (360, 0) (360, 535) (270, 535)} \closedcycle;
+  \addplot[fill=mrSteel!10, draw=none, forget plot]
+    coordinates {(360, 0) (540, 0) (540, 535) (360, 535)} \closedcycle;
 
-    % Rótulos no topo de cada segmento
-    \node[font=\tiny\bfseries, text=mrSlate] at (axis cs:225, 1505) {\texttt{SEG\_STRAIGHT} ($L_0{=}450$)};
-    \node[font=\tiny\bfseries, text=mrAmber!85!black] at (axis cs:522, 1505) {\texttt{ARC\_90}};
-    \node[font=\tiny\bfseries, text=mrSlate] at (axis cs:695, 1505) {\texttt{SEG\_STRAIGHT}};
-    \node[font=\tiny\bfseries, text=mrCrimson] at (axis cs:841, 1505) {\texttt{ARC\_90}};
-    \node[font=\tiny\bfseries, text=mrTeal] at (axis cs:978, 1505) {\texttt{STOP\_GOAL}};
+  % Divisórias dos pivôs (s = 360 mm e s = 540 mm) e parada terminal (s = 810 mm)
+  \addplot[color=mrCrimson!80, densely dashed, line width=0.9pt, forget plot]
+    coordinates {(360, 0) (360, 470)};
+  \addplot[color=mrCrimson!80, densely dashed, line width=0.9pt, forget plot]
+    coordinates {(540, 0) (540, 470)};
+  \addplot[color=mrBorder, densely dotted, line width=0.6pt, forget plot]
+    coordinates {(270, 0) (270, 440)};
 
-    % ------------------------------------------------------------------------
-    % 2. Teto geométrico e de atrito lateral v_max,i^eff = min(v_prof, v_lat)
-    % ------------------------------------------------------------------------
-    \addplot[mrSlate, densely dotted, line width=1.0pt, const plot] coordinates {
-      (0, 1400)
-      (450, 550)
-      (594.6, 1400)
-      (794.6, 488.9)
-      (888.1, 1400)
-      (1068.1, 1400)
-    };
-    \addlegendentry{Teto geométrico/centrípeto}
+  % Teto de perfil e teto reduzido pós-pivô
+  \addplot[color=mrSlate!55, densely dotted, thin, forget plot]
+    coordinates {(0, 440) (810, 440)};
+  \addplot[color=mrAmber!80!black, densely dotted, thin, forget plot]
+    coordinates {(360, 200) (540, 200)};
 
-    % ------------------------------------------------------------------------
-    % 3. Envoltória da Passada Forward (aceleração máxima a_acc = 4500 mm/s^2)
-    % ------------------------------------------------------------------------
-    \addplot[mrTeal, dashed, line width=0.95pt, domain=0:217.78, samples=30]
-      {sqrt(max(0, 9000.0 * x))};
-    \addlegendentry{\textit{Forward Pass} ($a_{\mathrm{acc}}$)}
+  % Envelope puramente cinemático (Forward-Backward com 0,72 a_dec antes do 1o pivô)
+  \addplot[color=mrSlate, dashed, line width=1.0pt, mark=none] coordinates {
+    (270.00, 440.0) (285.31, 440.0) (295.00, 410.5) (305.00, 377.6)
+    (315.00, 341.5) (325.00, 301.2) (335.00, 254.6) (344.57, 200.0)
+    (352.00, 144.0) (357.00, 88.2) (360.00, 0.0)
+  };
+  \addlegendentry{Envelope cinemático puro (\texttt{Forward--Backward})}
 
-    \addplot[mrTeal, dashed, line width=0.95pt, domain=594.6:696.52, samples=20, forget plot]
-      {sqrt(max(0, 550.0^2 + 9000.0 * (x - 594.6)))};
+  % Curva composta executada em malha fechada (rampa cossenoidal D_app=90 mm no Seg 0)
+  % Seg 0 [0, 360] -> Seg 1 pivô em 360 -> Seg 2 [360, 540] -> Seg 3 pivô em 540 -> Seg 4 [540, 810]
+  \addplot[color=mrTeal, line width=1.45pt, mark=none] coordinates {
+    (0.00, 0.0) (8.00, 154.9) (16.00, 219.1) (24.00, 268.3) (32.00, 309.8)
+    (48.00, 379.5) (64.53, 440.0) (180.00, 440.0) (270.00, 440.0)
+    (285.31, 423.3) (295.00, 397.1) (305.00, 361.0) (315.00, 320.0)
+    (325.00, 279.0) (335.00, 242.9) (344.57, 200.0) (352.00, 144.0)
+    (357.00, 88.2) (360.00, 0.0)
+    (364.00, 98.0) (368.00, 138.6) (372.00, 169.7) (376.67, 200.0)
+    (450.00, 200.0) (524.57, 200.0) (528.00, 176.4) (532.00, 144.0)
+    (536.00, 101.8) (540.00, 0.0)
+    (548.00, 138.6) (556.00, 196.0) (570.00, 268.3) (590.00, 346.4)
+    (620.67, 440.0) (690.00, 440.0) (756.22, 440.0) (770.00, 379.5)
+    (785.00, 300.0) (798.00, 207.8) (806.00, 120.0) (810.00, 0.0)
+  };
+  \addlegendentry{Perfil v3 completo $v^{\star}(\arcLen)$ (\texttt{PROFILE\_FAST\_RUN})}
 
-    \addplot[mrTeal, dashed, line width=0.95pt, domain=888.1:970.26, samples=20, forget plot]
-      {sqrt(max(0, 488.9^2 + 9000.0 * (x - 888.1)))};
+  % Marcadores dos nós de transição nula (pivôs + meta)
+  \addplot[only marks, mark=*, mark size=2.0pt, color=mrCrimson] coordinates {
+    (0.0, 0.0) (360.0, 0.0) (540.0, 0.0) (810.0, 0.0)
+  };
+  \addlegendentry{Paradas exatas ($v = 0$ em \texttt{SEG\_PIVOT} e \texttt{SEG\_STOP\_GOAL})}
 
-    % ------------------------------------------------------------------------
-    % 4. Envoltória da Passada Backward (frenagem a_dec = 5000 mm/s^2)
-    % ------------------------------------------------------------------------
-    \addplot[mrAmber, dash dot, line width=1.0pt, domain=284.25:450, samples=25]
-      {sqrt(max(0, 550.0^2 + 10000.0 * (450.0 - x)))};
-    \addlegendentry{\textit{Backward Pass} ($a_{\mathrm{dec}}$)}
+  % Rótulos dos segmentos na faixa superior do gráfico
+  \node[anchor=north, font=\tiny\bfseries, text=mrNavy] at (axis cs:135, 520)
+    {$\mathcal{S}_0$: \texttt{SEG\_STRAIGHT} ($2\,\cellStep$)};
+  \node[anchor=north, font=\tiny\bfseries, text=mrAmber!85!black, align=center] at (axis cs:315, 520)
+    {Cosseno\\$\SI{90}{\milli\metre}$};
+  \node[anchor=north, font=\tiny\bfseries, text=mrNavy, align=center] at (axis cs:450, 520)
+    {$\mathcal{S}_2$: curto ($L \le \SI{225}{\milli\metre}$)\\[-1pt]{\normalfont teto $\SI{200}{\milli\metre\per\second}$}};
+  \node[anchor=north, font=\tiny\bfseries, text=mrNavy] at (axis cs:675, 520)
+    {$\mathcal{S}_4$: \texttt{SEG\_STOP\_GOAL}};
 
-    \addplot[mrAmber, dash dot, line width=1.0pt, domain=696.52:794.6, samples=20, forget plot]
-      {sqrt(max(0, 488.9^2 + 10000.0 * (794.6 - x)))};
+  % Anotações físicas locais
+  \node[anchor=south, font=\tiny\bfseries, text=mrCrimson, fill=white, inner sep=1pt]
+    at (axis cs:360, 290) {$\mathcal{S}_1$: \texttt{SEG\_PIVOT} $\SI{90}{\deg}$};
+  \node[anchor=south, font=\tiny\bfseries, text=mrCrimson, fill=white, inner sep=1pt]
+    at (axis cs:540, 290) {$\mathcal{S}_3$: \texttt{SEG\_PIVOT} $\SI{90}{\deg}$};
+  \node[anchor=south east, font=\tiny, text=mrNavy]
+    at (axis cs:260, 395) {$v_{\max}=\SI{440}{\milli\metre\per\second}$};
+  \node[anchor=south, font=\tiny, text=mrSlate]
+    at (axis cs:450, 206) {$\num{0,80}\,a_{\mathrm{acc}}\;|\;\num{0,72}\,a_{\mathrm{dec}}$};
+  \node[anchor=east, font=\tiny, text=mrNavy, align=right]
+    at (axis cs:748, 360) {$a_{\mathrm{dec}} = \SI{1800}{\milli\metre\per\second\squared}$\\[-1pt]Regra 6.3 ($v_{\mathrm{exit}}=0$)};
 
-    \addplot[mrAmber, dash dot, line width=1.0pt, domain=970.26:1068.1, samples=25, forget plot]
-      {sqrt(max(0, 10000.0 * (1068.1 - x)))};
-
-    % ------------------------------------------------------------------------
-    % 5. Perfil Ótimo Final Viável v*(s) = min(v_cap, v_fwd, v_bwd)
-    % ------------------------------------------------------------------------
-    % Seg 0: rampa aceleração [0..217,78] -> platô 1400 [217,78..284,25] -> frenagem [284,25..450]
-    \addplot[mrNavy, line width=1.7pt, domain=0:217.78, samples=35]
-      {sqrt(max(0, 9000.0 * x))};
-    \addlegendentry{Perfil viável $v^{\star}(\arcLen)$}
-
-    \addplot[mrNavy, line width=1.7pt, domain=217.78:284.25, samples=4, forget plot]
-      {1400};
-    \addplot[mrNavy, line width=1.7pt, domain=284.25:450, samples=30, forget plot]
-      {sqrt(max(0, 550.0^2 + 10000.0 * (450.0 - x)))};
-
-    % Seg 1: curva 90 deg nominal a 550 mm/s [450..594,6]
-    \addplot[mrNavy, line width=1.7pt, domain=450:594.6, samples=4, forget plot]
-      {550};
-
-    % Seg 2: reta intermediária com pico triangular em 1104,4 mm/s [594,6..794,6]
-    \addplot[mrNavy, line width=1.7pt, domain=594.6:696.52, samples=25, forget plot]
-      {sqrt(max(0, 550.0^2 + 9000.0 * (x - 594.6)))};
-    \addplot[mrNavy, line width=1.7pt, domain=696.52:794.6, samples=25, forget plot]
-      {sqrt(max(0, 488.9^2 + 10000.0 * (794.6 - x)))};
-
-    % Seg 3: curva 90 deg estreitada (R = 50 mm -> v_lat = 488,9 mm/s) [794,6..888,1]
-    \addplot[mrNavy, line width=1.7pt, domain=794.6:888.1, samples=4, forget plot]
-      {488.9};
-
-    % Seg 4: aproximação final e parada absoluta na meta (v_exit = 0) [888,1..1068,1]
-    \addplot[mrNavy, line width=1.7pt, domain=888.1:970.26, samples=25, forget plot]
-      {sqrt(max(0, 488.9^2 + 9000.0 * (x - 888.1)))};
-    \addplot[mrNavy, line width=1.7pt, domain=970.26:1068.1, samples=30, forget plot]
-      {sqrt(max(0, 10000.0 * (1068.1 - x)))};
-
-    % Pontos de junção e anotações físicas
-    \addplot[only marks, mark=*, mark size=1.8pt, mrNavy, forget plot] coordinates {
-      (0, 0)
-      (450, 550)
-      (594.6, 550)
-      (696.52, 1104.4)
-      (794.6, 488.9)
-      (888.1, 488.9)
-      (970.26, 989.2)
-      (1068.1, 0)
-    };
-
-    % Anotações explicativas sobre os limites críticos
-    \node[anchor=south, font=\tiny, text=mrNavy] at (axis cs:522, 575)
-      {$\SI{550}{\milli\metre\per\second}$};
-    \node[anchor=south, font=\tiny, text=mrCrimson] at (axis cs:841, 315)
-      {$\sqrt{0{,}75\muFloor g R_3}$};
-    \node[anchor=south, font=\tiny, text=mrNavy] at (axis cs:696.5, 1130)
-      {Pico triangular};
-    \node[anchor=east, font=\tiny\bfseries, text=mrTeal] at (axis cs:1062, 130)
-      {$v_{\mathrm{exit}}=0$ (Regra~6.3)};
-
-  \end{axis}
+\end{axis}
 \end{tikzpicture}

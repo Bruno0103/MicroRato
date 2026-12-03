@@ -42,21 +42,21 @@
   % CAMADA 1 (y = 0.0): Aquisição Sensorial e Transformações Físicas
   % ============================================================================
   \node[sensor, text width=4.35cm] (imu) at (0.0, 0.0) {
-    \textbf{IMU \texttt{LSM6DS3} (\SI{400}{\hertz})}\\
-    $\RimuToBody,\ \vetBiasGyro,\ \glocal$\\
-    SG 5 pts ($\alphaz$) + Corpo Rígido ($\accelCM$)
+    \textbf{IMU 3D + Anti-Tremor (\SI{400}{\hertz})}\\
+    $\RimuToBody,\ \vetBiasGyro,\ \glocal,\ \mat{r}_{\mathrm{IMU}}$\\
+    SG 3D + \texttt{ml\_heading\_vib\_step}
   };
 
   \node[sensor, text width=4.30cm] (enc) at (5.45, 0.0) {
-    \textbf{Encoders PCNT $4\times$ (\SI{1000}{\hertz})}\\
-    $(v_L, v_R) \mapsto (v_{\mathrm{enc}}, \omega_{\mathrm{enc}})$\\
+    \textbf{Encoders \SI{2800}{CPR} / Modelo}\\
+    $(v_L, v_R)$ ou \texttt{ml\_rls\_predict\_vel}\\
     Passo $\Delta s_k = \frac{1}{2}\absval{\Delta s_L + \Delta s_R}$
   };
 
   \node[sensor, text width=4.55cm] (ir) at (11.00, 0.0) {
-    \textbf{3$\times$ \texttt{APDS-9960} (\SI{200}{\hertz})}\\
-    Compensação sob $\psi = \wrappifn{\theta - \theta_{\mathrm{corr}}}$:\\
-    $\dPerp{F}, \dPerp{L}, \dPerp{R}$ ($\Lfront, \Lside, \Wside$)
+    \textbf{3$\times$ \texttt{APDS} + \texttt{CELL\_TRUTH}}\\
+    Compensação sob $\psi$ ($\Lfront, \Lside, \Wside$):\\
+    $\dPerp{F}, \dPerp{L}, \dPerp{R}$ e verdade da pista
   };
 
   % ============================================================================
@@ -70,7 +70,7 @@
 
   \node[decisao] (slipchk) at (5.45, -2.55) {
     $\absval{v_{\mathrm{enc}} - \hat{v}}$\\
-    $> \SI{180}{\milli\metre\per\second}$?
+    $> \SI{95}{\milli\metre\per\second}$?
   };
 
   \node[alerta, text width=3.40cm] (slipact) at (5.45, -5.05) {
@@ -82,13 +82,13 @@
     \textbf{Atualização Escalar de Joseph}\\
     $\covEKF \gets (\ident - \kalmanK\jacobH)\covEKF(\ident - \kalmanK\jacobH)\transp$\\
     $\quad +\, \kalmanK\measR\kalmanK\transp$\\
-    Canais: Giro $Z$, Encoders, Paredes
+    Giro (\texttt{bias\_freeze}), Enc., Paredes
   };
 
   \node[bloco, fill=mrNavy!8, text width=4.10cm] (poseout) at (0.0, -5.05) {
     \textbf{Saídas em Tempo Real}\\
     \texttt{TOPIC\_ROBOT\_POSE} (\SI{1}{\kilo\hertz})\\
-    \texttt{TOPIC\_CELL\_EVENT} (borda/centro)
+    Saúde sensorial + \texttt{turn\_gating}
   };
 
   % --- Contorno do Núcleo EKF 6-DOF bem abaixo da camada de sensores ---
@@ -129,14 +129,14 @@
 
   \node[espacial, text width=4.45cm] (borda) at (0.0, -10.35) {
     \textbf{Borda / Poste ($\absval{\mathrm{d}d_\perp/\mathrm{d}s} > 3{,}5$)}\\
-    {\scriptsize Reset longitudinal (gate $\pm\SI{35}{\milli\metre}$)}\\
+    {\scriptsize Reset longitudinal (gate $\pm\SI{15}{\milli\metre}$)}\\
     Atualiza $\hat{L}_{\mathrm{cel}}$ (EMA $0{,}7 / 0{,}3$)
   };
 
   \node[espacial, text width=4.35cm] (inclin) at (5.45, -10.35) {
-    \textbf{Trecho Plano ($\absval{\mathrm{d}d_\perp/\mathrm{d}s} < 0{,}35$)}\\
+    \textbf{Trecho Plano ($\absval{\mathrm{d}d_\perp/\mathrm{d}s} < 0{,}28$)}\\
     $\psi_{\mathrm{meas}} = \arcsin(\mp\,\mathrm{d}d_\perp/\mathrm{d}s)$\\
-    Atualiza $\theta$ no EKF ($\sigma_\theta = \SI{0,045}{\radian}$)
+    Atualiza $\theta$ no EKF ($\sigma_\theta = \SI{0,040}{\radian}$)
   };
 
   \node[espacial, text width=4.55cm] (energia) at (11.00, -10.35) {

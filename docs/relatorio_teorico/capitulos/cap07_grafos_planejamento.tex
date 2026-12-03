@@ -29,9 +29,11 @@ complementares executados pelo componente \texttt{mm\_maze\_solver}
     geração da trajetória final de velocidade (\texttt{STATE\_FAST\_RUNNING}),
     um buscador informado A*/Dijkstra sobre o espaço de estados orientado
     $(x, y, d)$ (\cite{dijkstra_1959, hart_1968, su_2014}) estima os tempos
-    físicos de percurso com base na aceleração em retas, nos cortes diagonais
-    alternados, nas penalidades de curva moduladas pelo vão real e no critério de
-    parada por otimalidade garantida.
+    físicos de percurso com base na aceleração progressiva em retas longas,
+    nas penalidades de pivô estrito de \SI{90}{\deg} no próprio eixo (e de
+    \SI{180}{\deg} via dois giros de \SI{90}{\deg}) e no critério de parada por
+    otimalidade garantida --- mantendo funcionalidade integral mesmo na ausência
+    de paredes internas (\texttt{[OPEN]}) ou em operação sem sensores.
 \end{enumerate}
 
 Para preservar a memória RAM interna de dados (DRAM) destinada às tarefas de
@@ -41,7 +43,7 @@ solucionador — especificamente as matrizes de potencial \texttt{s\_ff\_dist} e
 \textit{min-heap} binário de \num{1024} estados e os dois caminhos temporários de
 verificação \texttt{s\_opt\_path\_buf} e \texttt{s\_known\_path\_buf} — residem
 estaticamente na PSRAM externa via atributo \texttt{EXT\_RAM\_BSS\_ATTR}
-(\SI{22552}{\byte} em \texttt{libmm\_maze\_solver.a}), protegidos pelo mutex
+(\SI{23064}{\byte} em \texttt{libmm\_maze\_solver.a}), protegidos pelo mutex
 estático \texttt{s\_solver\_mutex} em DRAM interna.
 
 % ==============================================================================
@@ -191,10 +193,10 @@ S_{\mathrm{tie}}(b)$ realiza exatamente a ordem lexicográfica estrita:
 A minimização simples do número de células produz trajetórias subótimas para um
 robô diferencial de competição: uma escada de zigue-zague e um corredor reto de
 mesmo comprimento de Manhattan possuem tempos de execução drasticamente
-diferentes (\cite{su_2014}). Para modelar a inércia longitudinal, os cortes
-diagonais e a penalidade dinâmica de curvas, a rotina
-\texttt{solver\_dijkstra\_weighted} expande o grafo sobre o espaço de estados
-orientado:
+diferentes (\cite{su_2014}). Para modelar a inércia longitudinal e o custo
+temporal elevado de giros estacionários de \SI{90}{\deg} sem depender de cortes
+diagonais arriscados, a rotina \texttt{solver\_dijkstra\_weighted} expande o
+grafo sobre o espaço de estados orientado:
 \begin{equation}
   \label{eq:cap07_espaco_estados}
   S = \{0, 1, \dots, N - 1\}^2 \times \{\mathrm{N}, \mathrm{E}, \mathrm{S}, \mathrm{W}\},
@@ -250,19 +252,18 @@ reais consolidadas pelo \capref{mapeamento_bayesiano}:
   \label{eq:cap07_param_aresta}
   \begin{aligned}
     L_{\mathrm{passo}} &= \frac{L_{\mathrm{eixo}}(u) + L_{\mathrm{eixo}}(v)}{2}, &
-    g_{\min} &= \min\!\bigl(g_{\mathrm{trans}}(u),\, g_{\mathrm{trans}}(v)\bigr), \\
     v_{\mathrm{cap}} &= \min\!\Bigl(v_{\max}^{\mathrm{fast}},\;
-      v_{\mathrm{seguro}}(x,y),\; v_{\mathrm{seguro}}(n_x, n_y)\Bigr), &
+      v_{\mathrm{seguro}}(x,y),\; v_{\mathrm{seguro}}(n_x, n_y)\Bigr), \\
     \Delta d &= (d_{\mathrm{next}} - d_{\mathrm{cur}}) \bmod 4,
   \end{aligned}
 \end{equation}
-em que $L_{\mathrm{eixo}}$ equivale a \texttt{width\_x\_mm} e $g_{\mathrm{trans}}$
-equivale a \texttt{free\_gap\_y\_mm} nos deslocamentos Leste/Oeste (com troca para
-\texttt{length\_y\_mm} e \texttt{free\_gap\_x\_mm} nos deslocamentos Norte/Sul),
-e $v_{\max}^{\mathrm{fast}} = \SI{1400,0}{\milli\metre\per\second}$. Conforme
-o ângulo relativo $\Delta d \in \{0, 1, 2, 3\}$ e o histórico imediato de
-predecessores em \texttt{s\_parent\_state}, distinguem-se quatro regimes físicos
-de transição:
+em que $L_{\mathrm{eixo}}$ equivale a \texttt{width\_x\_mm} nos deslocamentos
+Leste/Oeste (e \texttt{length\_y\_mm} nos deslocamentos Norte/Sul), e
+$v_{\max}^{\mathrm{fast}} = \SI{440,0}{\milli\metre\per\second}$ para a caixa
+N20 $\num{100}{:}1$ ($\SI{150}{RPM}$). Conforme o ângulo relativo
+$\Delta d \in \{0, 1, 2, 3\}$ e o histórico imediato de predecessores em
+\texttt{s\_parent\_state}, distinguem-se exatamente três regimes ortogonais de
+transição em \texttt{maze\_solver.c}:
 
 \begin{enumerate}
   \item \textbf{Passo em linha reta ($\Delta d = 0$):} para modelar o ganho
@@ -270,9 +271,9 @@ de transição:
     dois ancestrais consecutivos $k_{\mathrm{reta}} \in \{0, 1, 2\}$ no ramo
     ótimo atual que mantiveram a mesma direção $d_{\mathrm{cur}}$. Atribui-se o
     fator escalar $f(k_{\mathrm{reta}}) \in \{\num{0,55},\, \num{0,78},\, \num{1,00}\}$
-    (\texttt{SOLVER\_STRAIGHT\_F1/F2/F3}), correspondente às velocidades de
-    referência $\SI{770,0}{\milli\metre\per\second} \to \SI{1092,0}{\milli\metre\per\second}
-    \to \SI{1400,0}{\milli\metre\per\second}$ antes da saturação por $v_{\mathrm{cap}}$:
+    (\texttt{SOLVER\_STRAIGHT\_F1/F2/F3}), correspondente às velocidades nominais
+    $\SI{242,0}{\milli\metre\per\second} \to \SI{343,2}{\milli\metre\per\second}
+    \to \SI{440,0}{\milli\metre\per\second}$ antes da saturação por $v_{\mathrm{cap}}$:
     \begin{equation}
       \label{eq:cap07_custo_reta}
       v_{\mathrm{eff}} = \max\!\Bigl(\SI{120,0}{\milli\metre\per\second},\;
@@ -281,88 +282,62 @@ de transição:
       c_{\mathrm{reta}} = \frac{1000\,L_{\mathrm{passo}}}{v_{\mathrm{eff}}}\;\si{\milli\second}.
     \end{equation}
 
-  \item \textbf{Meia-volta de \SI{180}{\deg} ($\Delta d = 2$):} exige frenagem
-    completa, giro ou arco reverso limitado a $v_{\mathrm{turn},180} =
-    \SI{480,0}{\milli\metre\per\second}$ (\texttt{FAST\_V\_TURN\_180\_MM\_S}) e
-    acréscimo severo de $\tau_{180} = \SI{650,0}{\milli\second}$
-    (\texttt{SOLVER\_UTURN180\_PENALTY\_MS}):
-    \begin{equation}
-      \label{eq:cap07_custo_uturn}
-      v_{\mathrm{rev}} = \max\!\Bigl(\SI{120,0}{\milli\metre\per\second},\;
-        \min\!\bigl(v_{\mathrm{cap}},\, \SI{480,0}{\milli\metre\per\second}\bigr)\Bigr),
-      \qquad
-      c_{180} = \num{650,0} + \frac{1000\,L_{\mathrm{passo}}}{v_{\mathrm{rev}}}\;\si{\milli\second}.
-    \end{equation}
-
-  \item \textbf{Padrão alternado diagonal \texttt{L-R-L-R} a \SI{45}{\deg}
-    ($\Delta d \in \{1, 3\}$):} consulta-se a transição imediatamente anterior
-    $\Delta d_{\mathrm{prev}} = (d_{\mathrm{cur}} - d_{\mathrm{prev}})\bmod 4$.
-    Se $\Delta d$ e $\Delta d_{\mathrm{prev}}$ possuem sentidos opostos
-    ($(\Delta d, \Delta d_{\mathrm{prev}}) \in \{(1, 3),\, (3, 1)\}$) e o vão
-    livre atende à folga mínima para corte diagonal $g_{\min} \ge
-    \SI{152,0}{\milli\metre}$, a trajetória contínua subsequente substitui cada
-    par de catetos ortogonais de comprimento $\cellStep + \cellStep = 2\cellStep$
-    pela hipotenusa $\sqrt{2}\,\cellStep$, o que reduz a distância efetiva por
-    passo para $\frac{\sqrt{2}}{2}\,L_{\mathrm{passo}} \approx \num{0,70710678}\,
-    L_{\mathrm{passo}}$ (\cite{su_2014}). Com razão de vão $\rho_{\mathrm{gap}} =
-    \sat{g_{\min}/\SI{165,0}{\milli\metre}}{\num{0,55}}{\num{1,10}}$ e limite
-    diagonal $v_{\mathrm{diag}}^{\mathrm{fast}} = \SI{1100,0}{\milli\metre\per\second}$:
-    \begin{equation}
-      \label{eq:cap07_custo_diag}
-      \begin{aligned}
-        v_{\mathrm{diag}} &= \max\!\Bigl(\SI{150,0}{\milli\metre\per\second},\;
-          \min\!\bigl(v_{\mathrm{cap}},\, \SI{1100,0}{\milli\metre\per\second}\,\rho_{\mathrm{gap}}\bigr)\Bigr), \\
-        c_{\mathrm{diag}} &= \frac{1000 \cdot \num{0,70710678}\,L_{\mathrm{passo}}}{v_{\mathrm{diag}}}\;\si{\milli\second}.
-      \end{aligned}
-    \end{equation}
-
-  \item \textbf{Curva ortogonal isolada de \SI{90}{\deg} ($\Delta d \in \{1, 3\}$
-    sem alternância ou com $g_{\min} < \SI{152,0}{\milli\metre}$):} o robô
-    desacelera até $v_{\mathrm{turn},90} = \SI{550,0}{\milli\metre\per\second}$
-    (\texttt{FAST\_V\_TURN\_90\_MM\_S}) escalado por $\rho_{\mathrm{gap}}$,
-    acrescido de um tempo morto de transição inversamente proporcional ao vão
-    mínimo ($\tau_{90,\mathrm{nom}} = \SI{85,0}{\milli\second}$):
+  \item \textbf{Pivô estrito de \SI{90}{\deg} no próprio eixo ($\Delta d \in \{1, 3\}$):}
+    exige desaceleração suave até o centro do vértice, rotação \textit{S-curve}
+    de $\pm\SI{90}{\deg}$ com penalidade fixa $\tau_{90,\mathrm{piv}} =
+    \SI{680,0}{\milli\second}$ (\texttt{SOLVER\_TURN90\_OVERHEAD\_MS}) e
+    reaceleração a partir de $f(0) = \num{0,55}$ ($\SI{242,0}{\milli\metre\per\second}$):
     \begin{equation}
       \label{eq:cap07_custo_curva90}
       \begin{aligned}
-        v_{\mathrm{turn}} &= \max\!\Bigl(\SI{120,0}{\milli\metre\per\second},\;
-          \min\!\bigl(v_{\mathrm{cap}},\, \SI{550,0}{\milli\metre\per\second}\,\rho_{\mathrm{gap}}\bigr)\Bigr), \\
-        c_{90} &= \num{85,0}\,\frac{\SI{165,0}{\milli\metre}}{\max(g_{\min}, \SI{110,0}{\milli\metre})}
-               + \frac{1000\,L_{\mathrm{passo}}}{v_{\mathrm{turn}}}\;\si{\milli\second}.
+        v_{\mathrm{pós}} &= \max\!\Bigl(\SI{120,0}{\milli\metre\per\second},\;
+          \min\!\bigl(v_{\mathrm{cap}},\, \num{0,55}\,v_{\max}^{\mathrm{fast}}\bigr)\Bigr), \\
+        c_{90} &= \num{680,0} + \frac{1000\,L_{\mathrm{passo}}}{v_{\mathrm{pós}}}\;\si{\milli\second}.
       \end{aligned}
+    \end{equation}
+
+  \item \textbf{Meia-volta de \SI{180}{\deg} via dois pivôs de \SI{90}{\deg} ($\Delta d = 2$):}
+    executa parada completa seguida de dois giros consecutivos de $+\SI{90}{\deg}$
+    com penalidade severa $\tau_{180} = \SI{1400,0}{\milli\second}$
+    (\texttt{SOLVER\_UTURN180\_PENALTY\_MS}) e saída limitada a
+    $\num{0,80}\,v_{\mathrm{cap}}$ ($\SI{352,0}{\milli\metre\per\second}$ nominais):
+    \begin{equation}
+      \label{eq:cap07_custo_uturn}
+      v_{\mathrm{rev}} = \max\!\Bigl(\SI{120,0}{\milli\metre\per\second},\;
+        \num{0,80}\,v_{\mathrm{cap}}\Bigr),
+      \qquad
+      c_{180} = \num{1400,0} + \frac{1000\,L_{\mathrm{passo}}}{v_{\mathrm{rev}}}\;\si{\milli\second}.
     \end{equation}
 \end{enumerate}
 
 A \tabref{cap07_custos_nominais} apresenta os custos exatos avaliados em um
 labirinto nominal ($\cellStep = \SI{180,0}{\milli\metre}$, $\freeGap =
-\SI{165,0}{\milli\metre}$, $v_{\mathrm{cap}} = \SI{1400,0}{\milli\metre\per\second}$),
-para ilustrar o incentivo quantitativo às retas longas e às diagonais alternadas.
-Cabe observar uma escolha arquitetural consciente na implementação embarcada:
-como a consulta a \texttt{s\_parent\_state[u]} introduz dependência de até dois
-predecessores para acelerar retas e reconhecer diagonais sem ampliar o espaço
-de estados de \num{1024} para \num{3072} ou \num{4096} nós, o relaxamento no
-grafo $S$ opera como uma heurística dinâmica de custo por prefixo ótimo local
-(\textit{label-setting} sobre $S$), o que economiza três quartos de memória e
-ciclos de busca na CPU embarcada.
+\SI{165,0}{\milli\metre}$, $v_{\mathrm{cap}} = \SI{440,0}{\milli\metre\per\second}$),
+para ilustrar o forte incentivo quantitativo à escolha de corredores retilíneos
+com o menor número possível de giros. Cabe observar uma escolha arquitetural
+consciente na implementação embarcada: como a consulta a \texttt{s\_parent\_state[u]}
+introduz dependência de até dois predecessores para acelerar retas sem ampliar o
+espaço de estados de \num{1024} para \num{3072} nós, o relaxamento no grafo $S$
+opera como heurística dinâmica de custo por prefixo ótimo local
+(\textit{label-setting} sobre $S$), economizando memória e ciclos na CPU.
 
 \begin{table}[htbp]
   \centering
-  \caption{Custos físicos de transição por aresta (\texttt{prv\_edge\_cost\_ms}) em condições nominais ($\cellStep = \SI{180,0}{\milli\metre}$, $\freeGap = \SI{165,0}{\milli\metre}$, $v_{\mathrm{cap}} = \SI{1400,0}{\milli\metre\per\second}$)}
+  \caption{Custos físicos de transição por aresta (\texttt{prv\_edge\_cost\_ms}) em condições nominais ($\cellStep = \SI{180,0}{\milli\metre}$, $v_{\mathrm{cap}} = \SI{440,0}{\milli\metre\per\second}$)}
   \label{tab:cap07_custos_nominais}
   \small
   \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}X >{\centering\arraybackslash}p{2.3cm} >{\centering\arraybackslash}p{2.5cm} >{\centering\arraybackslash}p{2.3cm}}
     \toprule
     \textbf{Regime de transição} & \textbf{Distância efetiva} (\si{\milli\metre}) & \textbf{Velocidade efetiva} (\si{\milli\metre\per\second}) & \textbf{Custo resultante} (\si{\milli\second}) \\
     \midrule
-    Reta 1º passo ($k_{\mathrm{reta}} = 0$, $f = \num{0,55}$) & \num{180,00} & \num{770,0} & \num{233,77} \\
-    Reta 2º passo ($k_{\mathrm{reta}} = 1$, $f = \num{0,78}$) & \num{180,00} & \num{1092,0} & \num{164,84} \\
-    Reta cruzeiro ($k_{\mathrm{reta}} \ge 2$, $f = \num{1,00}$) & \num{180,00} & \num{1400,0} & \num{128,57} \\
-    Diagonal alternada \texttt{L-R-L-R} ($45^\circ$) & \num{127,28} & \num{1100,0} & \num{115,71} \\
-    Curva ortogonal isolada ($90^\circ$) & \num{180,00} & \num{550,0} & \num{412,27} \\
-    Meia-volta ($180^\circ$) & \num{180,00} & \num{480,0} & \num{1025,00} \\
+    Reta 1º passo ($k_{\mathrm{reta}} = 0$, $f = \num{0,55}$) & \num{180,00} & \num{242,0} & \num{743,80} \\
+    Reta 2º passo ($k_{\mathrm{reta}} = 1$, $f = \num{0,78}$) & \num{180,00} & \num{343,2} & \num{524,48} \\
+    Reta cruzeiro ($k_{\mathrm{reta}} \ge 2$, $f = \num{1,00}$) & \num{180,00} & \num{440,0} & \num{409,09} \\
+    Pivô ortogonal de \SI{90}{\deg} ($+\SI{680,0}{\milli\second}$) & \num{180,00} & \num{242,0} & \num{1423,80} \\
+    Meia-volta ($2\times\SI{90}{\deg}$, $+\SI{1400,0}{\milli\second}$) & \num{180,00} & \num{352,0} & \num{1911,36} \\
     \bottomrule
   \end{tabularx}
-  \fonte{Elaboração própria (2026), calculado pelas expressões \eqref{eq:cap07_custo_reta}--\eqref{eq:cap07_custo_curva90} de \texttt{maze\_solver.c}.}
+  \fonte{Elaboração própria (2026), calculado pelas expressões \eqref{eq:cap07_custo_reta}--\eqref{eq:cap07_custo_uturn} de \texttt{maze\_solver.c}.}
 \end{table}
 
 % ==============================================================================
@@ -374,27 +349,28 @@ Para acelerar a busca no espaço de estados orientado sem comprometer o limite
 inferior de custo exigido pela verificação de otimalidade, a função
 \texttt{prv\_heuristic\_ms} emprega a menor distância Manhattan até o conjunto de
 alvos $\mathcal{G}$, escalada pelo passo temporal mínimo seguro
-$c_{\mathrm{heur}} = \SI{74,0}{\milli\second}$ (\texttt{SOLVER\_A\_STAR\_MIN\_STEP\_MS}):
+$c_{\mathrm{heur}} = \SI{377,84}{\milli\second}$ (\texttt{SOLVER\_A\_STAR\_MIN\_STEP\_MS},
+definido como $\num{0,95}\cdot\num{1000}\cdot\num{175,0}/\num{440,0}$):
 \begin{equation}
   \label{eq:cap07_heuristica_def}
-  h(x, y) = \num{74,0} \cdot \min_{(x_g, y_g) \in \mathcal{G}}
+  h(x, y) = \num{377,84} \cdot \min_{(x_g, y_g) \in \mathcal{G}}
             \Bigl(\absval{x - x_g} + \absval{y - y_g}\Bigr)\;\si{\milli\second}.
 \end{equation}
 
-\begin{teorema}{Admissibilidade e Consistência da Heurística A* sob Desvios Construtivos}{cap07_heuristica}
+\begin{teorema}{Admissibilidade e Consistência da Heurística A* sob Desvios de $\pm\SI{5}{\milli\metre}$}{cap07_heuristica}
 Considere qualquer mapa admissível pelas restrições geométricas e cinemáticas do
-firmware, nas quais cada célula possui dimensões $W_x, L_y \in [\num{150,0};\,
-\num{210,0}]\,\si{\milli\metre}$, vão livre $g_x, g_y \in [\num{135,0};\,
-\num{195,0}]\,\si{\milli\metre}$ e teto $v_{\mathrm{seguro}} \le
-v_{\max}^{\mathrm{fast}} = \SI{1400,0}{\milli\metre\per\second}$. Então:
+firmware, nas quais cada célula possui dimensões $W_x, L_y \in [\num{175,0};\,
+\num{185,0}]\,\si{\milli\metre}$, vão livre $g_x, g_y \in [\num{160,0};\,
+\num{170,0}]\,\si{\milli\metre}$ e teto $v_{\mathrm{seguro}} \le
+v_{\max}^{\mathrm{fast}} = \SI{440,0}{\milli\metre\per\second}$. Então:
 \begin{enumerate}
   \item Toda transição válida $u \to v$ entre estados adjacentes em $S$ possui
     custo físico estritamente superior ao incremento heurístico:
     \begin{equation}
       \label{eq:cap07_cota_aresta}
-      c(u, v) \ge \frac{1000 \cdot \frac{\sqrt{2}}{2} \cdot \SI{150,0}{\milli\metre}}
-                       {\SI{1400,0}{\milli\metre\per\second}}
-      \approx \SI{75,761}{\milli\second} > \SI{74,0}{\milli\second};
+      c(u, v) \ge \frac{1000 \cdot \SI{175,0}{\milli\metre}}
+                       {\SI{440,0}{\milli\metre\per\second}}
+      \approx \SI{397,727}{\milli\second} > \SI{377,84}{\milli\second};
     \end{equation}
   \item A função $h(x,y)$ definida em \eqref{eq:cap07_heuristica_def} é
     \textbf{consistente} (monótona), pois satisfaz $h(u) \le c(u,v) + h(v)$ para
@@ -408,54 +384,35 @@ v_{\max}^{\mathrm{fast}} = \SI{1400,0}{\milli\metre\per\second}$. Então:
 \begin{demonstracao}
 \textbf{Parte 1 (Cota inferior absoluta do custo de aresta).} Como as dimensões
 $W_x$ e $L_y$ de todas as células estão limitadas ao intervalo
-$[\num{180,0} - \num{30,0};\, \num{180,0} + \num{30,0}]\,\si{\milli\metre}$, a
+$[\num{180,0} - \num{5,0};\, \num{180,0} + \num{5,0}]\,\si{\milli\metre}$, a
 média entre duas células vizinhas obedece necessariamente a
-$L_{\mathrm{passo}} \ge L_{\min} = \SI{150,0}{\milli\metre}$. De modo análogo,
-$v_{\mathrm{cap}} \le \SI{1400,0}{\milli\metre\per\second}$ e o fator de vão
-livre satisfaz $\rho_{\mathrm{gap}} \le \num{1,10}$. Avaliam-se todos os quatro
+$L_{\mathrm{passo}} \ge L_{\min} = \SI{175,0}{\milli\metre}$. De modo análogo,
+$v_{\mathrm{cap}} \le \SI{440,0}{\milli\metre\per\second}$. Avaliam-se os três
 ramos possíveis de \texttt{prv\_edge\_cost\_ms}:
 \begin{itemize}
   \item \textit{Ramo em reta ($\Delta d = 0$):} como $f(k_{\mathrm{reta}}) \le
-    \num{1,00}$, vale $v_{\mathrm{eff}} \le \SI{1400,0}{\milli\metre\per\second}$, logo:
+    \num{1,00}$, vale $v_{\mathrm{eff}} \le \SI{440,0}{\milli\metre\per\second}$, logo:
     \[
-      c_{\mathrm{reta}} \ge \frac{1000 \cdot \num{150,0}}{\num{1400,0}}
-      = \frac{750}{7} \approx \SI{107,143}{\milli\second} > \SI{75,761}{\milli\second}.
+      c_{\mathrm{reta}} \ge \frac{1000 \cdot \num{175,0}}{\num{440,0}}
+      = \frac{4375}{11} \approx \SI{397,7273}{\milli\second} > \SI{377,84}{\milli\second}.
     \]
-  \item \textit{Ramo de meia-volta ($\Delta d = 2$):} como $v_{\mathrm{rev}} \le
-    \SI{480,0}{\milli\metre\per\second}$, tem-se:
-    \[
-      c_{180} \ge \num{650,0} + \frac{1000 \cdot \num{150,0}}{\num{480,0}}
-      = \num{650,0} + \num{312,5} = \SI{962,500}{\milli\second} > \SI{75,761}{\milli\second}.
-    \]
-  \item \textit{Ramo de curva ortogonal ($\Delta d \in \{1, 3\}$ sem diagonal):}
-    como $v_{\mathrm{turn}} \le \SI{550,0}{\milli\metre\per\second} \cdot \num{1,10}
-    = \SI{605,0}{\milli\metre\per\second}$ e $g_{\min} \le \SI{195,0}{\milli\metre}$,
+  \item \textit{Ramo de pivô estrito de \SI{90}{\deg} ($\Delta d \in \{1, 3\}$):}
+    como $v_{\mathrm{pós}} \le \num{0,55}\cdot\num{440,0} = \SI{242,0}{\milli\metre\per\second}$,
     obtém-se:
     \[
-      c_{90} \ge \num{85,0}\cdot\frac{\num{165,0}}{\num{195,0}} + \frac{1000 \cdot \num{150,0}}{\num{605,0}}
-      \approx \num{71,923} + \num{247,934} = \SI{319,857}{\milli\second} > \SI{75,761}{\milli\second}.
+      c_{90} \ge \num{680,0} + \frac{1000 \cdot \num{175,0}}{\num{242,0}}
+      \approx \num{680,0} + \num{723,1405} = \SI{1403,1405}{\milli\second} > \SI{397,7273}{\milli\second}.
     \]
-  \item \textit{Ramo diagonal alternado ($\Delta d \in \{1, 3\}$ com
-    \texttt{is\_alt\_diag} e $g_{\min} \ge \SI{152,0}{\milli\metre}$):} neste
-    caso, a velocidade de cálculo satisfaz $v_{\mathrm{diag}} \le \min(v_{\mathrm{cap}},\,
-    \SI{1100,0}{\milli\metre\per\second}\cdot \num{1,10}) = \SI{1210,0}{\milli\metre\per\second}
-    < \SI{1400,0}{\milli\metre\per\second}$. Mesmo ao substituir
-    $v_{\mathrm{diag}}$ pelo teto máximo absoluto do robô
-    $v_{\max}^{\mathrm{fast}} = \SI{1400,0}{\milli\metre\per\second}$ (e
-    observado que para $v_{\mathrm{diag}} \le \SI{1210,0}{\milli\metre\per\second}$
-    a cota real é ainda maior, $\SI{87,658}{\milli\second}$), obtém-se o menor
-    valor construtivo admissível:
+  \item \textit{Ramo de meia-volta ($\Delta d = 2$):} como $v_{\mathrm{rev}} \le
+    \num{0,80}\cdot\num{440,0} = \SI{352,0}{\milli\metre\per\second}$, tem-se:
     \[
-      c_{\mathrm{diag}}
-      \ge \frac{1000 \cdot \left(\frac{\sqrt{2}}{2}\right) \cdot \SI{150,0}{\milli\metre}}
-               {\SI{1400,0}{\milli\metre\per\second}}
-      = \frac{75000\sqrt{2}}{1400}
-      \approx \SI{75,7614}{\milli\second} > \SI{74,0}{\milli\second}.
+      c_{180} \ge \num{1400,0} + \frac{1000 \cdot \num{175,0}}{\num{352,0}}
+      \approx \num{1400,0} + \num{497,1591} = \SI{1897,1591}{\milli\second} > \SI{397,7273}{\milli\second}.
     \]
 \end{itemize}
-Portanto, toda aresta do grafo possui custo $c(u, v) \ge \SI{75,7614}{\milli\second}$
-(com margem de segurança numérica superior a $\SI{1,76}{\milli\second}$ por
-passo sobre $c_{\mathrm{heur}} = \SI{74,0}{\milli\second}$).
+Portanto, toda aresta do grafo possui custo $c(u, v) \ge \SI{397,7273}{\milli\second}$
+(com margem numérica exata de $\SI{19,887}{\milli\second}$ por passo sobre
+$c_{\mathrm{heur}} = \SI{377,84}{\milli\second}$).
 
 \textbf{Parte 2 (Consistência).} Para qualquer estado alvo $(x_g, y_g, d) \in
 \mathcal{G} \times \{0,1,2,3\}$, a distância até o alvo mais próximo é nula,
@@ -471,11 +428,11 @@ $\ell_1$ (Manhattan) em $\Z^2$:
      + \bigl(\absval{x_v - x_g^*} + \absval{y_v - y_g^*}\bigr) \\
   &= 1 + \min_{g \in \mathcal{G}} \bigl(\absval{x_v - x_g} + \absval{y_v - y_g}\bigr).
 \end{align*}
-Ao multiplicar ambos os lados por $\SI{74,0}{\milli\second}$ e aplicar
+Ao multiplicar ambos os lados por $\SI{377,84}{\milli\second}$ e aplicar
 \eqref{eq:cap07_cota_aresta}:
 \[
-  h(x_u, y_u) \le \SI{74,0}{\milli\second} + h(x_v, y_v)
-  < \SI{75,7614}{\milli\second} + h(x_v, y_v)
+  h(x_u, y_u) \le \SI{377,84}{\milli\second} + h(x_v, y_v)
+  < \SI{397,7273}{\milli\second} + h(x_v, y_v)
   \le c(u, v) + h(x_v, y_v).
 \]
 
@@ -614,10 +571,10 @@ Em especial, para $\tOpt = \tKnown$ (sinalizado também por \texttt{fast\_run\_r
 = true} após o retorno em \texttt{supervisor.c}), nenhuma aresta inexplorada
 pode melhorar o trajeto conhecido, com otimalidade exata ($T^* = \tKnown$).
 Note-se ainda uma ressalva construtiva: caso um segmento desconhecido futuro
-apresente passo reduzido $\cellStep < \SI{180,0}{\milli\metre}$ com vão largo
-($g_{\min} \ge \SI{152,0}{\milli\metre}$) sem disparar redução de
-$v_{\mathrm{seguro}}$, o encurtamento de até $\SI{16,7}{\percent}$ naquela
-aresta isolada alteraria localmente a hipótese nominal apenas na porção não
+apresente passo mínimo no limite de tolerância ($\cellStep - \SI{5,0}{\milli\metre}
+= \SI{175,0}{\milli\metre}$) sem disparar redução de $v_{\mathrm{seguro}}$, o
+encurtamento máximo naquela aresta isolada é de apenas $\SI{2,78}{\percent}$
+($5/180$), alterando marginalmente a hipótese nominal apenas na porção não
 visitada do trajeto otimista.
 \end{demonstracao}
 
@@ -717,6 +674,10 @@ Finalmente, a rota conhecida ótima consolidada após o retorno é exportada na
 estrutura \texttt{maze\_path\_t} — composta pela sequência ordenada de células
 \texttt{cells[0..length-1]}, pelas direções de saída \texttt{dirs[0..length-1]} e
 pelos tempos estimados $(\tKnown, \tOpt)$ — para o compilador de trajetórias
-contínuas \texttt{mm\_trajectory} (\capref{trajetorias}), que converte os
-segmentos discretos em arcos clotoidais, retas de aceleração e diagonais
-suavizadas compatíveis com a dinâmica não holonômica do robô.
+ortogonais \texttt{mm\_trajectory} (\capref{trajetorias}), que converte os
+segmentos discretos exclusivamente em retas de aceleração controlada e pivôs
+estritos de $\pm\SI{90}{\deg}$ no próprio eixo. Ressalta-se que, tanto no modo
+padrão quanto em pistas sem paredes (\texttt{[OPEN]}) ou sob degradação de
+sensores (\texttt{[NO-IR]}, \texttt{[NO-ENC]}, \texttt{[NO-IMU]}), o mesmo motor
+\textit{Flood Fill} + A* preserva a geração da melhor rota livre de obstáculos
+conhecidos até a zona objetivo.

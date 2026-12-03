@@ -8,8 +8,8 @@
 %                 relação ao referencial do corpo B centrado no eixo das rodas,
 %                 conectados pela rotação ortogonal R_{imu->b} em SO(3);
 %             (b) A vista planar superior da cinemática de corpo rígido com
-%                 braço de alavanca r_imu = [r_x, r_y]^T e decomposição vetorial
-%                 das acelerações centrípeta e tangencial (Euler).
+%                 braço de alavanca 3D r_imu = [r_x, r_y, r_z]^T e decomposição
+%                 vetorial das acelerações centrípeta e tangencial (Euler).
 % ==============================================================================
 
 \begin{tikzpicture}[
@@ -34,7 +34,7 @@
   \node[font=\footnotesize\bfseries, text=mrNavy] at (-0.02, 3.30)
     {(a) Mapeamento ortogonal $\RimuToBody \in \SOthree$};
   \node[font=\footnotesize\bfseries, text=mrNavy] at (7.70, 3.30)
-    {(b) Transporte planar de aceleração ($\vetrIMU$)};
+    {(b) Transporte 3D de aceleração ($\vetrIMU$)};
 
   % ============================================================================
   % PAINEL (a): Referencial 3D do Corpo (B) vs Referencial Nativo do Chip (I)
@@ -114,7 +114,7 @@
   % ============================================================================
   \begin{scope}[shift={(7.70, -0.15)}]
 
-    % --- Contorno superior do chassi (118 mm x 108 mm em escala proporcional) ---
+    % --- Contorno superior do chassi (103,1 mm x 136,2 mm em escala proporcional) ---
     \coordinate (B_O) at (-0.65, -0.60);
     \draw[mrSteel!75, fill=mrSteel!8, line width=0.8pt, rounded corners=4pt]
       (-2.25, -1.78) rectangle (2.25, 1.25);
@@ -174,10 +174,10 @@
     \draw[vetAcc, color=mrNavy, line width=1.15pt] (B_P) -- ++(0.38, 1.35)
       node[above right=-1pt and 0pt, font=\scriptsize\bfseries, text=mrNavy] {$\accelBody$};
 
-    % Nota de síntese da inversão no firmware
+    % Nota de síntese da inversão 3D completa no firmware (state_estimator.c)
     \node[font=\scriptsize, text=mrSlate, align=center] at (0.0, -2.65)
-      {$a_{\mathrm{cm},x} = a_{b,x} + \alphaz r_y + \omega_z^2 r_x$\\
-       $a_{\mathrm{cm},y} = a_{b,y} - \alphaz r_x + \omega_z^2 r_y$};
+      {$\accelCM = \accelBody - \vet{\alpha}\times\vetrIMU - \omegaBody\times(\omegaBody\times\vetrIMU)$\\
+       $(\vetrIMU = [r_x,\, r_y,\, r_z]\transp \text{ livre em 3D})$};
   \end{scope}
 
 \end{tikzpicture}

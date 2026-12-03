@@ -4,12 +4,12 @@
 % ==============================================================================
 % Projeto   : Micromouse MicroRato — X Torneio Universitário de Robótica (X TUR)
 % Instituição: Universidade Federal de Uberlândia (UFU)
-% Conteúdo  : 2.1 Dinâmica eletromecânica acoplada do micromotor N20 (50:1) e
-%                 redução singular de constantes de tempo;
+% Conteúdo  : 2.1 Dinâmica eletromecânica acoplada do micromotor N20 (100:1 / 150 RPM)
+%                 e redução singular de constantes de tempo;
 %             2.2 Comutação PWM em Ponte H (DRV8833 @ 25 kHz): Slow Decay vs
-%                 Fast Decay com prova formal de linearidade e CCM;
-%             2.3 Decodificação em quadratura 4x no hardware PCNT, erro de
-%                 quantização de velocidade a 1000 Hz e filtragem de glitches;
+%                 Fast Decay com prova formal de linearidade e compensação -1;
+%             2.3 Decodificação em quadratura 4x no hardware PCNT (2800 CPR),
+%                 janela deslizante de 8 ms anti-quantização e filtro de glitches;
 %             2.4 Física radiométrica/lambertiana do sensor APDS-9960, inversão,
 %                 sensibilidade e propriedades não lineares do filtro mediana-3.
 % ==============================================================================
@@ -27,20 +27,26 @@ pulso em quadratura \texttt{PCNT} e os sensores infravermelhos \texttt{APDS-9960
 estabelecendo a ponte exata entre o mundo físico e as implementações em C17.
 
 % ------------------------------------------------------------------------------
-% Seção 2.1 — Dinâmica do micromotor CC N20 com redutor 50:1
+% Seção 2.1 — Dinâmica do micromotor CC N20 com redutor 100:1 (150 RPM)
 % ------------------------------------------------------------------------------
 \section{Dinâmica Acoplada do Conjunto Micromotor CC--Redutor N20}
 \label{sec:cap2_motor_n20}
 
 A tração diferencial do \textit{MicroRato} utiliza dois micromotores de corrente
-contínua com ímãs permanentes e caixa de redução planetária ou de engrenagens
-retas N20 de relação $N_g = 50{:}1$ (\texttt{N20\_GEAR\_RATIO = 50.0f} em
-\texttt{robot\_params.h}), acoplados a rodas de silicone de diâmetro nominal
-$D_{\mathrm{roda}} = \SI{32,0}{\milli\metre}$ (raio nominal
-$r_w = D_{\mathrm{roda}}/2 = \SI{16,0}{\milli\metre}$). Denotem-se por
-$\omega_m(t)$ e $\omega_r(t) = \omega_m(t)/N_g$ as velocidades angulares do
-induzido e da roda motriz, respectivamente, por $i_a(t)$ a corrente de armadura e
-por $V_a(t)$ a tensão instantânea aplicada aos terminais do motor.
+contínua com ímãs permanentes e caixa de redução N20 para tensão nominal de
+operação de $\SIrange{7,2}{8,4}{\volt}$ CC (\num{150}~RPM sem carga na saída),
+relação de redução $N_g = 100 \pm 1{,}5:1$ (\texttt{N20\_GEAR\_RATIO = 100.0f} em
+\texttt{robot\_params.h}), acoplados a pneus de alta aderência com diâmetro
+nominal $D_{\mathrm{roda}} = \SI{66,5}{\milli\metre}$ (faixa $\varnothing\,\SIrange{65}{68}{\milli\metre}$,
+raio nominal $r_w = D_{\mathrm{roda}}/2 = \SI{33,25}{\milli\metre}$,
+circunferência nominal $C = \pi D_{\mathrm{roda}} \approx \SI{208,916}{\milli\metre}$).
+Em vazio sob tensão nominal de $\SI{7,4}{\volt}$, a velocidade linear limite da
+roda atinge $v_{\mathrm{noload}} = (150 / 60)\,C \approx \SI{522,29}{\milli\metre\per\second}$,
+correspondendo à resistência de armadura $R_a = \SI{6,5}{\ohm}$ e constante linear
+de força contraeletromotriz $K_e^{\mathrm{lin}} = 7{,}4 / 522{,}29 \approx \SI{0,01417}{\volt\second\per\milli\metre}$.
+Denotem-se por $\omega_m(t)$ e $\omega_r(t) = \omega_m(t)/N_g$ as velocidades
+angulares do induzido e da roda motriz, respectivamente, por $i_a(t)$ a corrente
+de armadura e por $V_a(t)$ a tensão instantânea aplicada aos terminais do motor.
 
 Pela lei das malhas de Kirchhoff aplicada ao circuito equivalente de armadura
 \cite{ogata_2011,rashid_2014}, a tensão elétrica obedece à equação diferencial de
@@ -167,14 +173,18 @@ concluindo exatamente as identidades \eqref{eq:cap2_modelo_inverso_rls} e
 
 A \eqrefform{cap2_pesos_fisicos_rls} revela uma propriedade decisiva para a
 robustez do \textit{MicroRato}: todos os três parâmetros físicos dependem
-inversamente da tensão instantânea da bateria LiPo~2S ($V_{\mathrm{bat}}$, valor
-nominal \SI{7,4}{\volt}, variando entre \SI{8,4}{\volt} plena e \SI{6,6}{\volt}
-descarregada). Como o estimador RLS $3\times 3$ de \texttt{ml\_adaptive.c}
-identifica continuamente o vetor $\thetaRLS_m = [K_{s,m},\, K_{v,m},\, K_{a,m}]\transp$
-a \SI{100}{\hertz} substituindo a função descontínua $\sign{v_r}$ pela
-aproximação suave $\tanh(v_r / 30)$, qualquer queda de tensão da bateria é
-absorvida automaticamente pela atualização online dos pesos sem necessidade de
-sensoriamento analógico obrigatório de $V_{\mathrm{bat}}$ na malha primária.
+inversamente da tensão instantânea da bateria Li-Ion 2S \num{18650} ($V_{\mathrm{bat}}$,
+faixa casada diretamente à operação dos motores entre \SI{8,4}{\volt} plena e
+\SI{7,2}{\volt} nominal mínima, valor médio \SI{7,4}{\volt}). Além disso, a
+elevada razão de redução $N_g = 100{:}1$ amplifica o torque disponível nas rodas
+ao mesmo tempo em que exige limitação preditiva da corrente de armadura no
+\texttt{DRV8833} em $I_{\max} = \SI{1,45}{\ampere}$ (\texttt{DRV8833\_MAX\_SAFE\_CURRENT\_A})
+durante partidas e frenagens. Como o estimador RLS $3\times 3$ de
+\texttt{ml\_adaptive.c} identifica continuamente o vetor
+$\thetaRLS_m = [K_{s,m},\, K_{v,m},\, K_{a,m}]\transp$ a \SI{100}{\hertz}
+substituindo a função descontínua $\sign{v_r}$ pela aproximação suave
+$\tanh(v_r / 30)$, qualquer variação da tensão da bateria ao longo dos
+\SI{10}{\minute} da prova é absorvida automaticamente pela atualização online dos pesos.
 
 % ------------------------------------------------------------------------------
 % Seção 2.2 — Ponte H DRV8833: Fast Decay vs Slow Decay
@@ -185,7 +195,14 @@ sensoriamento analógico obrigatório de $V_{\mathrm{bat}}$ na malha primária.
 O acionamento bidirecional dos dois motores N20 é realizado pelo circuito
 integrado \texttt{DRV8833} \cite{ti_drv8833_2015}, composto por duas pontes~H
 completas com MOSFETs DMOS de canal~N e protegido por sinal de habilitação
-\texttt{PIN\_DRV\_NSLEEP} (\texttt{GPIO32}). No firmware (\texttt{drv\_drv8833.c}),
+\texttt{PIN\_DRV\_NSLEEP} (\texttt{GPIO4}). Como a substituição da caixa de
+redução de $20{,}5{:}1$ para $100{:}1$ alterou a paridade do trem interno de
+engrenagens entre o rotor magnético traseiro e o eixo de saída da roda, o
+driver aplica os multiplicadores de inversão lógica
+\texttt{MOTOR\_LEFT\_DIR\_SIGN = -1.0f} e \texttt{MOTOR\_RIGHT\_DIR\_SIGN = -1.0f}
+antes da saturação operacional em $\pm\text{MOTOR\_PWM\_MAX\_DUTY} = \pm\num{0,95}$,
+preservando a convenção global de avanço positivo em $+\hat{\vet{x}}_b$ para
+$u > 0$ sem alterar o chicote físico. No firmware (\texttt{drv\_drv8833.c}),
 o periférico \texttt{MCPWM} Grupo~0 do ESP32 \cite{espressif_trm_2026,espressif_espidf_2026}
 deriva seu relógio da fonte \texttt{PLL\_F160M} ($\SI{160}{\mega\hertz}$) com
 resolução configurada para $f_{\mathrm{res}} = \SI{20}{\mega\hertz}$ (divisor
@@ -217,12 +234,12 @@ de modulação implementada em \texttt{prv\_apply\_channel\_u}.
     \midrule
     Desabilitado (\texttt{enable=false}) & \texttt{0} & \texttt{0} & \texttt{0} & Alta impedância (Hi-Z / roda livre) \\
     Zona morta ($\absval{u} < 10^{-3}$) & \texttt{1} & \texttt{1} & \texttt{1} & Freio dinâmico \textit{Slow Decay} ($v_a \approx 0$) \\
-    Tração direta ($u \in [10^{-3}, \num{0,9995})$) & \texttt{1} & \texttt{1} & PWM ativo-\texttt{LOW} & Tração em $[0, D T_{\mathrm{PWM}})$, freio em $[D T_{\mathrm{PWM}}, T_{\mathrm{PWM}})$ \\
-    Tração reversa ($u \in (-\num{0,9995}, -10^{-3}]$) & \texttt{1} & PWM ativo-\texttt{LOW} & \texttt{1} & Reverso em $[0, D T_{\mathrm{PWM}})$, freio em $[D T_{\mathrm{PWM}}, T_{\mathrm{PWM}})$ \\
-    Saturação plena ($\absval{u} \ge \num{0,9995}$) & \texttt{1} & \texttt{1} (\texttt{0}) & \texttt{0} (\texttt{1}) & Condução contínua em $\pm V_{\mathrm{bat}}$ ($D = 1$) \\
+    Tração direta ($u_{\mathrm{hw}} \in [10^{-3}, \num{0,9995})$) & \texttt{1} & \texttt{1} & PWM ativo-\texttt{LOW} & Tração em $[0, D T_{\mathrm{PWM}})$, freio em $[D T_{\mathrm{PWM}}, T_{\mathrm{PWM}})$ ($D \le \num{0,95}$) \\
+    Tração reversa ($u_{\mathrm{hw}} \in (-\num{0,9995}, -10^{-3}]$) & \texttt{1} & PWM ativo-\texttt{LOW} & \texttt{1} & Reverso em $[0, D T_{\mathrm{PWM}})$, freio em $[D T_{\mathrm{PWM}}, T_{\mathrm{PWM}})$ ($D \le \num{0,95}$) \\
+    Saturação física ($\absval{u_{\mathrm{hw}}} \ge \num{0,9995}$) & \texttt{1} & \texttt{1} (\texttt{0}) & \texttt{0} (\texttt{1}) & Condução contínua em $\pm V_{\mathrm{bat}}$ (saturação de projeto em $\num{0,95}$) \\
     \bottomrule
   \end{tabularx}
-  \fonte{Elaboração própria (2026), com base em \texttt{drv\_drv8833.c} e \citeonline{ti_drv8833_2015}.}
+  \fonte{Elaboração própria (2026), com base em \texttt{drv\_drv8833.c} ($u_{\mathrm{hw}} = s_{\mathrm{dir}} u$, com $s_{\mathrm{dir}} = -1$ para caixa $100{:}1$) e \citeonline{ti_drv8833_2015}.}
 \end{table}
 
 Em pontes~H controladas por PWM, a escolha do modo de recirculação da corrente
@@ -405,24 +422,32 @@ de onda temporais comparadas entre os modos \textit{Slow Decay} e \textit{Fast D
 
 Os eixos traseiros dos motores N20 integram sensores magnéticos de efeito Hall
 em quadratura com $P_{\mathrm{motor}} = \num{7}$ pulsos por rotação (PPR) por
-canal antes da redução $N_g = 50{:}1$. No driver \texttt{drv\_encoder\_pcnt.c},
+canal antes da redução $N_g = 100{:}1$. No driver \texttt{drv\_encoder\_pcnt.c},
 duas unidades dedicadas do periférico contador de pulsos por hardware
-(\texttt{PCNT} Unidade~0 para a roda esquerda em \texttt{GPIO18/19} e Unidade~1
-para a direita em \texttt{GPIO14/13}) executam decodificação em quadratura
+(\texttt{PCNT} Unidade~0 para a roda esquerda em \texttt{GPIO13/14} e Unidade~1
+para a direita em \texttt{GPIO18/19}) executam decodificação em quadratura
 completa ($F_{\mathrm{quad}} = 4$), capturando todas as quatro bordas elétricas
-por ciclo mecânico do disco magnético sem sobrecarga de interrupções de CPU.
+por ciclo mecânico do disco magnético sem sobrecarga de interrupções de CPU, e
+aplicando os multiplicadores lógicos \texttt{ENC\_LEFT\_DIR\_SIGN = -1} e
+\texttt{ENC\_RIGHT\_DIR\_SIGN = -1} para garantir contagem positiva em avanço
+frontal após a inversão cinemática da nova caixa de engrenagens.
 
 Combinando os parâmetros de \texttt{robot\_params.h}, o número de contagens por
-revolução completa da roda motriz e o passo linear unitário por \si{\tick} valem:
+revolução completa da roda motriz, o passo linear unitário por \si{\tick} e o
+número nominal de voltas do induzido por célula de $\cellStep = \SI{180,0}{\milli\metre}$ valem:
 \begin{align}
   \label{eq:cap2_cpr_roda}
   C_{\mathrm{roda}} &= P_{\mathrm{motor}} \cdot F_{\mathrm{quad}} \cdot N_g
-  = 7 \times 4 \times 50 = \num{1400}\ \si{\tick}/\text{volta}, \\
+  = 7 \times 4 \times 100 = \num{2800}\ \si{\tick}/\text{volta}, \\
   \label{eq:cap2_ds_tick}
   \Delta s_{\mathrm{tick}} &= \frac{\pi\,D_{\mathrm{roda}}}{C_{\mathrm{roda}}}
-  = \frac{\pi \cdot \SI{32,0}{\milli\metre}}{1400}
-  \approx \SI{0,071808}{\milli\metre\per\tick}.
+  = \frac{\pi \cdot \SI{66,5}{\milli\metre}}{2800}
+  \approx \SI{0,074613}{\milli\metre\per\tick},
 \end{align}
+resultando em aproximadamente $\num{2412,45}\ \si{\tick}$ e $\num{86,16}$ voltas
+do eixo do motor N20 por bloco nominal percorrido (\texttt{TICKS\_PER\_CELL\_DEFAULT}
+e \texttt{MOTOR\_REVS\_PER\_CELL\_DEFAULT}, subsequentemente refinados para cada
+roda esquerda e direita pela calibração metrológica longa de $\SI{2880,0}{\milli\metre}$).
 
 Em cada unidade \texttt{PCNT}, dois canais cruzados monitoram simultaneamente
 os sinais $A$ e $B$. Conforme implementado em \texttt{prv\_setup\_quadrature\_unit}
@@ -477,52 +502,59 @@ publicando \texttt{ODOM\_RAW}. A \propref{cap2-quantizacao-pcnt} quantifica com
 exatidão o erro de quantização inerente à derivação numérica a \SI{1000}{\hertz} e
 a margem do filtro digital de rejeição de interferência eletromagnética (EMI).
 
-\begin{proposicao}{Erro de Quantização de Velocidade e Margem do Filtro de \textit{Glitch}}{cap2-quantizacao-pcnt}
-Para o encoder de passo $\Delta s_{\mathrm{tick}} \approx \SI{0,071808}{\milli\metre\per\tick}$
-amostrado com período nominal $T_s = \SI{1,0}{\milli\second}$ (\SI{1000}{\hertz})
-e filtro digital \texttt{PCNT} configurado com $\tau_g = \SI{1000}{\nano\second}$:
+\begin{proposicao}{Erro de Quantização de Velocidade e Janela Deslizante Anti-Quantização}{cap2-quantizacao-pcnt}
+Para o encoder com redução $100{:}1$ e pneu $\varnothing\,\SI{66,5}{\milli\metre}$
+de passo $\Delta s_{\mathrm{tick}} \approx \SI{0,074613}{\milli\metre\per\tick}$,
+amostrado com período nominal $T_s = \SI{1,0}{\milli\second}$ (\SI{1000}{\hertz}),
+janela deslizante de $W_{\mathrm{enc}} = \num{8}$ amostras
+(\texttt{ENC\_VEL\_WIN\_LEN = 8U}) e filtro digital de \textit{glitch} em
+$\tau_g = \SI{1000}{\nano\second}$:
 \begin{enumerate}
-  \item A velocidade instantânea medida por contagem de bordas no intervalo
-    $[t_{k-1}, t_k]$ apresenta resolução discreta (degrau de quantização)
+  \item A velocidade diferencial em janela unitária ($T_s = \SI{1,0}{\milli\second}$)
+    exibe degrau de quantização $\Delta v_{q,1} = \Delta s_{\mathrm{tick}} / T_s
+    \approx \SI{74,61}{\milli\metre\per\second}$ ($\sigma_{v,1} \approx \SI{30,46}{\milli\metre\per\second}$),
+    ao passo que o \textit{ring buffer} de janela deslizante de \num{8} amostras
+    ($W_{\mathrm{enc}} T_s = \SI{8,0}{\milli\second}$) implementado em
+    \texttt{drv\_encoder\_pcnt.c} atenua a granularidade por fator exato de $8\times$:
     \begin{equation}
       \label{eq:cap2_dv_quant}
-      \Delta v_q = \frac{\Delta s_{\mathrm{tick}}}{T_s}
-      \approx \SI{71,81}{\milli\metre\per\second},
+      \Delta v_{q,8} = \frac{\Delta s_{\mathrm{tick}}}{W_{\mathrm{enc}}\,T_s}
+      \approx \SI{9,33}{\milli\metre\per\second}, \qquad
+      \sigma_{v,8} = \frac{\Delta v_{q,8}}{\sqrt{6}} \approx \SI{3,81}{\milli\metre\per\second},
     \end{equation}
-    com erro absoluto limitado por $\absval{v_{\mathrm{enc}}[k] - \bar{v}_k} < \Delta v_q$
-    e variância de quantização $\sigma_{v,q}^2 = \Delta v_q^2 / 6$ sob fase de
-    amostragem uniforme não correlacionada;
+    preservando simultaneamente o deslocamento incremental instantâneo de \SI{1}{\milli\second}
+    sem atraso na integração do EKF;
   \item O filtro de \textit{glitch} suprime pulsos espúrios de duração inferior a
     $80$ ciclos do relógio APB ($\SI{80}{\mega\hertz}$), preservando integralmente
     o sinal de quadratura até a velocidade máxima de corrida rápida
-    (\texttt{FAST\_V\_MAX\_MM\_S} $= \SI{1400}{\milli\metre\per\second}$), na
+    (\texttt{FAST\_V\_MAX\_MM\_S} $= \SI{440}{\milli\metre\per\second}$), na
     qual a razão entre o menor semiperíodo por canal e $\tau_g$ excede um fator
-    de \num{100}.
+    de \num{339}.
 \end{enumerate}
 \end{proposicao}
 
 \begin{demonstracao}
-Durante o intervalo contínuo $[t_{k-1}, t_k]$ de duração $T_s = t_k - t_{k-1}$,
-o deslocamento verdadeiro da roda vale $\Delta s_k = \int_{t_{k-1}}^{t_k} v(t)\,\mathrm{d}t = \bar{v}_k T_s$.
+Durante o intervalo contínuo $[t_{k-W}, t_k]$ de duração $\Delta T_W = W_{\mathrm{enc}} T_s$,
+o deslocamento verdadeiro da roda vale $\Delta s_W = \int_{t_{k-W}}^{t_k} v(t)\,\mathrm{d}t = \bar{v}_W \Delta T_W$.
 Como as bordas de quadratura são espaçadas uniformemente a cada $\Delta s_{\mathrm{tick}}$,
-o número inteiro $\Delta N_k \in \Z$ de transições registradas entre $t_{k-1}$ e
-$t_k$ satisfaz $\Delta N_k = \lfloor (s_k)/\Delta s_{\mathrm{tick}} \rfloor - \lfloor (s_{k-1})/\Delta s_{\mathrm{tick}} \rfloor$.
+o número inteiro $\Delta N_W \in \Z$ de transições registradas entre $t_{k-W}$ e
+$t_k$ satisfaz $\Delta N_W = \lfloor s_k/\Delta s_{\mathrm{tick}} \rfloor - \lfloor s_{k-W}/\Delta s_{\mathrm{tick}} \rfloor$.
 Escrevendo $s_k = (n_k + \phi_k)\Delta s_{\mathrm{tick}}$ com $n_k \in \Z$ e
 resíduo fracionário de fase $\phi_k \in [0, 1)$, tem-se
 \[
-  \Delta N_k\,\Delta s_{\mathrm{tick}} - \Delta s_k
-  = \left(\phi_{k-1} - \phi_k\right)\Delta s_{\mathrm{tick}}.
+  \Delta N_W\,\Delta s_{\mathrm{tick}} - \Delta s_W
+  = \left(\phi_{k-W} - \phi_k\right)\Delta s_{\mathrm{tick}}.
 \]
-Como $\phi_k, \phi_{k-1} \in [0, 1)$, a diferença $\phi_{k-1} - \phi_k$ pertence
-ao intervalo aberto $(-1, +1)$, donde $\absval{\Delta N_k \Delta s_{\mathrm{tick}} - \Delta s_k} < \Delta s_{\mathrm{tick}}$.
-Dividindo ambos os membros por $T_s = \SI{0,001}{\second}$ resulta imediatamente
-o degrau $\Delta v_q = \Delta s_{\mathrm{tick}} / T_s \approx \SI{71,81}{\milli\metre\per\second}$
-e a cota estrita $\absval{v_{\mathrm{enc}}[k] - \bar{v}_k} < \Delta v_q$. Ademais,
-se as fases fracionárias $\phi_{k-1}$ e $\phi_k$ forem modeladas como variáveis
-aleatórias uniformes independentes em $[0, 1)$ (variância individual $1/12$),
-a variância da diferença $\phi_{k-1} - \phi_k$ vale $\frac{1}{12} + \frac{1}{12} = \frac{1}{6}$,
-fornecendo $\sigma_{v,q}^2 = \Delta v_q^2 / 6 \approx \SI{859,4}{(\milli\metre\per\second)^2}$
-(desvio-padrão $\sigma_{v,q} \approx \SI{29,3}{\milli\metre\per\second}$).
+Como $\phi_k, \phi_{k-W} \in [0, 1)$, a diferença pertence ao intervalo aberto
+$(-1, +1)$, donde $\absval{\Delta N_W \Delta s_{\mathrm{tick}} - \Delta s_W} < \Delta s_{\mathrm{tick}}$.
+Dividindo por $T_s = \SI{0,001}{\second}$ no caso unitário ($W_{\mathrm{enc}} = 1$)
+resulta $\Delta v_{q,1} = \SI{74,61}{\milli\metre\per\second}$ e variância
+$\Delta v_{q,1}^2 / 6 \approx \SI{927,8}{(\milli\metre\per\second)^2}$ ($\sigma_{v,1} \approx \SI{30,46}{\milli\metre\per\second}$).
+Dividindo por $\Delta T_W = \SI{0,008}{\second}$ no algoritmo implementado em
+\texttt{drv\_encoder\_pcnt.c} ($W_{\mathrm{enc}} = 8$), obtém-se exatamente
+$\Delta v_{q,8} = \Delta v_{q,1} / 8 \approx \SI{9,33}{\milli\metre\per\second}$
+e desvio-padrão $\sigma_{v,8} \approx \SI{3,81}{\milli\metre\per\second}$
+(redução de $64\times$ na variância do ruído de quantização de velocidade).
 
 Quanto ao filtro digital de hardware \cite{espressif_trm_2026}, o periférico
 \texttt{PCNT} rejeita qualquer transição cuja largura estável permaneça inferior
@@ -530,23 +562,22 @@ a $\tau_g = \SI{1000}{\nano\second}$. A \SI{80}{\mega\hertz} (período de relóg
 APB $T_{\mathrm{APB}} = \SI{12,5}{\nano\second}$), isso equivale a exigir
 estabilidade mínima durante $N_{\mathrm{apb}} = \SI{1000}{\nano\second} / \SI{12,5}{\nano\second} = 80$
 ciclos consecutivos, eliminando picos indutivos de comutação da ponte~H. Na
-velocidade máxima de projeto $v_{\max} = \SI{1400}{\milli\metre\per\second}$, a
+velocidade máxima de projeto $v_{\max} = \SI{440}{\milli\metre\per\second}$, a
 taxa total de bordas de quadratura atinge
-$f_{\mathrm{tick},\max} = v_{\max} / \Delta s_{\mathrm{tick}} \approx \SI{19,50}{\kilo\hertz}$,
-correspondendo a $f_{\mathrm{ch},\max} = f_{\mathrm{tick},\max} / 4 \approx \SI{4,87}{\kilo\hertz}$
+$f_{\mathrm{tick},\max} = v_{\max} / \Delta s_{\mathrm{tick}} \approx \SI{5,90}{\kilo\hertz}$,
+correspondendo a $f_{\mathrm{ch},\max} = f_{\mathrm{tick},\max} / 4 \approx \SI{1,47}{\kilo\hertz}$
 em cada canal $A$ ou $B$. O semiperíodo mínimo de um nível lógico em onda
-quadrada ideal vale $T_{\mathrm{semi},\min} = \frac{1}{2 f_{\mathrm{ch},\max}} \approx \SI{102,58}{\micro\second}$,
-mantendo uma margem segura de $\SI{102,58}{\micro\second} / \SI{1,0}{\micro\second} \approx \num{102,6}\times$
+quadrada ideal vale $T_{\mathrm{semi},\min} = \frac{1}{2 f_{\mathrm{ch},\max}} \approx \SI{339,15}{\micro\second}$,
+mantendo uma margem segura de $\SI{339,15}{\micro\second} / \SI{1,0}{\micro\second} \approx \num{339,1}\times$
 acima do limiar do filtro de \textit{glitch}.
 \end{demonstracao}
 
-A \propref{cap2-quantizacao-pcnt} explica quantitativamente por que a odometria
-pura por contagem de pulsos em \SI{1000}{\hertz} exibe granularidade severa em
-baixas velocidades (por exemplo, $v = \SI{100}{\milli\metre\per\second}$ oscila
-entre \num{1} e \num{2} \si{\tick\per\milli\second}, ou seja, \SI{71,8}{} e
-\SI{143,6}{\milli\metre\per\second}), justificando a fusão contínua com o
-acelerômetro e giroscópio no EKF do Capítulo~4 e a filtragem passa-baixas da
-aceleração no regressor RLS.
+A \propref{cap2-quantizacao-pcnt} explica quantitativamente por que a combinação
+da caixa $100{:}1$ (\num{2800}~CPR) com o \textit{ring buffer} deslizante de
+$\SI{8}{\milli\second}$ reduz a granularidade de velocidade para apenas
+$\SI{9,33}{\milli\metre\per\second}$ mesmo em baixas velocidades exploratórias,
+trabalhando em sinergia com a fusão inercial no EKF (Capítulo~4) e com a
+filtragem do regressor RLS (Capítulo~5).
 
 % ------------------------------------------------------------------------------
 % Seção 2.4 — Modelagem radiométrica e filtragem dos sensores APDS-9960
@@ -573,7 +604,7 @@ parametrização exata aplicada em \texttt{prv\_config\_sensor} (\texttt{drv\_ap
     \toprule
     \textbf{Registrador} & \textbf{End.} & \textbf{Valor} & \textbf{Função e Impacto Físico} \\
     \midrule
-    \texttt{ID}       & \texttt{0x92} & \texttt{0xAB} & Identificador de silício verificado no boot e pós-recuperação \\
+    \texttt{ID}       & \texttt{0x92} & \texttt{0xAB/A8/9C/9E} & Identificadores de silício aceitos no boot e pós-recuperação \\
     \texttt{ENABLE}   & \texttt{0x80} & \texttt{0x05} / \texttt{0x07} & \texttt{PON|PEN} contínuo; \texttt{AEN} ativado a \SI{5}{\hertz} para ler \texttt{CDATA} \\
     \texttt{ATIME}    & \texttt{0x81} & \texttt{0xFF} & Tempo de integração ALS de 1 ciclo (\SI{2,78}{\milli\second}) \\
     \texttt{PPULSE}   & \texttt{0x8E} & \texttt{0x47} & \num{8} pulsos IR de \SI{8}{\micro\second} (\texttt{PPLEN=8 us}, \texttt{PPULSE=7}) \\
@@ -612,12 +643,12 @@ feixes de autofoco previstos na nota de rodapé da Seção~6.3 de
 Na execução em tempo real (\texttt{prv\_raw\_to\_dist\_mm} em \texttt{drv\_apds9960.c}),
 a contagem mediana $\Praw$ é invertida após subtração das parcelas espúrias e
 proteção contra subfluxo abaixo de $\epsilon_P = \num{0,5}$ contagens, recortando
-o resultado na faixa fisicamente calibrada $[d_{\min},\, d_{\max}] = [\SI{8,0}{\milli\metre},\, \SI{220,0}{\milli\metre}]$:
+o resultado na faixa fisicamente calibrada $[d_{\min},\, d_{\max}] = [\SI{6,0}{\milli\metre},\, \SI{220,0}{\milli\metre}]$:
 \begin{align}
   \label{eq:cap2_ir_peff}
   \Peff &= \max\!\left(\Praw - c_{\mathrm{offset}} - k_{\mathrm{amb}}\,\Craw - \Pxtalk,\; \num{0,5}\right), \\
   \label{eq:cap2_ir_inverso}
-  d_{\mathrm{cal}} &= \clip{\left(\frac{\alpha}{\Peff}\right)^{1/\beta} - d_0}{\SI{8,0}{\milli\metre}}{\SI{220,0}{\milli\metre}}.
+  d_{\mathrm{cal}} &= \clip{\left(\frac{\alpha}{\Peff}\right)^{1/\beta} - d_0}{\SI{6,0}{\milli\metre}}{\SI{220,0}{\milli\metre}}.
 \end{align}
 
 Diferenciando a relação inversa $d(\Peff) = \alpha^{1/\beta} \Peff^{-1/\beta} - d_0$
@@ -638,18 +669,19 @@ da distância efetiva $(d + d_0)$. Para os parâmetros conservadores iniciais de
 \texttt{imu\_auto\_calib\_init\_defaults()} ($\alpha = \num{160000}$,
 $\beta = \num{1,90}$, $d_0 = \SI{12,0}{\milli\metre}$, $c_{\mathrm{offset}} = \num{2,0}$,
 $k_{\mathrm{amb}} = \num{0,002}$, $\Pxtalk = \num{3,0}$), a distância lateral
-nominal com o robô centrado no corredor ($\frac{1}{2}\freeGap^{\mathrm{nom}} - \Wside = \SI{38,5}{\milli\metre}$)
-produz $\Praw \approx \num{97,9}$ \si{\lsb} em ambiente escuro e sensibilidade
-fina de $\SI{0,286}{\milli\metre\per\lsb}$. A distância aumenta rapidamente a
-incerteza: no limiar de detecção lateral ($\SI{81,0}{\milli\metre}$) atinge
-$\SI{1,682}{\milli\metre\per\lsb}$, em $\SI{150,0}{\milli\metre}$ eleva-se a
+nominal com o robô centrado no corredor ($\frac{1}{2}\freeGap^{\mathrm{nom}} - \Wside = \SI{82,5}{\milli\metre} - \SI{36,0}{\milli\metre} = \SI{46,5}{\milli\metre}$)
+produz $\Praw \approx \num{75,2}$ \si{\lsb} em ambiente escuro e sensibilidade
+fina de $\SI{0,438}{\milli\metre\per\lsb}$. A distância aumenta rapidamente a
+incerteza: no limiar de detecção lateral ($\SI{89,0}{\milli\metre}$) atinge
+$\SI{2,136}{\milli\metre\per\lsb}$, em $\SI{150,0}{\milli\metre}$ eleva-se a
 $\SI{8,409}{\milli\metre\per\lsb}$ e no extremo $\SI{220,0}{\milli\metre}$
-alcança $\SI{23,826}{\milli\metre\per\lsb}$. Por outro lado, para distâncias
+alcança $\SI{23,825}{\milli\metre\per\lsb}$. Por outro lado, para distâncias
 muito curtas ($d \le \SI{18,0}{\milli\metre}$ nessa curva inicial), o conversor
 de \num{8} bits atinge o teto de \num{255} contagens e dispara a bandeira de
-saturação \texttt{PGSAT}, razão pela qual o ajuste não linear por Gauss--Newton
-da autocalibração adapta $(\alpha, \beta, c_{\mathrm{offset}})$ a cada sensor e
-piso reais.
+saturação \texttt{PGSAT}, razão pela qual o ajuste robusto por IRLS
+Huber--Cauchy Levenberg--Marquardt (\texttt{imu\_math\_fit\_ir\_curve\_lm})
+adapta $(\alpha, \beta, c_{\mathrm{offset}})$ a cada sensor e pista sob a margem
+construtiva de $\pm\SI{5,0}{\milli\metre}$.
 
 \subsection{Pipeline Anti-\textit{Outliers} em Seis Estágios e Filtro Mediana-3}
 \label{sec:cap2_ir_pipeline}
@@ -741,10 +773,10 @@ Logo, $y[k] = x[k - 1]$ para todo $k \in \Z$: a borda do degrau não sofre
 qualquer arredondamento ou suavização de transição, experimentando unicamente um
 atraso determinístico de $1$ amostra ($\SI{5,0}{\milli\second}$ a \SI{200}{\hertz}).
 Para um poste quadrado de $\SI{15,0}{\milli\metre}$ percorrido à velocidade de
-exploração $v = \SI{450}{\milli\metre\per\second}$, o tempo de trânsito diante do
-sensor vale $\SI{15,0}{\milli\metre} / \SI{450}{\milli\metre\per\second} = \SI{33,3}{\milli\second}$
-($\approx 6{,}6$ amostras a \SI{200}{\hertz}), satisfazendo com ampla folga a
-condição de permanência $\ge 2$ amostras. Em contraste, a média móvel de
+exploração $v = \SI{260}{\milli\metre\per\second}$, o tempo de trânsito diante do
+sensor vale $\SI{15,0}{\milli\metre} / \SI{260}{\milli\metre\per\second} \approx \SI{57,7}{\milli\second}$
+($\approx 11{,}5$ amostras a \SI{200}{\hertz}), satisfazendo com folga superior
+a $5\times$ a condição de permanência $\ge 2$ amostras. Em contraste, a média móvel de
 comprimento \num{3} gera nos instantes $k_0$ e $k_0 + 1$ os valores intermediários
 $\frac{2A + B}{3}$ e $\frac{A + 2B}{3}$, diluindo o salto espacial ao longo de
 três intervalos de amostragem.

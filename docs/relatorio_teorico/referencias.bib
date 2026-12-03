@@ -6,7 +6,7 @@
 % Motor     : LuaLaTeX + MiKTeX-BibTeX (codificação UTF-8 com escapes padrão
 %             para diacríticos em campos submetidos a change.case$ pelo .bst)
 % Autor     : Pesquisador Bibliográfico (/swarm) — Revisão verificada em fontes
-% Total     : 50 referências verificadas (faixa exigida: 38 a 50)
+% Total     : 53 referências verificadas
 %
 % Convenções adotadas para compatibilidade estrita com abntex2-alf.bst:
 %  1. Siglas, fórmulas e nomes próprios em títulos protegidos com chaves {...}.
@@ -222,13 +222,14 @@
 }
 
 
-% ==============================================================================
-% SEÇÃO 4 — ESTIMAÇÃO DE ESTADO, EKF, CALIBRAÇÃO E FILTRAGEM (8 referências)
+% % ==============================================================================
+% SEÇÃO 4 — ESTIMAÇÃO DE ESTADO, EKF, CALIBRAÇÃO E FILTRAGEM (10 referências)
 % ==============================================================================
 % Obras fundamentais de filtragem bayesiana, Filtro de Kalman Estendido (EKF)
 % com forma estabilizada de Joseph, estimação recursiva de variância (Welford),
 % diferenciação polinomial (Savitzky-Golay), otimização não linear por
-% Gauss-Newton/Levenberg-Marquardt e suavização robusta por mediana (Tukey).
+% Gauss-Newton/Levenberg-Marquardt, estatística robusta (Huber/Tukey) e
+% autodecomposição simétrica via método de Jacobi.
 
 @article{kalman_1960,
   author        = {Rudolf Emil Kalman},
@@ -316,6 +317,28 @@
   year      = {1977},
   pages     = {688},
   isbn      = {978-0-201-07616-5}
+}
+
+@book{huber_2009,
+  author    = {Peter J. Huber and Elvezio M. Ronchetti},
+  title     = {Robust Statistics},
+  edition   = {2},
+  address   = {Hoboken, NJ},
+  publisher = {John Wiley \& Sons},
+  year      = {2009},
+  pages     = {354},
+  isbn      = {978-0-470-12990-6}
+}
+
+@book{golub_2013,
+  author    = {Gene H. Golub and Charles F. Van Loan},
+  title     = {Matrix Computations},
+  edition   = {4},
+  address   = {Baltimore, MD},
+  publisher = {Johns Hopkins University Press},
+  year      = {2013},
+  pages     = {756},
+  isbn      = {978-1-4214-0794-4}
 }
 
 
@@ -419,15 +442,24 @@
 }
 
 
+@book{widrow_1985,
+  author    = {Bernard Widrow and Samuel D. Stearns},
+  title     = {Adaptive Signal Processing},
+  address   = {Englewood Cliffs, NJ},
+  publisher = {Prentice-Hall},
+  year      = {1985},
+  pages     = {474},
+  isbn      = {978-0-13-004029-9}
+}
+
 % ==============================================================================
 % SEÇÃO 6 — MAPEAMENTO, GRAFOS, MICROMOUSE E TRAJETÓRIAS (12 referências)
 % ==============================================================================
 % Grades de ocupação bayesianas por log-odds (Moravec e Elfes), algoritmos
 % clássicos de caminho mínimo em grafos (Dijkstra, A* e estruturas de heap),
-% literatura científica verificada sobre Flood Fill e diagonais em Micromouse,
-% curvas de transição por espirais de Euler/clotoides (Meek & Walton;
-% Bertolazzi & Frego) e perfilagem de velocidade ótima Forward-Backward
-% sujeita a limites de aceleração e atrito lateral (Bobrow; Shin & McKay).
+% literatura científica sobre Flood Fill em Micromouse, análise comparativa
+% com curvas contínuas (clotoides e diagonais) e perfilagem de velocidade
+% ótima Forward-Backward com limites de aceleração e arrancada (Bobrow; Shin & McKay).
 
 @article{moravec_1988,
   author        = {Hans P. Moravec},

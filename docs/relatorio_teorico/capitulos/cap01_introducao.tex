@@ -139,28 +139,27 @@ transparente entre o texto regulamentar e as constantes de projeto definidas em
     $z_{\mathrm{IR}} = \SI{25,3}{\milli\metre}$ (\texttt{SENSOR\_IR\_Z\_GROUND\_MM}),
     bem abaixo do topo das paredes e bem acima da barreira óptica de largada,
     evitando reflexões espúrias no topo vermelho ou cortes na cronometragem.
-  \item \textbf{Folga nominal regulamentar vs tolerância robusta de projeto:}
+  \item \textbf{Margem de tolerância construtiva das paredes (\texttt{MAZE\_CONSTRUCT\_TOL\_MM}):}
     a nota de rodapé da Seção~6.2 do regulamento oficial declara folgas e
     desníveis construtivos nominais da ordem de $\approx \SI{1,0}{\milli\metre}$
-    entre segmentos de madeira ou piso. Contudo, empenamentos higroscópicos do
-    compensado, junções imperfeitas de encaixe nos postes de rede e arenas
-    auxiliares de calibração introduzem desvios métricos superiores aos
-    nominais. Por essa razão, o firmware adota uma margem de projeto trinta vezes
-    mais conservadora, $\Delta_{\mathrm{tol}} = \pm\SI{30,0}{\milli\metre}$
-    (\texttt{MAZE\_CONSTRUCT\_TOL\_MM = 30.0f}), admitindo que o vão livre real
-    $\freeGap$ de qualquer célula $(x, y)$ pertença ao intervalo admissível
+    entre segmentos de madeira ou piso. Para absorver empenamentos higroscópicos
+    do compensado e junções de postes sem relaxar em excesso o critério de
+    anomalia dimensional, o firmware adota margem rigorosa de
+    $\Delta_{\mathrm{tol}} = \pm\SI{5,0}{\milli\metre}$ por parede
+    (\texttt{MAZE\_CONSTRUCT\_TOL\_MM = 5.0f}), definindo o intervalo válido do
+    vão livre $\freeGap(x, y)$ entre faces opostas como:
     \begin{equation}
       \label{eq:cap1_vao_tolerancia}
       \freeGap(x, y) \in \left[
-        \max\!\left(W_{\mathrm{rob}} + \delta_{\mathrm{seg}},\,
-        \freeGap^{\mathrm{nom}} - 2\Delta_{\mathrm{tol}}\right),\;
+        \freeGap^{\mathrm{nom}} - 2\Delta_{\mathrm{tol}},\;
         \freeGap^{\mathrm{nom}} + 2\Delta_{\mathrm{tol}}
-      \right],
+      \right]
+      = [\SI{155,0}{\milli\metre},\; \SI{175,0}{\milli\metre}],
     \end{equation}
     em que $W_{\mathrm{rob}} = \SI{136,2}{\milli\metre}$ designa a largura total
     externa medida entre as faces dos pneus ($\varnothing\,\SIrange{65}{68}{\milli\metre}$)
-    e $\delta_{\mathrm{seg}} > 0$ representa a folga mínima necessária para
-    navegação sem atrito lateral.
+    e a folga restante em corredor estreito ($\SI{155,0}{\milli\metre}$) ainda
+    preserva $\SI{9,4}{\milli\metre}$ por flanco contra atrito lateral.
 \end{enumerate}
 
 \subsection{Envoltória Geométrica, Autossuficiência e Orçamento Temporal}
@@ -171,9 +170,10 @@ do robô ultrapasse $\SI{160,0}{\milli\metre}$ (\texttt{ROBOT\_MAX\_DIM\_MM}),
 não estabelecendo restrição explícita de altura nem de massa, mas vedando o
 desprendimento de partes, o uso de fontes externas de energia ou combustão e
 qualquer dano mecânico ou químico às paredes. A montagem mecânica tridimensional
-modelada no CAD (\textit{Fusion~360}) com bateria Li-Ion 2S \num{18650} e
-micromotores N20 de \SI{6}{\volt} (\num{750}~RPM, redução $20{,}5 \pm 0{,}3:1$)
-apresenta envoltória assimétrica em relação ao ponto médio do eixo das rodas:
+modelada no CAD (\textit{Fusion~360}) com bateria Li-Ion 2S \num{18650}
+(\SIrange{7,2}{8,4}{\volt}) e micromotores N20 (\num{150}~RPM, caixa de redução
+$100 \pm 1{,}5:1$) apresenta envoltória assimétrica em relação ao ponto médio do
+eixo das rodas:
 \begin{equation}
   \label{eq:cap1_envoltoria}
   W_{\mathrm{rob}} = \SI{136,2}{\milli\metre} \le \SI{160,0}{\milli\metre},
@@ -200,8 +200,12 @@ frontal). Ademais, a macro universal \texttt{ROBOT\_CAN\_DIAG\_45}$(\freeGap)$
 verifica se a largura livre diagonal $\frac{\sqrt{2}}{2}(\freeGap - e_{\mathrm{par}}) - W_{\mathrm{rob}}$
 atinge ao menos $\SI{12,0}{\milli\metre}$: no corredor nominal de $\SI{165,0}{\milli\metre}$,
 o canal diagonal mede apenas $\SI{106,07}{\milli\metre} < \SI{148,2}{\milli\metre}$,
-bloqueando automaticamente cortes diagonais de $\SI{45}{\deg}$ para o chassi de
-$\SI{136,2}{\milli\metre}$. Adicionalmente, a Seção~6.3 proíbe qualquer troca
+inviabilizando geometricamente cortes diagonais de $\SI{45}{\deg}$. Por essa
+razão física --- somada à exigência de eliminar desvios odômicos e
+contaminação cruzada das leituras infravermelhas em arcos contínuos ---, o
+firmware adota exclusivamente navegação ortogonal composta de retas colineares e
+pivôs estritos de $\SI{90}{\deg}$ no próprio eixo (\texttt{SEG\_PIVOT}),
+protegidos por janela de acomodação (\texttt{turn\_gating}). Adicionalmente, a Seção~6.3 proíbe qualquer troca
 de firmware, inserção externa de dados sobre o mapa ou seleção de algoritmos por
 enlace com fio ou sem fio (USB, Bluetooth ou Wi-Fi) após a revelação da pista;
 em estrita obediência, o projeto desabilita integralmente o rádio Bluetooth
@@ -323,49 +327,47 @@ $\mathcal{P}_4$, executados de forma concorrente e determinística nos dois
 núcleos do \texttt{ESP32-WROVER-E}:
 \begin{enumerate}
   \item \textbf{Percepção e Estimação de Estado ($\mathcal{P}_1$):}
-    após uma etapa autônoma de autocalibração tridimensional em $\SOthree$ que
-    identifica o desalinhamento da IMU, o braço de alavanca $\vetrIMU$, o
-    \textit{bias} $\vetBiasGyro$ e os parâmetros radiométricos das curvas
-    ópticas, o estimador \texttt{state\_estimator.c} executa a $\SI{1000}{\hertz}$
-    um Filtro de Kalman Estendido (EKF) de seis estados
-    $\stateEKF_k = [x_k,\, y_k,\, \theta_k,\, v_k,\, \omega_k,\, b_{\omega_z,k}]\transp \in \R^6$
-    sobre as medições assíncronas dos encoders ($\SI{1000}{\hertz}$), giroscópio
-    e acelerômetro ($\SI{400}{\hertz}$) e sensores infravermelhos laterais e
-    frontal ($\SI{200}{\hertz}$). Um \textit{ring buffer} no domínio espacial com
-    passo fixo $\dsStep = \SI{2,0}{\milli\metre}$ desacopla da velocidade a
-    detecção de postes de $\SI{15,0}{\milli\metre}$ e a rejeição de
-    escorregamento.
+    após uma etapa autônoma de autocalibração tridimensional sem \textit{prior}
+    CAD em $\SOthree$ (\texttt{calib\_v3}) que descobre o vetor de guinada da
+    pista projetado nos três eixos do chip, o alinhamento ortogonal, o braço de
+    alavanca 3D $\vetrIMU$, as escalas individuais das rodas N20 $100{:}1$ em
+    corrida longa de $\SI{2880}{\milli\metre}$ e as curvas IR via Huber--Cauchy
+    LM, o estimador \texttt{state\_estimator.c} executa a $\SI{1000}{\hertz}$ um
+    EKF de seis estados $\stateEKF_k \in \R^6$ acoplado ao barramento de saúde
+    sensorial (\texttt{SENSOR\_HEALTH\_*}), filtro anti-tremor com preservação de
+    referência, janela \texttt{turn\_gating} pós-giro ($\SI{60}{\milli\second}$)
+    e fusão multi-modal com a verdade estrutural da célula (\texttt{TOPIC\_CELL\_TRUTH}),
+    sustentando navegação funcional mesmo em área aberta ou sob perda de sensores.
   \item \textbf{Mapeamento Topológico-Geométrico ($\mathcal{P}_2$):}
     a partir dos eventos coerentes \texttt{CELL\_EVENT} e da pose fundida
-    \texttt{ROBOT\_POSE}, o módulo \texttt{maze\_map.c} atualiza a $\SI{100}{\hertz}$
-    a matriz de ocupação probabilística em \textit{log-odds} $\logodds_{x,y,d}$
-    para cada célula $(x, y) \in \mathcal{G}_N$ e face cardeal
-    $d \in \{\mathrm{N, E, S, W}\}$. Simultaneamente, estima os centros reais
-    $(c_x, c_y)$, o vão livre $\freeGap(x, y)$ e o teto local de velocidade
-    segura, acomodando desvios construtivos de até $\pm\SI{30,0}{\milli\metre}$ e
-    resolvendo automaticamente a quiralidade de saída da célula $(0, 0)$.
+    \texttt{ROBOT\_POSE} (rejeitando amostras corrompidas durante
+    \texttt{turn\_gating}), o módulo \texttt{maze\_map.c} atualiza a
+    $\SI{100}{\hertz}$ a matriz de ocupação probabilística em \textit{log-odds}
+    $\logodds_{x,y,d}$, estima os centros reais $(c_x, c_y)$ e o vão livre
+    $\freeGap(x, y)$ com tolerância construtiva de $\pm\SI{5,0}{\milli\metre}$,
+    resolve a quiralidade inclusive em campo aberto e publica \texttt{TOPIC\_CELL\_TRUTH}.
   \item \textbf{Planejamento Topológico e Perfilagem Ótima ($\mathcal{P}_3$):}
     o solucionador \texttt{maze\_solver.c} combina \textit{Flood Fill} rápido
-    durante a exploração com busca ponderada por custo físico temporal (em
-    milissegundos) via Dijkstra/A* sobre o grafo expandido de
-    $16 \times 16 \times 4 = \num{1024}$ estados $(x, y, d)$ em memória PSRAM.
-    Atingida a condição $\tOpt \ge \num{0,98}\,\tKnown$, o módulo
-    \texttt{trajectory\_planner.c} compila a sequência discreta em primitivas
-    contínuas (retas fundidas, diagonais de $\SI{45}{\deg}$/$\SI{135}{\deg}$,
-    arcos com transição em clotoide e \texttt{SEG\_STOP\_GOAL}) e executa o
-    algoritmo \textit{Forward--Backward} com limitação centrípeta por atrito
-    $\muFloor \glocal$.
+    durante a exploração com busca ponderada por custo físico temporal via
+    Dijkstra/A* sobre \num{1024} estados $(x, y, d)$ em memória PSRAM (funcional
+    também sem paredes). Atingida a condição $\tOpt \ge \num{0,98}\,\tKnown$, o
+    módulo \texttt{trajectory\_planner.c} compila exclusivamente segmentos retos
+    fundidos (\texttt{SEG\_STRAIGHT}), pivôs estacionários de $\pm\SI{90}{\deg}$
+    no próprio eixo (\texttt{SEG\_PIVOT}, decompondo inversões em $2\times\SI{90}{\deg}$)
+    e \texttt{SEG\_STOP\_GOAL} pelo algoritmo \textit{Forward--Backward} com
+    atenuação de velocidade na entrada e saída de curvas.
   \item \textbf{Controle Adaptativo em Malha Fechada ($\mathcal{P}_4$):}
     o controlador \texttt{motion\_ctrl.c} opera a $\SI{1000}{\hertz}$ de modo
     unificado para exploração e corrida rápida, sintetizando comandos
-    normalizados $(u_L, u_R) \in [-1, +1]^2$ para o driver \texttt{DRV8833}. A
-    malha combina geração \textit{S-curve} com \textit{jerk} limitado,
-    centralização em corredor tolerante a $\pm\SI{30,0}{\milli\metre}$ (ou lei
-    lateral de Stanley na ausência de paredes), malha interna PID com derivada
-    filtrada sobre a medição e \textit{anti-windup}, alimentada a $\SI{100}{\hertz}$
-    por um estimador RLS $3\times 3$ por motor, escalonamento Fuzzy-PID de
-    Takagi--Sugeno e estimador online de atrito pneu-piso $\muFloor$
-    (\texttt{ml\_adaptive.c}).
+    normalizados $(u_L, u_R) \in [-0{,}95;\, +0{,}95]^2$ para o driver
+    \texttt{DRV8833} com inversão lógica de polaridade da caixa $100{:}1$ e
+    limitador preditivo de corrente ($\le \SI{1,45}{\ampere}$). A malha integra
+    desaceleração cossenoidal progressiva pré-curva ($\SI{90,0}{\milli\metre}$),
+    perfil angular \textit{S-curve} com PID suavizado nos pivôs de
+    $\SI{90}{\deg}$, filtragem adaptativa anti-tremor (\texttt{ml\_heading\_vib\_step}),
+    centralização em corredor com banda de $\pm\SI{5,0}{\milli\metre}$ (ou
+    \textit{fallback} seguro sem paredes), RLS $3\times 3$ a $\SI{100}{\hertz}$ e
+    escalonamento Fuzzy-PID Sugeno (\texttt{ml\_adaptive.c}).
 \end{enumerate}
 
 A \tabref{cap1_subproblemas} sintetiza as interfaces matemáticas, as grandezas
@@ -383,26 +385,26 @@ de frequências entre esses quatro subproblemas.
     \textbf{Subproblema} & \textbf{Entradas Principais} & \textbf{Saídas / Objetos} & \textbf{Taxa} & \textbf{Núcleo} \\
     \midrule
     $\mathcal{P}_1$: Percepção e Estimação &
-    $\Delta N_{L,R}$, $\omegaChip$, $\accelChip$, $\Praw$, $\Craw$ &
-    $\stateEKF_k \in \R^6$, $\covEKF_k \succ \zeros$, \texttt{CELL\_EVENT} &
+    $\Delta N_{L,R}$, $\omegaChip$, $\accelChip$, $\Praw$, \texttt{CELL\_TRUTH} &
+    $\stateEKF_k \in \R^6$, \texttt{CELL\_EVENT}, \texttt{SENSOR\_HEALTH} &
     \SI{1000}{\hertz} &
     Core~1 \\
     \addlinespace[3pt]
     $\mathcal{P}_2$: Mapeamento Bayesiano &
     \texttt{CELL\_EVENT}, \texttt{ROBOT\_POSE}, $\dPerp{F,L,R}$ &
-    $\logodds_{x,y,d}$, $\freeGap(x,y)$, $v_{\max,\mathrm{seg}}$ &
+    $\logodds_{x,y,d}$, $\freeGap(x,y)$, \texttt{CELL\_TRUTH} &
     \SI{100}{\hertz} &
     Core~0 \\
     \addlinespace[3pt]
     $\mathcal{P}_3$: Planejamento e Trajetória &
-    \texttt{maze\_map\_t}, $\muFloor$, posição $(x,y,d)$ &
-    \texttt{maze\_path\_t}, $\{\texttt{motion\_segment\_t}\}$ &
+    \texttt{maze\_map\_t}, posição $(x,y,d)$ &
+    \texttt{maze\_path\_t}, $\{\texttt{STRAIGHT}, \texttt{PIVOT}\}$ &
     \SI{50}{\hertz} &
     Core~0 \\
     \addlinespace[3pt]
     $\mathcal{P}_4$: Controle Adaptativo &
     \texttt{TRAJECTORY\_CMD}, $\stateEKF_k$, $\dPerp{L,R}$ &
-    $(u_L, u_R) \in [-1,1]^2$, $\thetaRLS_m$, $\muFloor$ &
+    $(u_L, u_R) \in [-0{,}95;\,0{,}95]^2$, $\thetaRLS_m$, $\omega_{\mathrm{ctrl}}$ &
     \SI{1000}{\hertz} / \SI{100}{\hertz} &
     Core~1 \\
     \bottomrule
@@ -439,13 +441,17 @@ silício do módulo \texttt{WROVER-E}:
     que asseguram nível lógico alto estável no reset.
   \item \textbf{Segregação do barramento LED/Potência e entradas exclusivas:} o
     LED RGB endereçável \texttt{XL-0807RGBC-WS2812B} \cite{xinglight_ws2812b_2022}
-    utiliza exclusivamente o \texttt{GPIO27} via periférico RMT, deixando o
-    \texttt{GPIO4} dedicado ao canal \texttt{BIN2} da ponte~H sem contenção
-    elétrica. O sinal \texttt{PIN\_DRV\_NSLEEP} (\texttt{GPIO32}) é mantido em
-    nível baixo antes da configuração do periférico \texttt{MCPWM} para impedir
-    acionamento espúrio dos motores durante a energização. Os terminais
-    \texttt{GPIO35} e \texttt{GPIO36} operam apenas como entradas sem
-    \textit{pull-up} ou \textit{pull-down} internos.
+    utiliza exclusivamente o \texttt{GPIO27} via periférico RMT, enquanto o
+    sinal de habilitação \texttt{PIN\_DRV\_NSLEEP} ocupa o \texttt{GPIO4} — sendo
+    forçado em nível baixo antes da configuração do periférico \texttt{MCPWM}
+    para impedir qualquer pulso espúrio na energização —, deixando o
+    \texttt{GPIO32} dedicado ao canal \texttt{BIN2} da ponte~H sem contenção
+    elétrica. Os canais \texttt{AIN1/2} ocupam \texttt{GPIO25/33} e os encoders
+    em quadratura ocupam \texttt{GPIO13/14} (esquerdo) e \texttt{GPIO18/19}
+    (direito), já validados em bancada para avanço frontal positivo em
+    conjunção com os multiplicadores de polaridade da caixa $100{:}1$ em
+    \texttt{robot\_params.h}. Os terminais \texttt{GPIO35} e \texttt{GPIO36}
+    operam apenas como entradas sem \textit{pull-up} ou \textit{pull-down} internos.
 \end{enumerate}
 
 A \tabref{cap1_pinout} consolida o mapa integral de pinagem de hardware do
@@ -469,11 +475,11 @@ desenvolvimento analítico apresentado nos capítulos subsequentes.
     \texttt{PIN\_I2C1\_SCL}       & \texttt{GPIO23} & \texttt{I2C\_NUM\_1} SCL @ \SI{400}{\kilo\hertz} & Clock comum para sensores laterais \\
     \texttt{PIN\_I2C1\_SDA\_LEFT} & \texttt{GPIO5}  & \texttt{I2C1} SDA Esquerdo (\texttt{0x39}) & SDA-Mux via GPIO Matrix; \textit{pull-up} ext. \\
     \texttt{PIN\_I2C1\_SDA\_RIGHT}& \texttt{GPIO15} & \texttt{I2C1} SDA Direito (\texttt{0x39}) & SDA-Mux; \textit{pull-up} ext. (\texttt{MTDO HIGH}) \\
-    \texttt{PIN\_ENC\_L\_A/B}     & \texttt{18 / 19} & \texttt{PCNT} Unidade~0 ($4\times$) & \textit{Pull-up} interno, filtro \SI{1000}{\nano\second} \\
-    \texttt{PIN\_ENC\_R\_A/B}     & \texttt{14 / 13} & \texttt{PCNT} Unidade~1 ($4\times$) & \textit{Pull-up} interno, filtro \SI{1000}{\nano\second} \\
-    \texttt{PIN\_DRV\_AIN1/AIN2}  & \texttt{33 / 25} & \texttt{MCPWM G0 Op0} (Esq.) & \SI{25}{\kilo\hertz} (\num{800} ticks), \textit{Slow Decay} \\
-    \texttt{PIN\_DRV\_BIN1/BIN2}  & \texttt{26 / 4}  & \texttt{MCPWM G0 Op1} (Dir.) & \texttt{GPIO4} exclusivo de \texttt{BIN2} \\
-    \texttt{PIN\_DRV\_NSLEEP}     & \texttt{GPIO32} & Habilitação \texttt{DRV8833} & Forçado em \texttt{LOW} antes do \texttt{MCPWM} \\
+    \texttt{PIN\_ENC\_L\_A/B}     & \texttt{13 / 14} & \texttt{PCNT} Unidade~0 ($4\times$) & Fases espelhadas, glitch \SI{1000}{\nano\second}, \texttt{SIGN=-1} \\
+    \texttt{PIN\_ENC\_R\_A/B}     & \texttt{18 / 19} & \texttt{PCNT} Unidade~1 ($4\times$) & Validado em bancada, glitch \SI{1000}{\nano\second}, \texttt{SIGN=-1} \\
+    \texttt{PIN\_DRV\_AIN1/AIN2}  & \texttt{25 / 33} & \texttt{MCPWM G0 Op0} (Esq.) & \SI{25}{\kilo\hertz} (\num{800} ticks), \textit{Slow Decay}, \texttt{SIGN=-1} \\
+    \texttt{PIN\_DRV\_BIN1/BIN2}  & \texttt{26 / 32} & \texttt{MCPWM G0 Op1} (Dir.) & Sem conflito I\textsuperscript{2}C/RGB, \textit{Slow Decay}, \texttt{SIGN=-1} \\
+    \texttt{PIN\_DRV\_NSLEEP}     & \texttt{GPIO4}  & Habilitação \texttt{DRV8833} & Forçado em \texttt{LOW} antes do \texttt{MCPWM} \\
     \texttt{PIN\_BAT\_ADC\_OPT}   & \texttt{GPIO35} & Opcional: \texttt{ADC1\_CH7} bateria & Somente entrada (divisor resistivo) \\
     \texttt{PIN\_DRV\_NFAULT\_OPT}& \texttt{GPIO36} & Opcional: \texttt{nFAULT} \textit{open-drain} & Somente entrada (exige \textit{pull-up} externo) \\
     \bottomrule
@@ -502,18 +508,18 @@ desenvolvimento analítico apresentado nos capítulos subsequentes.
     Cap.~2 e 9 \\
     \addlinespace[2pt]
     Cinemática e Estimação &
-    \texttt{mm\_kinematics} (\texttt{imu\_auto\_calib.c}, \texttt{state\_estimator.c}) &
-    Autocalibração $\SOthree$ em 4 fases, EKF 6-DOF (RK2 + Joseph) e domínio espacial &
+    \texttt{mm\_kinematics} (\texttt{imu\_math.c}, \texttt{imu\_auto\_calib.c}, \texttt{state\_estimator.c}) &
+    Álgebra 3D em $\SOthree$, autocalibração \texttt{calib\_v3}, metrologia \SI{2880}{\milli\metre}, EKF 6-DOF + \texttt{CELL\_TRUTH} e modo degradado &
     Cap.~3 e 4 \\
     \addlinespace[2pt]
     Controle e Aprendizado &
     \texttt{mm\_ml\_adaptive}, \texttt{mm\_motion\_ctrl} &
-    PID cascata anti-windup, RLS $3\times 3$, Fuzzy-PID Sugeno e atrito $\muFloor$ &
+    Filtro ML anti-tremor, PID cascata, RLS $3\times 3$, Fuzzy-PID Sugeno, desaceleração cossenoidal e pivô S-curve \SI{90}{\deg} &
     Cap.~5 \\
     \addlinespace[2pt]
     Navegação e Trajetória &
     \texttt{mm\_maze\_map}, \texttt{mm\_maze\_solver}, \texttt{mm\_trajectory} &
-    Mapa Bayesiano \textit{log-odds}, \textit{Flood Fill}, Dijkstra/A*, clotoides e \textit{Forward--Backward} &
+    Mapa Bayesiano $\pm\SI{5}{\milli\metre}$, \textit{Flood Fill}, Dijkstra/A*, retas + pivôs estritos \SI{90}{\deg} e \textit{Forward--Backward} &
     Cap.~6, 7 e 8 \\
     \addlinespace[2pt]
     Supervisão e Telemetria &

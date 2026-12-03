@@ -34,7 +34,11 @@ $N \in \{2,\dots,16\}$) combina dois níveis acoplados de informação: uma cama
 topológica probabilística em \textit{log-odds} (\cite{moravec_1988,
 elfes_1989, thrun_2005}) e uma camada métrica adaptativa que estima o passo
 real, o vão livre útil e a posição do centro físico dentro da tolerância
-construtiva de $\pm\SI{30,0}{\milli\metre}$ admitida no projeto.
+construtiva de $\pm\SI{5,0}{\milli\metre}$ exigida pela revisão atual da arena.
+Adicionalmente, o módulo publica snapshots atômicos da estrutura celular local em
+\texttt{TOPIC\_CELL\_TRUTH} para realimentação estrutural do EKF no Núcleo~1 e
+suporta navegação completa em ambiente aberto (\texttt{[OPEN]}) ou na ausência de
+sensores infravermelhos (\texttt{[NO-IR]}).
 
 % ==============================================================================
 \section{Grade de Ocupação Bayesiana por Arestas em \textit{Log-Odds}}
@@ -387,28 +391,59 @@ desincronização temporal entre núcleos, a rotina \texttt{prv\_process\_sensor
 impõe quatro filtros geométricos e temporais antes de chamar
 \texttt{maze\_map\_update\_wall\_bayes}:
 \begin{enumerate}
-  \item \textbf{Habilitação por estado operacional:} o mapeamento ocorre
-    exclusivamente em \texttt{STATE\_EXPLORING} e \texttt{STATE\_RETURNING\_HOME},
-    para impedir alterações do mapa por aceno de largada ou trepidação em
-    \textit{Fast Run}.
+  \item \textbf{Habilitação por estado e bloqueio estrito em curva:} o mapeamento
+    ocorre exclusivamente em \texttt{STATE\_EXPLORING} e \texttt{STATE\_RETURNING\_HOME},
+    sendo toda ingestão IR imediatamente abortada quando \texttt{turn\_gating}
+    estiver ativo ($\absval{\omega} > \SI{0,25}{\radian\per\second}$ ou janela
+    pós-pivô de \SI{60}{\milli\second}).
   \item \textbf{Sincronização temporal (\SI{50}{\milli\second}):} na via contínua,
     cada canal IR só é aceito se $\absval{t_{\mathrm{pose}} - t_{\mathrm{IR}}}
     \le \SI{50000}{\micro\second}$ (\texttt{MAPPER\_POSE\_IR\_MAX\_SKEW\_US}).
-  \item \textbf{Alinhamento angular (\SI{\approx 20,05}{\deg}):} exige erro
-    angular $\absval{\wrappifn{\theta - \theta_d}} \le \SI{0,35}{\radian}$
-    (\texttt{MAPPER\_MAX\_HEADING\_ERR\_RAD}) para projeção topológica, e
-    $\le \SI{0,25}{\radian}$ para atualização métrica de faces.
+  \item \textbf{Alinhamento angular estrito (\SI{\approx 9,17}{\deg}):} exige erro
+    angular $\absval{\wrappifn{\theta - \theta_d}} \le \SI{0,16}{\radian}$
+    (\texttt{MAPPER\_MAX\_HEADING\_ERR\_RAD}) para qualquer projeção óptica, além
+    de validar a janela frontal exclusivamente antes do centro
+    ($\mathrm{offset\_along} \le \SI{25,0}{\milli\metre}$) e os desvios de face
+    entre $\SI{40,0}{\milli\metre}$ e os limiares de parede.
   \item \textbf{Rejeição da zona de postes intercelulares:} ao projetar o ponto
-    de impacto global $(h_x, h_y)$ dos feixes laterais com compensação cinemática
-    completa dos deslocamentos $\Lside = \SI{34,0}{\milli\metre}$ e $\Wside =
-    \SI{44,0}{\milli\metre}$, descarta-se toda leitura lateral cujo deslocamento
-    tangencial ao longo do eixo do corredor em torno do centro nominal exceda
-    $\SI{52,0}{\milli\metre}$ (\texttt{MAPPER\_SIDE\_TANG\_MAX\_MM}).
+    de impacto global $(h_x, h_y)$ dos feixes com compensação cinemática completa
+    do chassi CAD ($\Lfront = \SI{68,0}{\milli\metre}$, $\Lside = \SI{50,1}{\milli\metre}$
+    e $\Wside = \SI{36,0}{\milli\metre}$), descarta-se toda leitura lateral cujo
+    deslocamento tangencial ao longo do eixo do corredor exceda
+    $\SI{68,0}{\milli\metre}$ (\texttt{MAPPER\_SIDE\_TANG\_MAX\_MM}).
 \end{enumerate}
 As bordas externas consolidadas da arena ($\mathrm{S}$ em $y=0$, $\mathrm{N}$ em
 $y=N-1$, $\mathrm{E}$ em $x=N-1$ e $\mathrm{W}$ em $x=0$ após resolução de
 quiralidade) são marcadas com $\logodds = +\num{12,0}$ (\texttt{MAZE\_LOGODDS\_BORDER})
 e protegidas como imutáveis por \texttt{prv\_is\_immutable\_border}.
+
+\subsection{Verdade Estrutural (\texttt{TOPIC\_CELL\_TRUTH}) e Contingência sem Paredes/IR}
+\label{subsec:cap06_cell_truth_open}
+
+Três mecanismos complementares em \texttt{maze\_map.c} unificam a percepção
+topológica com a operação degradada e em espaços abertos:
+\begin{itemize}
+  \item \textbf{Publicação atômica da verdade local:} a cada ciclo da
+    \texttt{task\_mapper}, \texttt{prv\_publish\_cell\_truth\_snapshot} publica em
+    \texttt{TOPIC\_CELL\_TRUTH} as máscaras consolidadas (\texttt{walls\_mask},
+    \texttt{known\_mask}), a geometria filtrada da célula atual, as máscaras dos
+    quatro vizinhos cardeais e o sinalizador booleano \texttt{has\_any\_walls},
+    permitindo que o EKF do Núcleo~1 realize ancoragem estrutural e distinga
+    imediatamente corredores murados de zonas abertas.
+  \item \textbf{Confirmação topológica por travessia sem IR (\texttt{[NO-IR]}):}
+    sempre que o robô avança fisicamente entre duas células adjacentes pelo
+    estimador de estado, a transição registra evidência negativa de parede com peso
+    dobrado ($2\,\Delta\logodds_{\mathrm{evt}} = \num{4,0}$ nats) na aresta
+    cruzada, permitindo mapear corredores livres mesmo em pane total do
+    barramento \texttt{APDS-9960}.
+  \item \textbf{Ambiente aberto sem paredes (\texttt{[OPEN]}) e proteção da largada:}
+    ao deixar a célula inicial $(0,0)$ sem nenhum canal IR válido nem paredes
+    internas observadas, o mapeador fixa quiralidade direita (\texttt{DIR\_EAST})
+    para manter referencial métrico unívoco. Além disso, \texttt{maze\_map\_find\_open\_2x2}
+    verifica explicitamente \texttt{prv\_map\_has\_observed\_walls} e bloqueia
+    qualquer bloco $2\times 2$ adjacente à largada (\texttt{touches\_start}),
+    evitando falsos positivos de chegada em pistas abertas ou sem paredes.
+\end{itemize}
 
 % ==============================================================================
 \section{Teorema da Resolução Unívoca de Quiralidade Topológica}
@@ -573,10 +608,12 @@ Embora as dimensões nominais de fabricação fixem o passo em $\cellStep =
 \SI{180,0}{\milli\metre}$ e o vão livre interno em $\freeGap^{\mathrm{nom}} =
 \cellStep - e_{\mathrm{par}} = \SI{165,0}{\milli\metre}$, labirintos reais
 montados por encaixe modular exibem empenamentos, folgas de junta e
-deslocamentos locais de parede. Para assegurar robustez mesmo sob tolerâncias
-de até $\Delta_{\mathrm{tol}} = \pm\SI{30,0}{\milli\metre}$ (\texttt{MAZE\_CONSTRUCT\_TOL\_MM}),
-cada célula armazena sua geometria estimada individualmente por filtragem por
-média móvel exponencial (EMA) em \texttt{maze\_map\_update\_geometry}.
+deslocamentos locais de parede. Considerando a especificação atual de tolerância
+construtiva por parede $\Delta_{\mathrm{tol}} = \pm\SI{5,0}{\milli\metre}$
+(\texttt{MAZE\_CONSTRUCT\_TOL\_MM}, o que gera vão livre físico entre faces
+opostas na faixa de $\SI{155,0}{\milli\metre}$ a $\SI{175,0}{\milli\metre}$),
+cada célula armazena e regula sua geometria estimada individualmente por
+filtragem por média móvel exponencial (EMA) em \texttt{maze\_map\_update\_geometry}.
 
 % ------------------------------------------------------------------------------
 \subsection{Filtragem Exponencial EMA das Dimensões e Centros Reais}
@@ -587,13 +624,13 @@ Cada variável geométrica $q \in \{W_x,\, L_y,\, g_x,\, g_y,\, c_x,\, c_y\}$ de
 uma célula $(x,y)$ é inicializada com seu valor nominal ($W_x = L_y =
 \SI{180,0}{\milli\metre}$, $g_x = g_y = \SI{165,0}{\milli\metre}$,
 $c_x^{\mathrm{nom}} = (x + 0{,}5)\cellStep$, $c_y^{\mathrm{nom}} = (y +
-0{,}5)\cellStep$) e atualizada por observações saturadas dentro da faixa
-construtiva admissível:
+0{,}5)\cellStep$) e atualizada por observações saturadas na banda regulada pelo
+parâmetro \texttt{MAZE\_CONSTRUCT\_TOL\_MM} ($\pm\SI{5,0}{\milli\metre}$):
 \begin{equation}
   \label{eq:cap06_limites_geom}
-  W_x^{\mathrm{meas}}, L_y^{\mathrm{meas}} \in [\num{150,0};\, \num{210,0}]\,\si{\milli\metre},
+  W_x^{\mathrm{meas}}, L_y^{\mathrm{meas}} \in [\num{175,0};\, \num{185,0}]\,\si{\milli\metre},
   \qquad
-  g_x^{\mathrm{meas}}, g_y^{\mathrm{meas}} \in [\num{135,0};\, \num{195,0}]\,\si{\milli\metre}.
+  g_x^{\mathrm{meas}}, g_y^{\mathrm{meas}} \in [\num{160,0};\, \num{170,0}]\,\si{\milli\metre}.
 \end{equation}
 
 Se ambas as paredes opostas de um mesmo eixo são confirmadas e observadas por
@@ -602,30 +639,30 @@ coordenadas globais estimadas das faces internas $x_{\mathrm{W}}$ e
 $x_{\mathrm{E}}$ —, obtêm-se diretamente o vão livre e o centro medidos:
 \begin{equation}
   \label{eq:cap06_geom_bilateral}
-  g_x^{\mathrm{meas}} = \sat{x_{\mathrm{E}} - x_{\mathrm{W}}}{\num{135,0}}{\num{195,0}},
+  g_x^{\mathrm{meas}} = \sat{x_{\mathrm{E}} - x_{\mathrm{W}}}{\num{160,0}}{\num{170,0}},
   \qquad
   c_x^{\mathrm{meas}} = \sat{\frac{x_{\mathrm{W}} + x_{\mathrm{E}}}{2}}
-    {c_x^{\mathrm{nom}} - \num{30,0}}{c_x^{\mathrm{nom}} + \num{30,0}}.
+    {c_x^{\mathrm{nom}} - \num{5,0}}{c_x^{\mathrm{nom}} + \num{5,0}}.
 \end{equation}
 Caso nenhuma medida direta de passo longitudinal por borda espacial
 (\texttt{has\_step\_x}) esteja disponível, o passo efetivo é inferido pela
 soma do vão livre filtrado com a espessura nominal da parede: $W_x = \sat{g_x +
-\num{15,0}}{\num{150,0}}{\num{210,0}}\,\si{\milli\metre}$. Caso apenas uma das
+\num{15,0}}{\num{175,0}}{\num{185,0}}\,\si{\milli\metre}$. Caso apenas uma das
 faces opostas seja observada (por exemplo, somente $\mathrm{W}$ ou somente
 $\mathrm{E}$), a rotina estima o desvio unilateral da parede em relação à
 meia-largura nominal $\frac{1}{2}\freeGap^{\mathrm{nom}} = \SI{82,5}{\milli\metre}$:
 \begin{equation}
   \label{eq:cap06_geom_unilateral}
   \begin{aligned}
-    \delta_{\mathrm{W}} &= \sat{x_{\mathrm{W}} - (c_x^{\mathrm{nom}} - \num{82,5})}{-\num{30,0}}{+\num{30,0}}, \\
-    g_x^{\mathrm{est}} &= \sat{\freeGap^{\mathrm{nom}} - \delta_{\mathrm{W}}}{\num{135,0}}{\num{195,0}},
+    \delta_{\mathrm{W}} &= \sat{x_{\mathrm{W}} - (c_x^{\mathrm{nom}} - \num{82,5})}{-\num{5,0}}{+\num{5,0}}, \\
+    g_x^{\mathrm{est}} &= \sat{\freeGap^{\mathrm{nom}} - \delta_{\mathrm{W}}}{\num{160,0}}{\num{170,0}},
     \qquad
     c_x^{\mathrm{est}} = c_x^{\mathrm{nom}} + \frac{\delta_{\mathrm{W}}}{2},
   \end{aligned}
 \end{equation}
 e analogamente para a face $\mathrm{E}$ com $\delta_{\mathrm{E}} = \sat{x_{\mathrm{E}} -
-(c_x^{\mathrm{nom}} + \num{82,5})}{-\num{30,0}}{+\num{30,0}}$, $g_x^{\mathrm{est}} =
-\sat{\freeGap^{\mathrm{nom}} + \delta_{\mathrm{E}}}{\num{135,0}}{\num{195,0}}$ e
+(c_x^{\mathrm{nom}} + \num{82,5})}{-\num{5,0}}{+\num{5,0}}$, $g_x^{\mathrm{est}} =
+\sat{\freeGap^{\mathrm{nom}} + \delta_{\mathrm{E}}}{\num{160,0}}{\num{170,0}}$ e
 $c_x^{\mathrm{est}} = c_x^{\mathrm{nom}} + \frac{1}{2}\delta_{\mathrm{E}}$. O
 fator $\frac{1}{2}$ em $c_x^{\mathrm{est}}$ decorre diretamente da média entre
 a face medida deslocada de $\delta$ e a face oposta assumida em sua posição
@@ -678,61 +715,63 @@ máximo absoluto em relação à geometria nominal da célula $(x,y)$:
   \end{aligned}
 \end{equation}
 Observação: na expressão \eqref{eq:cap06_max_dev}, todas as diferenças são
-avaliadas em milímetros. Sempre que $\Delta_{\max}(x,y) > \SI{15,0}{\milli\metre}$
+avaliadas em milímetros. Sempre que $\Delta_{\max}(x,y) > \SI{5,0}{\milli\metre}$
 (\texttt{MAZE\_DIM\_ANOMALY\_THRESH\_MM}), o firmware aciona o bit semântico
 \texttt{CELL\_FLAG\_DIM\_ANOMALY} em \texttt{cell->flags}; caso contrário, o
 bit é limpo se atualizações subsequentes convergirem para a faixa nominal.
 
-Para proteger o chassi de largura $W_{\mathrm{rob}} = \SI{108,0}{\milli\metre}$
-contra colisões em trechos estreitados ou desalinhados em alta velocidade, o
-teto local \texttt{max\_safe\_v\_mm\_s} combina dois fatores atenuadores: um
-baseado na folga lateral útil restante $g_{\min} - W_{\mathrm{rob}}$, onde
+Para proteger o chassi de largura real pelas faces externas dos pneus
+$W_{\mathrm{rob}} = \SI{136,2}{\milli\metre}$ (\texttt{ROBOT\_WIDTH\_MM}) contra
+contatos em trechos estreitados ou desalinhados, o teto local
+\texttt{max\_safe\_v\_mm\_s} combina dois fatores atenuadores: um baseado na
+folga lateral útil restante $g_{\min} - W_{\mathrm{rob}}$, onde
 $g_{\min} = \min(g_x, g_y)$, e outro proporcional à severidade de anomalia
-acima de \SI{15,0}{\milli\metre}. Com $\delta_{\mathrm{nom}} =
+acima de \SI{5,0}{\milli\metre}. Com folga total nominal $\delta_{\mathrm{nom}} =
 \max(\SI{1,0}{\milli\metre},\, \freeGap^{\mathrm{nom}} - W_{\mathrm{rob}}) =
-\SI{57,0}{\milli\metre}$ e $\delta_{\mathrm{atual}} =
-\max(\SI{5,0}{\milli\metre},\, g_{\min} - W_{\mathrm{rob}})$, definem-se:
+\SI{28,8}{\milli\metre}$ ($\SI{14,4}{\milli\metre}$ por lado) e folga medida
+$\delta_{\mathrm{atual}} = \max(\SI{2,0}{\milli\metre},\, g_{\min} - W_{\mathrm{rob}})$,
+definem-se:
 \begin{align}
   \label{eq:cap06_gap_scale}
   s_{\mathrm{gap}} &= \sat{\frac{\delta_{\mathrm{atual}}}{\delta_{\mathrm{nom}}}}{\num{0,35}}{\num{1,00}}, \\
   \label{eq:cap06_dev_scale}
   s_{\mathrm{dev}} &=
   \begin{cases}
-    \num{1,00}, & \text{se } \Delta_{\max} \le \SI{15,0}{\milli\metre}, \\[4pt]
-    \num{1,00} - \num{0,45}\,\sat{\dfrac{\Delta_{\max} - \SI{15,0}{\milli\metre}}{\SI{15,0}{\milli\metre}}}{\num{0,00}}{\num{1,00}}, & \text{se } \Delta_{\max} > \SI{15,0}{\milli\metre},
+    \num{1,00}, & \text{se } \Delta_{\max} \le \SI{5,0}{\milli\metre}, \\[4pt]
+    \num{1,00} - \num{0,35}\,\sat{\dfrac{\Delta_{\max} - \SI{5,0}{\milli\metre}}{\SI{5,0}{\milli\metre}}}{\num{0,00}}{\num{1,00}}, & \text{se } \Delta_{\max} > \SI{5,0}{\milli\metre},
   \end{cases} \\
   \label{eq:cap06_vsafe}
   v_{\mathrm{seguro}}(x,y) &= \sat{v_{\max}^{\mathrm{fast}} \cdot \min\!\bigl(s_{\mathrm{gap}},\, s_{\mathrm{dev}}\bigr)}{v_{\mathrm{curva}}^{\mathrm{expl}}}{v_{\max}^{\mathrm{fast}}},
 \end{align}
-em que $v_{\max}^{\mathrm{fast}} = \SI{1400,0}{\milli\metre\per\second}$
-(\texttt{FAST\_V\_MAX\_MM\_S}) e $v_{\mathrm{curva}}^{\mathrm{expl}} =
-\SI{260,0}{\milli\metre\per\second}$ (\texttt{EXPLORE\_V\_TURN\_MM\_S}). A
-\tabref{cap06_limites_velocidade} ilustra a resposta quantitativa das expressões
-\eqref{eq:cap06_gap_scale}--\eqref{eq:cap06_vsafe} em quatro cenários construtivos
-característicos e evidencia como a regra reduz a velocidade mesmo quando uma
-célula mantém o vão nominal de \SI{165,0}{\milli\metre}, porém apresenta centro
-deslocado lateralmente.
+em que $v_{\max}^{\mathrm{fast}} = \SI{440,0}{\milli\metre\per\second}$
+(\texttt{FAST\_V\_MAX\_MM\_S}, caixa N20 $\num{100}{:}1$ / $\SI{150}{RPM}$) e
+$v_{\mathrm{curva}}^{\mathrm{expl}} = \SI{140,0}{\milli\metre\per\second}$
+(\texttt{EXPLORE\_V\_TURN\_MM\_S}). A \tabref{cap06_limites_velocidade} ilustra a
+resposta quantitativa das expressões \eqref{eq:cap06_gap_scale}--\eqref{eq:cap06_vsafe}
+em quatro cenários construtivos representativos e evidencia como a regra reduz a
+velocidade mesmo quando uma célula preserva o vão nominal de \SI{165,0}{\milli\metre},
+porém exibe deslocamento lateral do seu centro real.
 
 \begin{table}[htbp]
   \centering
-  \caption{Modulação do teto local de velocidade segura \texttt{max\_safe\_v\_mm\_s} em cenários geométricos representativos}
+  \caption{Modulação do teto local de velocidade segura \texttt{max\_safe\_v\_mm\_s} sob tolerância construtiva de $\pm\SI{5}{\milli\metre}$}
   \label{tab:cap06_limites_velocidade}
   \small
   \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}X c c c c c c}
     \toprule
     \textbf{Cenário construtivo da célula} & $g_{\min}$ (\si{\milli\metre}) & $\Delta_{\max}$ (\si{\milli\metre}) & \texttt{DIM\_ANOMALY} & $s_{\mathrm{gap}}$ & $s_{\mathrm{dev}}$ & $v_{\mathrm{seguro}}$ (\si{\milli\metre\per\second}) \\
     \midrule
-    Nominal X~TUR exato & \num{165,0} & \num{0,0} & Não & \num{1,000} & \num{1,000} & \num{1400,0} \\
-    Limiar de anomalia (estreitamento \SI{15}{\milli\metre}) & \num{150,0} & \num{15,0} & Não & \num{0,737} & \num{1,000} & \num{1031,6} \\
-    Paredes deslocadas com vão preservado & \num{165,0} & \num{30,0} & Sim & \num{1,000} & \num{0,550} & \num{770,0} \\
-    Pior caso de constrição ($-\SI{30}{\milli\metre}$) & \num{135,0} & \num{30,0} & Sim & \num{0,474} & \num{0,550} & \num{663,2} \\
+    Nominal X~TUR exato & \num{165,0} & \num{0,0} & Não & \num{1,000} & \num{1,000} & \num{440,0} \\
+    Limiar de tolerância ($-\SI{5,0}{\milli\metre}$) & \num{160,0} & \num{5,0} & Não & \num{0,826} & \num{1,000} & \num{363,6} \\
+    Paredes deslocadas com vão preservado & \num{165,0} & \num{7,5} & Sim & \num{1,000} & \num{0,825} & \num{363,0} \\
+    Estreitamento bilateral ($-\SI{10,0}{\milli\metre}$) & \num{155,0} & \num{10,0} & Sim & \num{0,653} & \num{0,650} & \num{286,0} \\
     \bottomrule
   \end{tabularx}
-  \fonte{Elaboração própria (2026), calculado segundo \texttt{prv\_update\_cell\_dynamic\_limits} em \texttt{maze\_map.c}.}
+  \fonte{Elaboração própria (2026), calculado segundo \texttt{prv\_update\_cell\_dynamic\_limits} em \texttt{maze\_map.c} ($W_{\mathrm{rob}}=\SI{136,2}{\milli\metre}$).}
 \end{table}
 
 Os valores atualizados de $c_x$, $c_y$, $W_x$, $L_y$, $g_x$, $g_y$ e
 $v_{\mathrm{seguro}}$ alimentam diretamente o solucionador de caminhos mínimos
-no espaço de estados (\capref{grafos_planejamento}) e o compilador contínuo de
-clotoides (\capref{trajetorias}), para fechar o ciclo entre percepção métrica e
-execução dinâmica segura.
+no espaço de estados (\capref{grafos_planejamento}) e o compilador de
+trajetórias ortogonais com pivôs estritos de \SI{90}{\deg} (\capref{trajetorias}),
+para fechar o ciclo entre percepção métrica e execução dinâmica segura.

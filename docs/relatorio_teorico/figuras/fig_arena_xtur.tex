@@ -4,9 +4,9 @@
 % Projeto   : Micromouse MicroRato (X TUR — UFU 2026)
 % Conteúdo  : Ambiente tikzpicture puro (sem ambiente figure) representando:
 %             (a) Planta baixa da célula 180 mm x 180 mm, postes de rede,
-%                 margem de tolerância +-30 mm e envoltória do chassi;
-%             (b) Seção transversal A-A das paredes (60 mm regulamento vs
-%                 50 mm referência) e sistema de coordenadas globais N x N.
+%                 margem de tolerância +-5 mm e envoltória CAD 136,2 x 103,1 mm;
+%             (b) Seção transversal A-A das paredes (60 mm regulamentar) e
+%                 sistema de coordenadas globais N x N.
 % Dependências (já carregadas em preambulo.tex):
 %             tikz (arrows.meta, calc, patterns), cores mr*, siunitx.
 % ==============================================================================
@@ -23,25 +23,24 @@
 ]
 
   % ----------------------------------------------------------------------------
-  % PAINEL (a): PLANTA BAIXA DA CÉLULA, TOLERÂNCIA +-30 mm E ROBÔ MICRORATO
+  % PAINEL (a): PLANTA BAIXA DA CÉLULA, TOLERÂNCIA +-5 mm E ROBÔ MICRORATO CAD
   % Escala adotada: 1 cm no desenho = 30 mm reais (fator 1/30 cm/mm).
-  % Portanto: 180 mm = 6,00 cm; 15 mm = 0,50 cm; 165 mm = 5,50 cm;
-  %           108 mm = 3,60 cm; 118 mm = 3,933 cm; 160 mm = 5,333 cm.
+  % Portanto: 180 mm = 6,00 cm; 15 mm = 0,50 cm; 165 mm = 5,50 cm; 5 mm = 0,167 cm;
+  %           W=136,2 mm = 4,54 cm; L=103,1 mm = 3,437 cm (F=68,5; R=34,6); 160 mm = 5,333 cm.
   % ----------------------------------------------------------------------------
   \begin{scope}[shift={(0.0, 0.0)}]
     % Título do painel (a)
     \node[anchor=south west, font=\small\bfseries, text=mrNavy] at (-0.6, 6.95)
-      {(a) Planta baixa, margem $\pm\SI{30,0}{\milli\metre}$ e chassi};
+      {(a) Planta baixa, margem $\pm\SI{5,0}{\milli\metre}$ e chassi CAD};
 
     % Região interna do corredor (piso escuro suavizado para legibilidade)
     \fill[mrBgSoft!60] (0.25, 0.25) rectangle (5.75, 5.75);
 
-    % Faixa de tolerância construtiva robusta (+-30 mm = +-1,00 cm; desenhamos
-    % o deslocamento potencial de +-30 mm na face interna das paredes laterais)
-    \fill[mrAmber!14] (0.25, 0.25) rectangle (1.25, 5.75);
-    \fill[mrAmber!14] (4.75, 0.25) rectangle (5.75, 5.75);
-    \draw[mrAmber, densely dashed, line width=0.6pt] (1.25, 0.25) -- (1.25, 5.75);
-    \draw[mrAmber, densely dashed, line width=0.6pt] (4.75, 0.25) -- (4.75, 5.75);
+    % Faixa de tolerância construtiva (+-5,0 mm = +-0,167 cm na face interna das paredes)
+    \fill[mrAmber!22] (0.25, 0.25) rectangle (0.42, 5.75);
+    \fill[mrAmber!22] (5.58, 0.25) rectangle (5.75, 5.75);
+    \draw[mrAmber, densely dashed, line width=0.6pt] (0.42, 0.25) -- (0.42, 5.75);
+    \draw[mrAmber, densely dashed, line width=0.6pt] (5.58, 0.25) -- (5.58, 5.75);
 
     % Paredes da célula: espessura 15 mm = 0,50 cm centrada nas linhas x=0, x=6, y=0, y=6
     % Parede Oeste (esquerda, contínua)
@@ -66,52 +65,49 @@
     \draw[mrSlate!45, dash dot, very thin] (-0.45, 6.0) -- (6.45, 6.0);
 
     % Envoltória limite regulamentar: 160 mm x 160 mm (5,333 cm x 5,333 cm)
-    % Centrada ao redor do robô em x_c = 3,00 cm, y_c = 2,75 cm
+    % Centrada ao redor do centro da envoltória (x_c = 3,00 cm, y_env = 3,015 cm)
+    \def\yeixo{2.45}
+    \def\yenv{3.015}
     \draw[mrCrimson, densely dashed, line width=0.75pt]
-      (3.00 - 2.667, 2.75 - 2.667) rectangle (3.00 + 2.667, 2.75 + 2.667);
-    \node[anchor=north west, text=mrCrimson, font=\scriptsize] at (0.38, 5.38)
+      (3.00 - 2.667, \yenv - 2.667) rectangle (3.00 + 2.667, \yenv + 2.667);
+    \node[anchor=north west, text=mrCrimson, font=\scriptsize] at (0.45, 5.62)
       {Limite \SI{160}{\milli\metre}};
 
-    % Chassi do MicroRato: 108 mm x 118 mm (3,60 cm x 3,933 cm)
-    % Apontando para +Y no desenho (direção frontal +x_b do robô)
+    % Chassi interno CAD e envoltória externa nos pneus: W=136,2 mm (4,54 cm), L=103,1 mm (F=68,5; R=34,6)
     \filldraw[fill=mrSteel!22, draw=mrNavy, line width=0.9pt, rounded corners=3pt]
-      (3.00 - 1.80, 2.75 - 1.967) rectangle (3.00 + 1.80, 2.75 + 1.967);
+      (3.00 - 1.50, \yeixo - 1.153) rectangle (3.00 + 1.50, \yeixo + 2.283);
 
-    % Eixo das rodas motrizes (origem do referencial do corpo, deslocada ligeiramente
-    % atrás do centro geométrico para destacar L_front=52 mm e L_side=34 mm)
-    % Eixo em y_eixo = 2,45 cm; frente do chassi em 2,75 + 1,967 = 4,717 cm (dist = 2,267 cm = 68 mm;
-    % sensor frontal L_front = 52 mm = 1,733 cm acima do eixo -> y = 4,183 cm)
-    \def\yeixo{2.45}
-    \draw[mrSlate!75, densely dotted] (0.95, \yeixo) -- (5.05, \yeixo);
+    % Eixo das rodas motrizes (origem do referencial do corpo)
+    \draw[mrSlate!75, densely dotted] (0.65, \yeixo) -- (5.35, \yeixo);
 
-    % Rodas esquerda e direita (bitola 88 mm = 2,933 cm -> x = 3,00 +- 1,467; diâmetro 32 mm = 1,067 cm)
+    % Rodas esquerda e direita Ø66,5 mm (2,217 cm) atingindo W_rob = 136,2 mm (+-2,27 cm)
     \filldraw[fill=mrNavy!85, draw=black, rounded corners=1pt]
-      (3.00 - 1.60, \yeixo - 0.533) rectangle (3.00 - 1.33, \yeixo + 0.533);
+      (3.00 - 2.27, \yeixo - 1.108) rectangle (3.00 - 1.44, \yeixo + 1.108);
     \filldraw[fill=mrNavy!85, draw=black, rounded corners=1pt]
-      (3.00 + 1.33, \yeixo - 0.533) rectangle (3.00 + 1.60, \yeixo + 0.533);
+      (3.00 + 1.44, \yeixo - 1.108) rectangle (3.00 + 2.27, \yeixo + 1.108);
 
     % Referencial do corpo (x_b frontal = para cima, y_b esquerdo = para a esquerda)
     \fill[mrNavy] (3.00, \yeixo) circle (1.5pt);
-    \draw[->, thick, mrNavy] (3.00, \yeixo) -- (3.00, \yeixo + 1.05)
+    \draw[->, thick, mrNavy] (3.00, \yeixo) -- (3.00, \yeixo + 1.15)
       node[right, font=\scriptsize] {$+x_b$};
-    \draw[->, thick, mrNavy] (3.00, \yeixo) -- (3.00 - 0.95, \yeixo)
+    \draw[->, thick, mrNavy] (3.00, \yeixo) -- (3.00 - 1.00, \yeixo)
       node[above, font=\scriptsize] {$+y_b$};
 
-    % Posições dos três sensores IR APDS-9960 e seus feixes ópticos:
-    % Frontal: x = 3,00, y = y_eixo + 52/30 = 2,45 + 1,733 = 4,183 cm
-    \fill[mrTeal] (3.00, 4.183) circle (1.8pt);
-    \draw[feixeir] (3.00, 4.22) -- (3.00, 5.75);
-    \node[anchor=west, text=mrTeal, font=\scriptsize] at (3.05, 5.00) {$\Lfront$};
+    % Posições exatas dos três sensores IR APDS-9960 (L_front=68,0; L_side=50,1; W_side=36,0 mm):
+    % Frontal: x = 3,00, y = 2,45 + 68,0/30 = 4,717 cm
+    \fill[mrTeal] (3.00, 4.717) circle (1.8pt);
+    \draw[feixeir] (3.00, 4.75) -- (3.00, 5.75);
+    \node[anchor=west, text=mrTeal, font=\scriptsize] at (3.05, 5.24) {$\Lfront$};
 
-    % Laterais: x = 3,00 +- 44/30 = 3,00 +- 1,467; y = y_eixo + 34/30 = 2,45 + 1,133 = 3,583 cm
-    \fill[mrTeal] (3.00 - 1.467, 3.583) circle (1.8pt);
-    \fill[mrTeal] (3.00 + 1.467, 3.583) circle (1.8pt);
-    \draw[feixeir] (3.00 - 1.50, 3.583) -- (0.25, 3.583);
-    \draw[feixeir] (3.00 + 1.50, 3.583) -- (5.75, 3.583);
-    \node[anchor=south, text=mrTeal, font=\scriptsize] at (0.85, 3.58) {$\dPerp{L}$};
-    \node[anchor=south, text=mrTeal, font=\scriptsize] at (5.15, 3.58) {$\dPerp{R}$};
+    % Laterais: x = 3,00 +- 36,0/30 = 3,00 +- 1,20; y = 2,45 + 50,1/30 = 4,12 cm
+    \fill[mrTeal] (3.00 - 1.20, 4.12) circle (1.8pt);
+    \fill[mrTeal] (3.00 + 1.20, 4.12) circle (1.8pt);
+    \draw[feixeir] (3.00 - 1.24, 4.12) -- (0.25, 4.12);
+    \draw[feixeir] (3.00 + 1.24, 4.12) -- (5.75, 4.12);
+    \node[anchor=south, text=mrTeal, font=\scriptsize] at (0.85, 4.12) {$\dPerp{L}$};
+    \node[anchor=south, text=mrTeal, font=\scriptsize] at (5.15, 4.12) {$\dPerp{R}$};
 
-    % Cotas externas da célula (passo 180 mm, espessura 15 mm, vão 165 mm, tolerância +-30 mm)
+    % Cotas externas da célula (passo 180 mm, espessura 15 mm, vão 165 mm, tolerância +-5 mm)
     \draw[extline] (0.0, 6.25) -- (0.0, 6.60);
     \draw[extline] (6.0, 6.25) -- (6.0, 6.60);
     \draw[cota] (0.0, 6.50) -- (6.0, 6.50)
@@ -123,20 +119,20 @@
     \draw[cota] (-0.52, 0.0) -- (-0.52, 6.0)
       node[midway, rotate=90, fill=white, inner sep=1.5pt, font=\scriptsize] {$\SI{180,0}{\milli\metre}$};
 
-    % Cota do vão livre nominal (165 mm) na base e tolerância (+-30 mm) no topo direito da faixa
+    % Cota do vão livre nominal (165 mm) na base e tolerância (+-5 mm) no topo direito
     \draw[extline] (0.25, -0.25) -- (0.25, -0.98);
     \draw[extline] (5.75, -0.25) -- (5.75, -0.98);
     \draw[cota] (0.25, -0.84) -- (5.75, -0.84)
       node[midway, fill=white, inner sep=1.5pt, font=\scriptsize] {$\freeGap^{\mathrm{nom}} = \SI{165,0}{\milli\metre}$};
-    \draw[cota, draw=mrAmber] (4.75, 4.92) -- (5.75, 4.92)
-      node[midway, above=1pt, fill=mrAmber!14, inner sep=0.5pt, text=mrAmber, font=\tiny] {$\pm\SI{30}{\milli\metre}$};
+    \draw[<-, thin, mrAmber] (5.58, 5.15) -- (4.95, 5.15)
+      node[left, fill=mrBgSoft!60, inner sep=0.8pt, text=mrAmber, font=\tiny] {$\pm\SI{5}{\milli\metre}$};
 
-    % Cota da largura do chassi (108 mm)
-    \draw[cota, draw=mrNavy] (3.00 - 1.80, 1.05) -- (3.00 + 1.80, 1.05)
+    % Cota da largura e comprimento CAD (136,2 x 103,1 mm)
+    \draw[cota, draw=mrNavy] (3.00 - 2.27, 0.90) -- (3.00 + 2.27, 0.90)
       node[midway, fill=mrBgSoft!60, inner sep=1pt, text=mrNavy, font=\scriptsize]
-      {$\SI{108}{\milli\metre}\times\SI{118}{\milli\metre}$};
+      {$\SI{136,2}{\milli\metre}\times\SI{103,1}{\milli\metre}$};
 
-    % Rótulo do poste de rede no canto inferior direito (acima da cota inferior)
+    % Rótulo do poste de rede no canto inferior direito
     \node[anchor=north, font=\scriptsize, text=mrNavy] at (6.05, -0.36) {Poste $15\times 15\,\si{\milli\metre}$};
     \draw[<-, very thin, mrNavy] (6.05, -0.25) -- (6.05, -0.36);
   \end{scope}
@@ -154,18 +150,17 @@
     \pattern[pattern=north east lines, pattern color=mrSlate!55] (0.2, 3.95) rectangle (6.1, 4.20);
     \node[anchor=north, font=\scriptsize] at (4.15, 3.92) {Piso preto fosco (madeira)};
 
-    % Parede esquerda e direita: altura regulamentar 60 mm -> 1,80 cm (escala 1 cm = 33,3 mm)
+    % Parede esquerda e direita: altura regulamentar = firmware = 60 mm -> 1,80 cm
     % Espessura 15 mm -> 0,45 cm; vão livre 165 mm -> 4,50 cm
     \filldraw[fill=white, draw=mrNavy, line width=0.8pt] (0.65, 4.20) rectangle (1.10, 6.00);
     \filldraw[fill=white, draw=mrNavy, line width=0.8pt] (5.20, 4.20) rectangle (5.65, 6.00);
-    % Topo vermelho das paredes (conforme Seção 6.2 do regulamento X TUR)
+    % Topo vermelho das paredes (conforme regulamento X TUR)
     \fill[mrCrimson] (0.65, 5.92) rectangle (1.10, 6.00);
     \fill[mrCrimson] (5.20, 5.92) rectangle (5.65, 6.00);
 
-    % Linha tracejada de referência conservadora do firmware (MAZE_WALL_HEIGHT_MM = 50 mm -> 1,50 cm)
-    \draw[mrSteel, densely dashed, line width=0.6pt] (0.50, 5.70) -- (5.80, 5.70);
-    \node[anchor=south, text=mrSteel, font=\scriptsize] at (3.15, 5.70)
-      {Ref.\ firmware: $\SI{50}{\milli\metre}$};
+    % Linha tracejada de referência unificada (MAZE_WALL_HEIGHT_MM = 60 mm)
+    \node[anchor=south, text=mrSteel, font=\scriptsize] at (3.15, 5.96)
+      {Reg.\ X~TUR / firmware: $\SI{60}{\milli\metre}$};
 
     % Feixe óptico dos sensores de cronometragem do torneio (10 mm acima do piso = 0,30 cm)
     \draw[mrAmber, thick, densely dotted] (0.20, 4.50) -- (6.10, 4.50);
