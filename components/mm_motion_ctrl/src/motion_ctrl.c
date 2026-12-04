@@ -92,9 +92,10 @@ typedef struct {
     float a_ref_l_lpf;
     float a_ref_r_lpf;
 
-    /* Supervisão de stall, atualização RLS 100 Hz, pré-recuo pré-pivô e sequência */
+    /* Supervisão de stall/colisão, atualização RLS 100 Hz, pré-recuo pré-pivô e sequência */
     uint32_t stall_ms;
     bool stall_latched;
+    bool collision_latched;
     bool goal_hold_brake;
     float pivot_preback_mm;
     bool pivot_prebacking;
@@ -240,8 +241,12 @@ static void prv_setup_segment(const motion_segment_t *seg, const msg_robot_pose_
         s_mc.delta_theta_rad = prv_wrap_pi(seg->target_heading_rad - base_theta);
     }
 
-    if ((seg->type == SEG_STRAIGHT) || (seg->type == SEG_DIAG_45) ||
-        (seg->type == SEG_DIAG_135) || (seg->type == SEG_STOP_GOAL)) {
+    if ((seg->type == SEG_STRAIGHT) || (seg->type == SEG_STOP_GOAL)) {
+        /* Eixo unitário cardeal fixo ao rumo alvo para medir erro transversal absoluto `e_ct`
+         * em relação à linha central da grade mesmo após desvios laterais em buracos. */
+        s_mc.line_ux = cosf(seg->target_heading_rad);
+        s_mc.line_uy = sinf(seg->target_heading_rad);
+    } else if ((seg->type == SEG_DIAG_45) || (seg->type == SEG_DIAG_135)) {
         if (chord > 2.0f) {
             s_mc.line_ux = dx / chord;
             s_mc.line_uy = dy / chord;
@@ -358,15 +363,18 @@ static void prv_eval_segment_kinematics(const msg_robot_pose_t *pose,
         return;
     }
 
-    /* Retas ortogonais, diagonais 45/135 e parada final na meta */
-    const float rx = pose->x_mm - seg->start_x_mm;
-    const float ry = pose->y_mm - seg->start_y_mm;
+    /* Retas ortogonais (linha central cardeal de destino), diagonais e parada na meta */
+    const float dx_end = pose->x_mm - seg->end_x_mm;
+    const float dy_end = pose->y_mm - seg->end_y_mm;
     const float chord = hypotf(seg->end_x_mm - seg->start_x_mm, seg->end_y_mm - seg->start_y_mm);
 
     float s_proj = 0.0f;
-    if (chord > 5.0f) {
-        s_proj = rx * s_mc.line_ux + ry * s_mc.line_uy;
-        *out_e_ct_mm = (-s_mc.line_uy * rx) + (s_mc.line_ux * ry);
+    if (chord > 2.0f) {
+        /* Projeta distância restante ao longo do eixo cardeal passando pelo centro destino;
+         * preserva e_ct != 0 desde o início quando um buraco ou relocalização deslocou o chassi. */
+        const float d_rem_proj = -((dx_end * s_mc.line_ux) + (dy_end * s_mc.line_uy));
+        s_proj = L - d_rem_proj;
+        *out_e_ct_mm = (-s_mc.line_uy * dx_end) + (s_mc.line_ux * dy_end);
     } else {
         s_mc.s_progress_mm += fmaxf(pose->v_mm_s, 0.0f) * dt;
         s_proj = s_mc.s_progress_mm;
@@ -424,12 +432,14 @@ static void task_motion_ctrl(void *arg)
 
         if (do_clear_stall) {
             s_mc.stall_latched = false;
+            s_mc.collision_latched = false;
             s_mc.stall_ms = 0U;
         }
 
         if (do_abort) {
             s_mc.active = false;
             s_mc.goal_hold_brake = false;
+            s_mc.collision_latched = false;
             prv_reset_pid_state();
             (void)topic_bus_reset_trajectory_cmd();
             prv_disengage_motors(false);
@@ -469,6 +479,7 @@ static void task_motion_ctrl(void *arg)
                     .rls_kv_left = kv_l,
                     .rls_kv_right = kv_r,
                     .slip_detected = false,
+                    .collision_detected = s_mc.collision_latched,
                     .stall_detected = s_mc.stall_latched,
                     .seg_seq_done = s_mc.seg_seq_done,
                     .seg_active = 0U,
@@ -488,8 +499,8 @@ static void task_motion_ctrl(void *arg)
 
         const int64_t now_us = esp_timer_get_time();
 
-        /* 4. Consome próximo segmento se ocioso (e sem stall travado) */
-        if (!s_mc.active && !s_mc.stall_latched) {
+        /* 4. Consome próximo segmento se ocioso (e sem stall/colisão travada) */
+        if (!s_mc.active && !s_mc.stall_latched && !s_mc.collision_latched) {
             motion_segment_t next_seg;
             if (topic_bus_recv_trajectory_cmd(&next_seg, 0) == ESP_OK) {
                 prv_setup_segment(&next_seg, &pose, false);
@@ -501,9 +512,10 @@ static void task_motion_ctrl(void *arg)
         }
         const bool turn_gating_idle = (s_mc.post_turn_settle_ms > 0U);
 
-        /* Se parado em meta (`STATE_GOAL_STOPPED`), mantém freio Slow Decay absoluto */
+        /* Se parado em meta (`STATE_GOAL_STOPPED`) ou sob colisão travada, mantém freio Slow Decay */
         if (!s_mc.active) {
-            bool hold_goal_brake = sys_valid && (sys_state.state == STATE_GOAL_STOPPED);
+            bool hold_goal_brake = s_mc.collision_latched ||
+                                   (sys_valid && (sys_state.state == STATE_GOAL_STOPPED));
             prv_disengage_motors(hold_goal_brake);
 
             float kv_l = RLS_KV_INIT, kv_r = RLS_KV_INIT;
@@ -515,6 +527,7 @@ static void task_motion_ctrl(void *arg)
                 .rls_kv_left = kv_l,
                 .rls_kv_right = kv_r,
                 .slip_detected = sp_metrics.slip_detected,
+                .collision_detected = s_mc.collision_latched,
                 .stall_detected = s_mc.stall_latched,
                 .turn_gating_active = turn_gating_idle,
                 .seg_seq_done = s_mc.seg_seq_done,
@@ -566,6 +579,7 @@ static void task_motion_ctrl(void *arg)
                         .rls_kv_left = kv_l,
                         .rls_kv_right = kv_r,
                         .slip_detected = sp_metrics.slip_detected,
+                        .collision_detected = s_mc.collision_latched,
                         .stall_detected = s_mc.stall_latched,
                         .turn_gating_active = tg_done,
                         .seg_seq_done = s_mc.seg_seq_done,
@@ -594,6 +608,7 @@ static void task_motion_ctrl(void *arg)
                     .rls_kv_left = kv_l,
                     .rls_kv_right = kv_r,
                     .slip_detected = sp_metrics.slip_detected,
+                    .collision_detected = s_mc.collision_latched,
                     .stall_detected = s_mc.stall_latched,
                     .turn_gating_active = tg_done,
                     .seg_seq_done = s_mc.seg_seq_done,
@@ -622,6 +637,7 @@ static void task_motion_ctrl(void *arg)
                 .rls_kv_left = kv_l,
                 .rls_kv_right = kv_r,
                 .slip_detected = sp_metrics.slip_detected,
+                .collision_detected = s_mc.collision_latched,
                 .stall_detected = s_mc.stall_latched,
                 .seg_seq_done = s_mc.seg_seq_done,
                 .seg_active = s_mc.seg.seq_id,
@@ -854,12 +870,15 @@ static void task_motion_ctrl(void *arg)
                 -(KP_WALL_ALIGN_INIT * fuzzy.gamma_p * e_lat + KD_WALL_ALIGN_INIT * fuzzy.gamma_d * s_mc.de_lat_lpf),
                 -WALL_ALIGN_MAX_OMEGA_RAD_S, WALL_ALIGN_MAX_OMEGA_RAD_S);
 
-            /* Correção cross-track reforçada quando sem paredes (área aberta ou saída de corredor) */
+            /* Correção cross-track reforçada quando sem paredes (área aberta ou saída de corredor):
+             * devolve o robô suavemente à linha central cardeal mesmo após desvios em buracos. */
             float theta_ct = 0.0f;
             if (!sp_metrics.left_wall_present && !sp_metrics.right_wall_present &&
                 !prv_is_arc_seg(&s_mc.seg) &&
                 (s_mc.seg.type != SEG_RECOVERY_BACK)) {
-                theta_ct = prv_clampf(atan2f(-1.0f * e_ct, fmaxf(fabsf(v_target), 150.0f)), -0.22f, 0.22f);
+                theta_ct = prv_clampf(
+                    atan2f(-CT_GAIN_K_OPEN * e_ct, fmaxf(fabsf(v_target), CT_SOFT_VEL_MM_S)),
+                    -CT_MAX_ANGLE_RAD, CT_MAX_ANGLE_RAD);
             }
 
             const float e_th = prv_wrap_pi((theta_ref + theta_ct) - pose.theta_rad);
@@ -948,7 +967,20 @@ static void task_motion_ctrl(void *arg)
             s_mc.int_w + (ki_w_eff * e_w + MC_ANTI_WINDUP_KB * (u_ang_sat - u_ang_unsat)) * dt,
             -MC_INTEGRAL_MAX_U, MC_INTEGRAL_MAX_U);
 
-        /* 10. Detecção de stall tolerante à ausência de encoders (evita falso stall em modo degradado) */
+        /* 10A. Parada instantânea por colisão física confirmada (IMU vs derivada encoder ou empurrão em parede) */
+        if (sp_metrics.collision_detected &&
+            (s_mc.seg.type != SEG_RECOVERY_BACK) &&
+            (s_mc.seg.type != SEG_PIVOT)) {
+            s_mc.collision_latched = true;
+            s_mc.active = false;
+            s_mc.v_ref_mm_s = 0.0f;
+            prv_reset_pid_state();
+            prv_disengage_motors(true);
+            ESP_LOGW(TAG, "COLISAO fisica detectada (a_res=%.2f m/s2, u=[%.2f, %.2f]) -> freio imediato!",
+                     (double)sp_metrics.acc_residual_m_s2, (double)u_l_sat, (double)u_r_sat);
+        }
+
+        /* 10B. Detecção de stall tolerante à ausência de encoders (evita falso stall em modo degradado) */
         const bool l_stalled = has_enc_l && (fabsf(u_l_sat) >= STALL_PWM_MIN) && (fabsf(odom.vel_left_mm_s) <= STALL_VEL_MAX_MM_S);
         const bool r_stalled = has_enc_r && (fabsf(u_r_sat) >= STALL_PWM_MIN) && (fabsf(odom.vel_right_mm_s) <= STALL_VEL_MAX_MM_S);
         const bool imu_only_stall = !has_enc_l && !has_enc_r &&
@@ -956,7 +988,7 @@ static void task_motion_ctrl(void *arg)
                                     (fmaxf(fabsf(u_l_sat), fabsf(u_r_sat)) >= 0.45f) &&
                                     (fabsf(sp_metrics.a_cm_x_m_s2) < 0.08f) &&
                                     (fabsf(w_meas_pid) < 0.08f);
-        if (l_stalled || r_stalled || imu_only_stall) {
+        if (!s_mc.collision_latched && (l_stalled || r_stalled || imu_only_stall)) {
             s_mc.stall_ms += TASK_CTRL_PERIOD_MS;
             if (s_mc.stall_ms >= (imu_only_stall ? (STALL_TIMEOUT_MS + 180U) : STALL_TIMEOUT_MS)) {
                 s_mc.stall_latched = true;
@@ -971,7 +1003,7 @@ static void task_motion_ctrl(void *arg)
             s_mc.stall_ms = 0U;
         }
 
-        if (!s_mc.stall_latched) {
+        if (!s_mc.stall_latched && !s_mc.collision_latched) {
             if (!s_mc.motors_enabled) {
                 (void)drv_drv8833_enable(true);
                 s_mc.motors_enabled = true;
@@ -987,9 +1019,9 @@ static void task_motion_ctrl(void *arg)
                 odom.vel_left_mm_s, odom.vel_right_mm_s,
                 u_l_sat, u_r_sat,
                 pose.a_lat_m_s2, pose.omega_rad_s, calib.g_local,
-                sp_metrics.slip_detected,
+                sp_metrics.slip_detected || sp_metrics.collision_detected,
                 (has_enc_l && has_enc_r),
-                turn_gating_now,
+                turn_gating_now || sp_metrics.bump_detected,
                 sp_metrics.d_perp_left_mm, sp_metrics.left_wall_present,
                 sp_metrics.d_perp_right_mm, sp_metrics.right_wall_present,
                 psi, 0.010f
@@ -1001,11 +1033,12 @@ static void task_motion_ctrl(void *arg)
         ml_adaptive_get_rls_kv(&kv_l, &kv_r);
         const msg_motor_telem_t telem = {
             .timestamp_us = now_us,
-            .u_left = s_mc.stall_latched ? 0.0f : u_l_sat,
-            .u_right = s_mc.stall_latched ? 0.0f : u_r_sat,
+            .u_left = (s_mc.stall_latched || s_mc.collision_latched) ? 0.0f : u_l_sat,
+            .u_right = (s_mc.stall_latched || s_mc.collision_latched) ? 0.0f : u_r_sat,
             .rls_kv_left = kv_l,
             .rls_kv_right = kv_r,
             .slip_detected = sp_metrics.slip_detected,
+            .collision_detected = s_mc.collision_latched,
             .stall_detected = s_mc.stall_latched,
             .turn_gating_active = turn_gating_now,
             .seg_seq_done = s_mc.seg_seq_done,
@@ -1104,6 +1137,15 @@ bool motion_ctrl_is_stall_detected(void)
     stall = s_mc.stall_latched;
     portEXIT_CRITICAL(&s_mc_mux);
     return stall;
+}
+
+bool motion_ctrl_is_collision_detected(void)
+{
+    bool coll = false;
+    portENTER_CRITICAL(&s_mc_mux);
+    coll = s_mc.collision_latched;
+    portEXIT_CRITICAL(&s_mc_mux);
+    return coll;
 }
 
 uint32_t motion_ctrl_get_last_done_seq(void)

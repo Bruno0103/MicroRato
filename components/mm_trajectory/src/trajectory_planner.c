@@ -588,7 +588,8 @@ esp_err_t trajectory_build_explore_step(const maze_map_t *map,
         p_cur_center, u_in, prv_cell_has_confirmed_wall(cc, cur_dir));
     const float rem_to_cur = ((p_cur_stop.x - p_pose.x) * u_in.x) + ((p_cur_stop.y - p_pose.y) * u_in.y);
 
-    if ((rem_to_cur > 12.0f) && (max_segs >= (min_turn_segs + 1U))) {
+    /* Reduz limiar de 12 mm para 6 mm para manter pivôs estritos bem centrados na célula */
+    if ((rem_to_cur > 6.0f) && (max_segs >= (min_turn_segs + 1U))) {
         const esp_err_t err = prv_push_seg(out_segs, max_segs, out_count, seq_counter,
                                            SEG_STRAIGHT, p_pose, p_cur_stop,
                                            rem_to_cur, v_turn_cap, &cfg_in,

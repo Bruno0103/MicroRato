@@ -29,6 +29,7 @@
 #include <stdint.h>
 #include "esp_err.h"
 #include "maze_types.h"
+#include "topic_types.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -79,6 +80,13 @@ typedef struct {
  *       (deadlock) entre `mm_topic_bus` e `mm_kinematics`.
  */
 typedef void (*maze_pose_shift_cb_t)(float dx_mm, float dy_mm, void *user_ctx);
+
+/**
+ * @brief Callback opcional notificado quando o relocalizador topológico detecta uma
+ *        divergência persistente entre os 3 APDS-9960 e a célula atual estimada,
+ *        reconstruindo `(x_mm, y_mm)` sem depender dos encoders.
+ */
+typedef void (*maze_pose_correct_cb_t)(float x_mm, float y_mm, float theta_rad, void *user_ctx);
 
 /**
  * @brief Reinicializa o mapa central do labirinto em BSS com geometria nominal X TUR.
@@ -214,6 +222,39 @@ bool maze_map_find_open_2x2(const maze_map_t *map, uint8_t *out_base_x, uint8_t 
  * @return `ESP_OK`.
  */
 esp_err_t maze_map_register_pose_shift_cb(maze_pose_shift_cb_t cb, void *user_ctx);
+
+/**
+ * @brief Registra callback invocado quando `task_mapper` realiza relocalização
+ *        topológico-geométrica autônoma em mapa com paredes.
+ */
+esp_err_t maze_map_register_pose_correct_cb(maze_pose_correct_cb_t cb, void *user_ctx);
+
+/**
+ * @brief Executa tentativa explícita de relocalização no mapa (ex.: após colisão ou
+ *        derrapagem severa) utilizando os 3 sensores APDS-9960 e o filtro discreto,
+ *        reconstruindo `(out_x_mm, out_y_mm)` independentemente da distância dos encoders.
+ *
+ * @param[in]  pose          Pose atual publicada pelo estimador.
+ * @param[in]  d_front_c_mm  Distância compensada frontal do eixo à parede (mm).
+ * @param[in]  f_wall        `true` se parede frontal presente.
+ * @param[in]  d_left_c_mm   Distância compensada lateral esquerda do eixo à parede (mm).
+ * @param[in]  l_wall        `true` se parede esquerda presente.
+ * @param[in]  d_right_c_mm  Distância compensada lateral direita do eixo à parede (mm).
+ * @param[in]  r_wall        `true` se parede direita presente.
+ * @param[in]  force_recover `true` após incidente físico para forçar avaliação imediata.
+ * @param[out] out_x_mm      Coordenada X reconstruída em mm.
+ * @param[out] out_y_mm      Coordenada Y reconstruída em mm.
+ * @param[out] out_cx        Célula X mais provável encontrada.
+ * @param[out] out_cy        Célula Y mais provável encontrada.
+ * @return `true` se o filtro topológico aprovou a correção de pose com confiança suficiente.
+ */
+bool maze_map_try_relocalize(const msg_robot_pose_t *pose,
+                             float d_front_c_mm, bool f_wall,
+                             float d_left_c_mm, bool l_wall,
+                             float d_right_c_mm, bool r_wall,
+                             bool force_recover,
+                             float *out_x_mm, float *out_y_mm,
+                             uint8_t *out_cx, uint8_t *out_cy);
 
 /**
  * @brief Consome (e zera atomicamente) qualquer deslocamento pendente de pose gerado

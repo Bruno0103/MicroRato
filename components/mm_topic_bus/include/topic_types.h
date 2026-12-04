@@ -126,6 +126,9 @@ typedef struct {
     uint8_t sensor_health_mask;   /**< Máscara `SENSOR_HEALTH_*` dos sensores ativos na fusão */
     bool turn_gating_active;      /**< `true` durante pivô 90° ou janela pós-giro (bloqueia coleta IR/parede) */
     float vib_level;              /**< Nível normalizado de tremor/vibração mecânica `[0.0 .. 1.0]` */
+    bool collision_detected;      /**< `true` quando impacto físico ou empurrão em parede é confirmado (IMU vs encoder) */
+    bool bump_detected;           /**< `true` durante passagem por buraco/desnível vertical (protege referência angular) */
+    bool zupt_active;             /**< `true` quando repouso físico está ativo via ZUPT oportunístico (`v=0, w=0`) */
 } msg_robot_pose_t;
 
 /**
@@ -138,6 +141,7 @@ typedef struct {
     float rls_kv_left;            /**< Ganho/constante de velocidade estimado por RLS para o motor esquerdo */
     float rls_kv_right;           /**< Ganho/constante de velocidade estimado por RLS para o motor direito */
     bool slip_detected;           /**< `true` quando há divergência significativa entre odometria e IMU */
+    bool collision_detected;      /**< `true` quando a malha travou por colisão física confirmada */
     bool stall_detected;          /**< `true` quando há esforço elevado sustentado sem movimento das rodas */
     bool turn_gating_active;      /**< `true` enquanto executa pivô 90° ou janela de acomodação pós-giro */
     uint32_t seg_seq_done;        /**< `seq_id` do último `motion_segment_t` finalizado completamente */

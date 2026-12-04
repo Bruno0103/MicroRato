@@ -416,17 +416,60 @@ void ml_heading_vib_step(ml_heading_vib_filter_t *f,
     f->ctrl_s1_wz += alpha_c * (wz_in - f->ctrl_s1_wz);
     f->ctrl_s2_wz += alpha_c * (f->ctrl_s1_wz - f->ctrl_s2_wz);
 
-    /* 4. Canal do EKF / referência angular: protege contra spikes absurdos (> 6 sigma) mantendo
-     * zero atraso cumulativo e zero viés DC — garantindo que giros de ±90° não percam amplitude! */
+    /* 4. Canal do EKF / referência angular com conservação integral em choques reais:
+     * - Protege contra glitches elétricos isolados de 1 amostra (> 6 sigma) via
+     *   Winsorization provisória (`spike_consec = 1`) retendo o excesso angular.
+     * - Se o sinal permanecer no mesmo sentido além do LPF de base (`wz_in - lpf2_w`),
+     *   trata-se de impacto físico real (buraco/colisão multi-amostra): restitui
+     *   integralmente o excesso retido (`spike_suppressed_rad_s`) na amostra corrente
+     *   (`spike_consec = 2`), mantendo erro integral zero sem perder a referência! */
     f->wz_hist[2] = f->wz_hist[1];
     f->wz_hist[1] = f->wz_hist[0];
     f->wz_hist[0] = wz_in;
     const float wz_med3 = prv_med3f(f->wz_hist[0], f->wz_hist[1], f->wz_hist[2]);
     const float spike_gate = fmaxf(0.90f, 6.0f * f->gyro_noise_sigma);
+    const float diff_med = wz_in - wz_med3;
+    const float diff_lpf = wz_in - f->lpf2_w[2];
     float wz_ekf = wz_in;
-    if (!is_turning && (fabsf(wz_in - wz_med3) > spike_gate) && (fabsf(f->lpf2_w[2]) < 1.5f)) {
-        /* Limita apenas pico espúrio isolado (Winsorization) sem apagar velocidade real de giro */
-        wz_ekf = wz_med3 + copysignf(spike_gate, wz_in - wz_med3);
+
+    if (is_turning || (fabsf(f->lpf2_w[2]) >= 1.5f)) {
+        /* Em giro comandado ou rotação sustentada, restitui eventual resíduo e não recorta */
+        wz_ekf += f->spike_suppressed_rad_s;
+        f->spike_suppressed_rad_s = 0.0f;
+        f->spike_consec = 0U;
+    } else if (f->spike_consec == 0U) {
+        if (fabsf(diff_med) > spike_gate) {
+            /* 1a amostra suspeita: limita provisoriamente e armazena excesso para eventual choque real */
+            const float wz_clamped = wz_med3 + copysignf(spike_gate, diff_med);
+            f->spike_suppressed_rad_s = wz_in - wz_clamped;
+            f->spike_consec = 1U;
+            wz_ekf = wz_clamped;
+        }
+    } else if (f->spike_consec == 1U) {
+        /* Avalia 2a amostra usando o LPF lento (não é enganado pelo platô da mediana de 3 pontos) */
+        const bool same_sign = (diff_lpf * f->spike_suppressed_rad_s) > 0.0f;
+        if (same_sign && (fabsf(diff_lpf) > (0.45f * spike_gate))) {
+            /* Pulso físico multi-amostra confirmado (ex.: buraco/batida): conserva área angular total */
+            wz_ekf = wz_in + f->spike_suppressed_rad_s;
+            f->spike_suppressed_rad_s = 0.0f;
+            f->spike_consec = 2U;
+        } else if (fabsf(diff_med) > spike_gate) {
+            /* Glitch alternado no sentido oposto: descarta anterior e retém o novo */
+            const float wz_clamped = wz_med3 + copysignf(spike_gate, diff_med);
+            f->spike_suppressed_rad_s = wz_in - wz_clamped;
+            f->spike_consec = 1U;
+            wz_ekf = wz_clamped;
+        } else {
+            /* Glitch elétrico isolado de 1 amostra: descarta excesso retido sem contaminar o EKF */
+            f->spike_suppressed_rad_s = 0.0f;
+            f->spike_consec = 0U;
+        }
+    } else {
+        /* Choque multi-amostra ativo (`spike_consec >= 2`): passa integralmente até retornar à calma */
+        if (fabsf(diff_lpf) <= (0.45f * spike_gate)) {
+            f->spike_consec = 0U;
+        }
+        f->spike_suppressed_rad_s = 0.0f;
     }
 
     f->sample_idx++;
@@ -438,8 +481,9 @@ void ml_heading_vib_step(ml_heading_vib_filter_t *f,
     out->r_accel_scale = 1.0f + (28.0f * vib_lvl);
     out->kp_heading_scale = 1.0f - (0.35f * vib_lvl);
     out->kd_heading_scale = 1.0f - (0.55f * vib_lvl);
-    /* Regra inviolável de preservação de referência: congela b_wz sob tremor OU curva */
-    out->bias_freeze = is_turning || (vib_lvl > 0.22f) || (fabsf(wz_in) > 0.25f) || (fabsf(ew) > 0.18f);
+    /* Regra inviolável de preservação de referência: congela b_wz sob tremor, choque OU curva */
+    out->bias_freeze = is_turning || (vib_lvl > 0.22f) || (fabsf(wz_in) > 0.25f) ||
+                       (fabsf(ew) > 0.18f) || (f->spike_consec > 0U);
 }
 
 void ml_fuzzy_pid_compute(float abs_e_lat_mm,

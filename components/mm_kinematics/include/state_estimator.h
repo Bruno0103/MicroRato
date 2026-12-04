@@ -54,11 +54,17 @@ typedef struct {
     bool slip_detected;            /**< `true` se resíduo `|v_enc - v_pred|` excedeu `SLIP_RESIDUAL_THRESH_MM_S` */
     float a_cm_x_m_s2;             /**< Aceleração longitudinal no eixo das rodas em m/s² */
     float a_cm_y_m_s2;             /**< Aceleração lateral no eixo das rodas em m/s² */
+    float a_enc_x_m_s2;            /**< Derivada causal filtrada da velocidade dos encoders em m/s² */
+    float acc_residual_m_s2;       /**< Resíduo físico `(a_imu_x_corr - a_enc_x)` em m/s² para colisão/slip */
+    float accel_bias_x_m_s2;       /**< Bias longitudinal `b_ax` estimado em ZUPT/cruzeiro limpo (m/s²) */
     float alpha_z_rad_s2;          /**< Aceleração angular de guinada (Savitzky-Golay 5 pts) em rad/s² */
     float omega_ctrl_rad_s;        /**< Velocidade angular filtrada (ganho DC=1) contra tremores p/ PID */
     float vib_level;               /**< Severidade normalizada de tremor mecânico `[0,0 .. 1,0]` */
     uint8_t sensor_health_mask;    /**< Máscara `SENSOR_HEALTH_*` ativa na fusão multi-modal */
     bool turn_gating_active;       /**< `true` durante pivô 90° ou janela pós-giro (leituras bloqueadas) */
+    bool collision_detected;       /**< `true` quando impacto físico frontal/lateral ou batida com patinagem é detectado */
+    bool bump_detected;            /**< `true` quando há perturbação vertical de buraco no piso */
+    bool zupt_active;              /**< `true` enquanto o ZUPT oportunístico ancora `v = 0` e refina biases */
 } state_est_spatial_metrics_t;
 
 /**
@@ -91,6 +97,19 @@ void state_estimator_reset_pose(float x_mm, float y_mm, float theta_rad);
  * @param dy_mm Translação em Y global (mm).
  */
 void state_estimator_apply_pose_offset(float dx_mm, float dy_mm);
+
+/**
+ * @brief Corrige a posição `(x_mm, y_mm)` (e opcionalmente `theta_rad`) no EKF após
+ *        relocalização topológica ou recuperação de colisão, preservando integralmente
+ *        o estado calibrado dos biases da IMU (`b_wz`, `b_ax`) e filtros anti-tremor.
+ * @note Operação thread-safe via spinlock; aplicada atomicamente no início do próximo
+ *       ciclo de 1 kHz no Core 1.
+ * @param x_mm         Nova coordenada global X em mm.
+ * @param y_mm         Nova coordenada global Y em mm.
+ * @param theta_rad    Nova orientação global em radianos (usada apenas se `update_theta == true`).
+ * @param update_theta `true` para corrigir também o ângulo; `false` para preservar o giroscópio 3D.
+ */
+void state_estimator_correct_pose(float x_mm, float y_mm, float theta_rad, bool update_theta);
 
 /**
  * @brief Obtém um snapshot atômico das métricas espaciais e distâncias IR compensadas.
