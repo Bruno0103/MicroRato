@@ -183,7 +183,7 @@ eixo das rodas:
 \end{equation}
 com extensão frontal $x_{\mathrm{frente}} = \SI{68,5}{\milli\metre}$
 (\texttt{ROBOT\_FRONT\_EXTENT\_MM}), extensão traseira
-$x_{\mathrm{trás}} = \SI{34,6}{\milli\metre}$ (\texttt{ROBOT\_REAR\_EXTENT\_MM}),
+$x_{\text{trás}} = \SI{34,6}{\milli\metre}$ (\texttt{ROBOT\_REAR\_EXTENT\_MM}),
 centro geométrico da envoltória deslocado em $x_{\mathrm{env}} = \frac{1}{2}(68{,}5 - 34{,}6) = +\SI{16,95}{\milli\metre}$
 à frente do eixo das rodas (\texttt{ROBOT\_ENVELOPE\_OFFSET\_X\_MM}),
 semicomprimento projetado de pneu $L_{\mathrm{pneu}} = \SI{34,5}{\milli\metre}$
@@ -332,42 +332,49 @@ núcleos do \texttt{ESP32-WROVER-E}:
     pista projetado nos três eixos do chip, o alinhamento ortogonal, o braço de
     alavanca 3D $\vetrIMU$, as escalas individuais das rodas N20 $100{:}1$ em
     corrida longa de $\SI{2880}{\milli\metre}$ e as curvas IR via Huber--Cauchy
-    LM, o estimador \texttt{state\_estimator.c} executa a $\SI{1000}{\hertz}$ um
-    EKF de seis estados $\stateEKF_k \in \R^6$ acoplado ao barramento de saúde
-    sensorial (\texttt{SENSOR\_HEALTH\_*}), filtro anti-tremor com preservação de
-    referência, janela \texttt{turn\_gating} pós-giro ($\SI{60}{\milli\second}$)
-    e fusão multi-modal com a verdade estrutural da célula (\texttt{TOPIC\_CELL\_TRUTH}),
+    LM, o núcleo \texttt{kinematics\_fusion.c} e o estimador
+    \texttt{state\_estimator.c} executam a $\SI{1000}{\hertz}$ um EKF de seis
+    estados $\stateEKF_k \in \R^6$ com ancoragem odômica limpa acoplada a resets
+    métricos dos três sensores IR a cada célula de $\SI{180}{\milli\metre}$,
+    atualização ZUPT oportunística (calibrando $b_{ax}$ e $\biasWz$),
+    discriminador físico $a_{\mathrm{imu}} - a_{\mathrm{enc}}$ contra colisões e
+    patinagem, blindagem vertical contra buracos ($a_{b,z}$), filtro anti-tremor
+    com conservação integral de guinada, janela \texttt{turn\_gating}
+    ($\SI{60}{\milli\second}$) e fusão multi-modal via \texttt{TOPIC\_CELL\_TRUTH},
     sustentando navegação funcional mesmo em área aberta ou sob perda de sensores.
   \item \textbf{Mapeamento Topológico-Geométrico ($\mathcal{P}_2$):}
     a partir dos eventos coerentes \texttt{CELL\_EVENT} e da pose fundida
     \texttt{ROBOT\_POSE} (rejeitando amostras corrompidas durante
-    \texttt{turn\_gating}), o módulo \texttt{maze\_map.c} atualiza a
-    $\SI{100}{\hertz}$ a matriz de ocupação probabilística em \textit{log-odds}
-    $\logodds_{x,y,d}$, estima os centros reais $(c_x, c_y)$ e o vão livre
-    $\freeGap(x, y)$ com tolerância construtiva de $\pm\SI{5,0}{\milli\metre}$,
+    \texttt{turn\_gating}, colisões ou passagem por buracos), o módulo
+    \texttt{maze\_map.c} atualiza a $\SI{100}{\hertz}$ a matriz de ocupação
+    probabilística em \textit{log-odds} $\logodds_{x,y,d}$, estima os centros
+    reais $(c_x, c_y)$ e o vão livre $\freeGap(x, y)$ sob tolerância de
+    $\pm\SI{5,0}{\milli\metre}$, mantém o filtro HMM discreto
+    \texttt{maze\_reloc.c} para relocalização independente dos encoders,
     resolve a quiralidade inclusive em campo aberto e publica \texttt{TOPIC\_CELL\_TRUTH}.
   \item \textbf{Planejamento Topológico e Perfilagem Ótima ($\mathcal{P}_3$):}
     o solucionador \texttt{maze\_solver.c} combina \textit{Flood Fill} rápido
     durante a exploração com busca ponderada por custo físico temporal via
-    Dijkstra/A* sobre \num{1024} estados $(x, y, d)$ em memória PSRAM (funcional
-    também sem paredes). Atingida a condição $\tOpt \ge \num{0,98}\,\tKnown$, o
-    módulo \texttt{trajectory\_planner.c} compila exclusivamente segmentos retos
-    fundidos (\texttt{SEG\_STRAIGHT}), pivôs estacionários de $\pm\SI{90}{\deg}$
-    no próprio eixo (\texttt{SEG\_PIVOT}, decompondo inversões em $2\times\SI{90}{\deg}$)
-    e \texttt{SEG\_STOP\_GOAL} pelo algoritmo \textit{Forward--Backward} com
-    atenuação de velocidade na entrada e saída de curvas.
+    Dijkstra/A* sobre \num{1024} estados $(x, y, d)$ em PSRAM (funcional também
+    sem paredes). Com a meta confirmada e critério $\tOpt \ge \num{0,98}\,\tKnown$
+    (ou arestas otimistas totalmente confirmadas), evita explorações
+    redundantes, retorna continuamente pela inversa exata da melhor rota
+    (\texttt{solver\_plan\_return\_path}) e compila em \texttt{trajectory\_planner.c}
+    segmentos retos (\texttt{SEG\_STRAIGHT}), pivôs estritos de $\pm\SI{90}{\deg}$
+    (\texttt{SEG\_PIVOT}) e \texttt{SEG\_STOP\_GOAL} pelo algoritmo
+    \textit{Forward--Backward}.
   \item \textbf{Controle Adaptativo em Malha Fechada ($\mathcal{P}_4$):}
     o controlador \texttt{motion\_ctrl.c} opera a $\SI{1000}{\hertz}$ de modo
-    unificado para exploração e corrida rápida, sintetizando comandos
-    normalizados $(u_L, u_R) \in [-0{,}95;\, +0{,}95]^2$ para o driver
-    \texttt{DRV8833} com inversão lógica de polaridade da caixa $100{:}1$ e
-    limitador preditivo de corrente ($\le \SI{1,45}{\ampere}$). A malha integra
-    desaceleração cossenoidal progressiva pré-curva ($\SI{90,0}{\milli\metre}$),
-    perfil angular \textit{S-curve} com PID suavizado nos pivôs de
-    $\SI{90}{\deg}$, filtragem adaptativa anti-tremor (\texttt{ml\_heading\_vib\_step}),
-    centralização em corredor com banda de $\pm\SI{5,0}{\milli\metre}$ (ou
-    \textit{fallback} seguro sem paredes), RLS $3\times 3$ a $\SI{100}{\hertz}$ e
-    escalonamento Fuzzy-PID Sugeno (\texttt{ml\_adaptive.c}).
+    unificado para exploração, retorno e corrida rápida, sintetizando comandos
+    $(u_L, u_R) \in [-0{,}95;\, +0{,}95]^2$ para o \texttt{DRV8833} com inversão
+    lógica de polaridade $100{:}1$ e limitador preditivo de corrente
+    ($\le \SI{1,45}{\ampere}$). A malha integra freio imediato de colisão,
+    desaceleração cossenoidal pré-curva ($\SI{90,0}{\milli\metre}$), pivô
+    \textit{S-curve} de $\SI{90}{\deg}$ com PID suavizado, filtragem
+    anti-tremor (\texttt{ml\_heading\_vib\_step}), centralização em corredor
+    ($\pm\SI{5,0}{\milli\metre}$) ou seguimento \textit{cross-track} reforçado
+    em área aberta ($K_{\mathrm{ct,open}} = \num{2,6}$), RLS $3\times 3$ a
+    $\SI{100}{\hertz}$ e escalonamento Fuzzy-PID Sugeno (\texttt{ml\_adaptive.c}).
 \end{enumerate}
 
 A \tabref{cap1_subproblemas} sintetiza as interfaces matemáticas, as grandezas
@@ -508,23 +515,23 @@ desenvolvimento analítico apresentado nos capítulos subsequentes.
     Cap.~2 e 9 \\
     \addlinespace[2pt]
     Cinemática e Estimação &
-    \texttt{mm\_kinematics} (\texttt{imu\_math.c}, \texttt{imu\_auto\_calib.c}, \texttt{state\_estimator.c}) &
-    Álgebra 3D em $\SOthree$, autocalibração \texttt{calib\_v3}, metrologia \SI{2880}{\milli\metre}, EKF 6-DOF + \texttt{CELL\_TRUTH} e modo degradado &
+    \texttt{mm\_kinematics} (\texttt{imu\_math.c}, \texttt{imu\_auto\_calib.c}, \texttt{kinematics\_fusion.c}, \texttt{state\_estimator.c}) &
+    Álgebra 3D em $\SOthree$, \texttt{calib\_v3}, metrologia \SI{2880}{\milli\metre}, EKF 6-DOF + ZUPT, detecção colisão/patinagem/buracos e \texttt{CELL\_TRUTH} &
     Cap.~3 e 4 \\
     \addlinespace[2pt]
     Controle e Aprendizado &
     \texttt{mm\_ml\_adaptive}, \texttt{mm\_motion\_ctrl} &
-    Filtro ML anti-tremor, PID cascata, RLS $3\times 3$, Fuzzy-PID Sugeno, desaceleração cossenoidal e pivô S-curve \SI{90}{\deg} &
+    Filtro anti-tremor (glitches vs. impactos), PID cascata, RLS $3\times 3$, Fuzzy-PID, \textit{cross-track} aberto, freio colisão e pivô \SI{90}{\deg} &
     Cap.~5 \\
     \addlinespace[2pt]
     Navegação e Trajetória &
-    \texttt{mm\_maze\_map}, \texttt{mm\_maze\_solver}, \texttt{mm\_trajectory} &
-    Mapa Bayesiano $\pm\SI{5}{\milli\metre}$, \textit{Flood Fill}, Dijkstra/A*, retas + pivôs estritos \SI{90}{\deg} e \textit{Forward--Backward} &
+    \texttt{mm\_maze\_map} (\texttt{maze\_map.c}, \texttt{maze\_reloc.c}), \texttt{mm\_maze\_solver}, \texttt{mm\_trajectory} &
+    Mapa Bayesiano $\pm\SI{5}{\milli\metre}$, relocalizador HMM discreto, \textit{Flood Fill}, Dijkstra/A*, retorno inverso exato e pivôs \SI{90}{\deg} &
     Cap.~6, 7 e 8 \\
     \addlinespace[2pt]
     Supervisão e Telemetria &
     \texttt{mm\_supervisor}, \texttt{mm\_console\_viz}, \texttt{main} &
-    FSM de 10 estados, orçamento \SI{600}{\second}, visualização ANSI VT100 e escalonamento SMP &
+    FSM de 10 estados, recuperação de colisão/stall + relocalização, streaming de retorno ótimo, ANSI VT100 e SMP &
     Cap.~9 e 10 \\
     \bottomrule
   \end{tabularx}

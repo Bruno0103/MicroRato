@@ -10,8 +10,9 @@
 %                derivador de Savitzky-Golay de 5 pontos (state_estimator.c e
 %                imu_auto_calib.c);
 %             3. Identidade algébrica da forma estabilizada de Joseph no EKF,
-%                com prova de simetria, semidefinidez positiva e estabilidade de
-%                primeira ordem (state_estimator.c).
+%                com prova de simetria, semidefinidez positiva, estabilidade de
+%                primeira ordem e ganho restrito K_5 = 0 (state_estimator.c e
+%                kinematics_fusion.c).
 % ==============================================================================
 
 \chapter{Deduções Matemáticas Formais dos Algoritmos Embarcados}
@@ -681,16 +682,26 @@ numérico completo de variância e bloqueio de inovações subsequentes, conform
 sintetizado no \algref{ekf-joseph-escalar}.
 
 \begin{algoritmo}{Atualização Escalar Estabilizada de Joseph no EKF ($6\times 6$)}{ekf-joseph-escalar}
-\textbf{Entrada:} estado $\stateEKF \in \R^6$, covariância $\covEKF \in \R^{6\times 6}$, inovação $\innov \in \R$, linha $\vet{h} \in \R^6$ e variância $R > 0$.\\
+\textbf{Entrada:} estado $\stateEKF \in \R^6$, covariância $\covEKF \in \R^{6\times 6}$, inovação $\innov \in \R$, linha $\vet{h} \in \R^6$, variância $R > 0$ e sinalizador \texttt{freeze\_bwz}.\\
 \textbf{Saída:} estado e covariância atualizados mantendo simetria estrita e $\covEKF \succ \zeros$.
 \begin{enumerate}
   \item Calcular $(\covEKF\vet{h})_i \gets \sum_{j=0}^{5} P_{ij} h_j$ para $i=0,\dots,5$ e $\innovCov \gets R + \sum_{i=0}^{5} h_i (\covEKF\vet{h})_i$.
   \item Se $\innovCov \le 10^{-9}$ ou não finito, interromper atualização.
-  \item Obter $\vet{k} \gets \innovCov\inv (\covEKF\vet{h})$ e atualizar $\stateEKF \gets \stateEKF + \vet{k}\,\innov$, normalizando $\theta \gets \wrappifn{\theta}$.
+  \item Obter $\vet{k} \gets \innovCov\inv (\covEKF\vet{h})$; se \texttt{freeze\_bwz = true}, impor $k_5 \gets 0$ antes de propagar o estado.
+  \item Atualizar $\stateEKF \gets \stateEKF + \vet{k}\,\innov$, normalizando $\theta \gets \wrappifn{\theta}$ e limitando $\biasWz \in [\pm\num{0,035}]$.
   \item Montar $\mat{A} \gets \identidade{6} - \vet{k}\vet{h}\transp$ e o produto intermediário $\mat{M} \gets \mat{A}\covEKF$.
   \item Para $i = 0,\dots,5$ e $j = i,\dots,5$: computar $P_{ij}^{+} \gets k_i R k_j + \sum_{c=0}^{5} M_{ic} A_{jc}$, impor $P_{ii}^{+} \gets \max(P_{ii}^{+},\, 10^{-7})$ e espelhar $P_{ji}^{+} \gets P_{ij}^{+}$.
 \end{enumerate}
 \end{algoritmo}
+
+\paragraph{Ganho restrito $K_5 = 0$ na preservação de $\biasWz$ (\texttt{kinematics\_fusion.c}).}
+Pela \defref{joseph-def} e pelo Item~2 do \teoref{joseph-ekf}, o operador
+$\mathcal{J}(\vet{k})$ preserva simetria e positividade definida estrita para
+\emph{qualquer} vetor de ganho $\vet{k}$ escolhido. Consequentemente, zerar
+$k_5 \gets 0$ antes do Passo~4 em \texttt{prv\_update\_scalar\_joseph\_freeze}
+bloqueia integralmente qualquer vazamento por covariância cruzada $P_{45}$ ou
+$P_{35}$ durante buracos, curvas ou patinagens sem comprometer a consistência
+matemática de $\covEKF^+$.
 
 % ==============================================================================
 \section{Autodecomposição de Jacobi \texorpdfstring{$3\times 3$}{3x3} e Sistema Normal do Braço 3D}

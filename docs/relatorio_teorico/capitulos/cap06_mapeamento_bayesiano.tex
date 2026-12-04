@@ -4,8 +4,8 @@
 % ==============================================================================
 % Projeto   : Micromouse MicroRato — X Torneio Universitário de Robótica (X TUR)
 % Instituição: Universidade Federal de Uberlândia (UFU)
-% Fontes C17: components/mm_maze_map/include/maze_map.h
-%             components/mm_maze_map/src/maze_map.c
+% Fontes C17: components/mm_maze_map/include/maze_map.h, maze_reloc.h
+%             components/mm_maze_map/src/maze_map.c, maze_reloc.c
 %             components/mm_config/include/maze_types.h
 %             components/mm_config/include/robot_params.h
 %             components/mm_kinematics/src/state_estimator.c
@@ -391,11 +391,14 @@ desincronização temporal entre núcleos, a rotina \texttt{prv\_process\_sensor
 impõe quatro filtros geométricos e temporais antes de chamar
 \texttt{maze\_map\_update\_wall\_bayes}:
 \begin{enumerate}
-  \item \textbf{Habilitação por estado e bloqueio estrito em curva:} o mapeamento
-    ocorre exclusivamente em \texttt{STATE\_EXPLORING} e \texttt{STATE\_RETURNING\_HOME},
-    sendo toda ingestão IR imediatamente abortada quando \texttt{turn\_gating}
+  \item \textbf{Habilitação por estado e bloqueio estrito em curva/impacto:} o
+    mapeamento ocorre exclusivamente em \texttt{STATE\_EXPLORING} e
+    \texttt{STATE\_RETURNING\_HOME}, sendo toda ingestão IR e atualização
+    \textit{log-odds} imediatamente abortada quando \texttt{turn\_gating}
     estiver ativo ($\absval{\omega} > \SI{0,25}{\radian\per\second}$ ou janela
-    pós-pivô de \SI{60}{\milli\second}).
+    pós-pivô de \SI{60}{\milli\second}) ou durante detecção de impacto/buraco
+    (\texttt{collision\_detected || bump\_detected}), impedindo que vibrações
+    físicas escrevam paredes falsas no mapa.
   \item \textbf{Sincronização temporal (\SI{50}{\milli\second}):} na via contínua,
     cada canal IR só é aceito se $\absval{t_{\mathrm{pose}} - t_{\mathrm{IR}}}
     \le \SI{50000}{\micro\second}$ (\texttt{MAPPER\_POSE\_IR\_MAX\_SKEW\_US}).
@@ -775,3 +778,87 @@ $v_{\mathrm{seguro}}$ alimentam diretamente o solucionador de caminhos mínimos
 no espaço de estados (\capref{grafos_planejamento}) e o compilador de
 trajetórias ortogonais com pivôs estritos de \SI{90}{\deg} (\capref{trajetorias}),
 para fechar o ciclo entre percepção métrica e execução dinâmica segura.
+
+% ==============================================================================
+\section{Relocalização Topológica Bayesiana (HMM) Independente dos Encoders}
+\label{sec:cap06_relocalizacao_hmm}
+% ==============================================================================
+
+Após colisões físicas em paredes, patinagens severas ou engasgos mecânicos em
+buracos no piso, o contador odômico dos encoders pode perder correspondência
+com o deslocamento verdadeiro no corredor, fazendo com que a estimativa
+cartesiana do EKF entre em contradição com a topologia já mapeada. Para que o
+robô jamais se perca no labirinto mesmo sem depender dos encoders, o módulo
+\texttt{maze\_reloc.c} implementa um Filtro de Bayes Discreto (\textit{Hidden
+Markov Model} --- HMM) (\cite{thrun_2005}) sobre toda a grade $N \times N$,
+mantido em \texttt{maze\_map.c} sob proteção do mutex dedicado
+\texttt{s\_reloc\_mutex}.
+
+\subsection{Predição de Transição, Verossimilhança IR e Reconstrução Métrica}
+
+Sejam $b_t(x,y) \in [0, 1]$ a probabilidade a posteriori de o robô ocupar a
+célula $(x,y)$ no passo discreto $t$ ($\sum_{x,y} b_t(x,y) = 1$) e
+$d_{\mathrm{mov}} \in \{\mathrm{N}, \mathrm{E}, \mathrm{S}, \mathrm{W}\}$ a
+orientação cardeal fornecida pela referência angular 3D do giroscópio. A etapa
+de predição (\texttt{maze\_reloc\_predict\_move}) propaga a distribuição $\bar{b}_t$
+segundo o regime dinâmico detectado:
+\begin{itemize}
+  \item \textbf{Deslocamento nominal sem anomalia:} quando a passagem à frente
+    está aberta em $G_t$, concentra $\num{0,82}$ de massa na célula adjacente
+    $(x + \Delta x, y + \Delta y)$, $\num{0,13}$ na própria célula (parada curta)
+    e $\num{0,05}$ no avanço duplo; diante de parede confirmada, retém
+    $\num{1,00}$ em $(x,y)$.
+  \item \textbf{Regime pós-colisão, derrapagem ou engasgo (\texttt{anomaly\_occurred = true}):}
+    alarga a incerteza distribuindo pesos $\{\num{0,45},\, \num{0,40},\, \num{0,10},\, \num{0,05}\}$
+    respectivamente entre permanência, avanço unitário, recuo de rebote e avanço
+    duplo (respeitando bloqueios confirmados) e injeta o piso global
+    \texttt{RELOC\_FLOOR\_VISITED} $= 10^{-4}$ sobre todas as células já
+    visitadas, viabilizando recuperação mesmo se o erro de encoder superar dois
+    blocos.
+\end{itemize}
+
+Na etapa de atualização (\texttt{maze\_reloc\_update\_ir}), cada assinatura
+observada nos três canais \texttt{APDS-9960} $(w_F, w_L, w_R)$ é comparada com
+as arestas mapeadas da célula candidata $(x,y)$ pela regra de verossimilhança:
+\begin{align}
+  \label{eq:cap06_hmm_likelihood}
+  \mathcal{L}_k(x,y) &=
+  \begin{cases}
+    \num{0,90}, & \text{se a face } k \text{ conhecida concorda com o sensor}, \\
+    \num{0,08}, & \text{se a face } k \text{ conhecida contradiz o sensor}, \\
+    \num{0,55}, & \text{se a face } k \text{ ainda é desconhecida},
+  \end{cases} \\
+  b_t(x,y) &= \eta\,\mathcal{L}_F(x,y)\,\mathcal{L}_L(x,y)\,\mathcal{L}_R(x,y)\,\bar{b}_t(x,y), \nonumber
+\end{align}
+armazenando ainda as últimas \num{8} assinaturas cardeais em histórico circular
+(\texttt{MAZE\_RELOC\_HIST\_LEN}).
+
+Denotando por $p_1 = \max_{x,y} b_t(x,y)$ a hipótese líder em $(b_x, b_y)$ e
+por $p_2$ a segunda maior probabilidade, \texttt{maze\_reloc\_evaluate} aprova a
+correção quando: (i) há gatilho por \num{3} contradições consecutivas IR vs.\
+mapa na estimativa atual (\texttt{RELOC\_MISMATCH\_TRIGGER\_CNT} $= 3$) com
+$p_1 \ge \num{0,62}$ (\texttt{RELOC\_CONF\_MIN}) e margem $p_1 - p_2 \ge \num{0,18}$
+(\texttt{RELOC\_MARGIN\_MIN}); ou (ii) ocorre recuperação explícita
+(\texttt{force\_recover = true}) após impacto com $p_1 \ge \num{0,45}$ e
+$p_1 - p_2 \ge \num{0,10}$.
+
+Aprovada a célula vencedora $(b_x, b_y)$, as coordenadas cartesianas
+$(x_{\mathrm{fix}}, y_{\mathrm{fix}})$ dentro da célula são reconstruídas
+metricamente \emph{sem encoders} diretamente pelas leituras compensadas dos três
+sensores \texttt{APDS-9960}:
+\begin{itemize}
+  \item O eixo transversal é obtido pelo desvio lateral $e_{\mathrm{lat}}$
+    bilateral ou unilateral em $(b_x, b_y)$;
+  \item O eixo longitudinal utiliza $\dPerp{F} \in [\Lfront + \SI{6,0}{\milli\metre},\,
+    \SI{135,0}{\milli\metre}]$ relativamente à face interna da parede frontal
+    ($\frac{1}{2}e_{\mathrm{par}}$), mantendo precisão inferior a $\SI{5,0}{\milli\metre}$
+    sem dependência odômica;
+  \item Para impedir inversão de bloqueio ou distorção angular, \texttt{maze\_map.c}
+    invoca fora de \texttt{s\_maze\_mutex} o retorno desacoplado
+    \texttt{s\_pose\_correct\_cb} $\to$ \texttt{state\_estimator\_correct\_pose}
+    com \texttt{update\_theta = false}, preservando intacta toda a calibração
+    tridimensional e os biases $\biasWz, b_{ax}$ da IMU.
+\end{itemize}
+Por fim, uma trava explícita inibe integralmente o relocalizador em pistas sem
+paredes internas (\texttt{!prv\_map\_has\_internal\_walls}), zerando o contador
+de contradições e prevenindo falsos teleportes em ambientes abertos.

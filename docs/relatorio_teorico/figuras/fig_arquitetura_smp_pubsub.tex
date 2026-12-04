@@ -68,7 +68,7 @@
   };
   \node[task, below=4pt of t3] (t4) {
     \textbf{\texttt{task\_state\_est}} \hfill \textcolor{mrNavy}{Prio 9 \textbar{} \SI{1000}{\hertz} (\SI{1}{\milli\second})}\\
-    EKF 6-DOF + ML anti-tremor + espacial $\dsStep=\SI{2}{\milli\metre}$; \SI{6144}{\byte}
+    EKF 6-DOF + \texttt{kinematics\_fusion} + ZUPT + espacial; \SI{6144}{\byte}
   };
   \node[task, below=4pt of t4] (t5) {
     \textbf{\texttt{task\_i2c1\_ir\_sides}} \hfill \textcolor{mrNavy}{Prio 8 \textbar{} \SI{200}{\hertz} (\SI{5}{\milli\second})}\\
@@ -85,15 +85,15 @@
   % ==========================================================================
   \node[task] (t6) at (3.75, 0) {
     \textbf{\texttt{task\_supervisor}} \hfill \textcolor{mrTeal}{Prio 7 \textbar{} \SI{50}{\hertz} (\SI{20}{\milli\second})}\\
-    FSM global, aceno frontal, orçamento \SI{600}{\second}, recuo stall; \SI{4096}{\byte}
+    FSM global, aceno, orçamento \SI{600}{\second}, colisão/stall; \SI{4096}{\byte}
   };
   \node[task, below=4pt of t6] (t7) {
     \textbf{\texttt{task\_mapper}} \hfill \textcolor{mrTeal}{Prio 6 \textbar{} \SI{100}{\hertz} (\SI{10}{\milli\second})}\\
-    Log-odds Bayesiano, quiralidade e geometria $\pm\SI{5}{\milli\metre}$; \SI{4096}{\byte}
+    Log-odds Bayesiano, quiralidade, HMM reloc e $\pm\SI{5}{\milli\metre}$; \SI{4096}{\byte}
   };
   \node[task, below=4pt of t7] (t8) {
     \textbf{\texttt{task\_nav\_planner}} \hfill \textcolor{mrTeal}{Prio 5 \textbar{} \SI{50}{\hertz} (\SI{20}{\milli\second})}\\
-    Autocalibração 3D, Flood Fill, A* \num{1024} e streaming; \SI{6144}{\byte}
+    Calibração 3D, Flood Fill, A* \num{1024} e retorno contínuo; \SI{6144}{\byte}
   };
   \node[task, below=4pt of t8] (t9) {
     \textbf{\texttt{task\_hmi\_led\_btn}} \hfill \textcolor{mrTeal}{Prio 4 \textbar{} \SI{100}{\hertz} (\SI{10}{\milli\second})}\\
@@ -131,14 +131,14 @@
   };
 
   \node[topic, draw=mrAmber, fill=mrAmber!8, text width=3.85cm, right=0.35cm of bus_fifo.east, anchor=west] (psram) {
-    \textbf{PSRAM (\texttt{.ext\_ram.bss}: \SI{58928}{\byte})}\\
-    \texttt{mm\_supervisor}: \SI{27672}{\byte}\\
+    \textbf{PSRAM (\texttt{.ext\_ram.bss}: \SI{60476}{\byte})}\\
+    \texttt{mm\_supervisor}: \SI{29220}{\byte}\\
     \texttt{mm\_maze\_solver}: \SI{23064}{\byte}\\
     \texttt{mm\_console\_viz}: \SI{8192}{\byte}
   };
 
   \node[above=3pt of bus_fifo.north, font=\scriptsize\bfseries, text=mrTeal!85!black] (bustitle)
-    {Barramento Estático \texttt{mm\_topic\_bus} (DRAM BSS: \SI{20290}{\byte}) e Particionamento PSRAM};
+    {Barramento Estático \texttt{mm\_topic\_bus} (DRAM BSS: \SI{20298}{\byte}) e Particionamento PSRAM};
 
   \begin{scope}[on background layer]
     \node[draw=mrTeal!80!black, line width=0.8pt, rounded corners=3pt, fill=mrBgSoft,

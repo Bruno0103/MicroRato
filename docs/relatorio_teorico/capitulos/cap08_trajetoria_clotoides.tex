@@ -169,9 +169,13 @@ coordenada de velocidade ao redor de cada vértice de \SI{90}{\deg}:
         após pivôs, escala-se a aceleração de partida por
         \texttt{TURN\_EXIT\_ACCEL\_SCALE} ($0{,}80\,a_{\mathrm{acc}} =
         \SI{1200,0}{\milli\metre\per\second\squared}$);
-  \item \textbf{Rampa cossenoidal e pivô \textit{S-curve} com PID suavizado:}
-        nos últimos $\SI{90,0}{\milli\metre}$ antes da parada pré-pivô, a
-        equação~\eqref{eq:ctrl_taper_cosseno} reduz progressivamente a referência
+  \item \textbf{Centralização fina pré-pivô em passo discreto e rampa cossenoidal:}
+        ao comandar uma mudança de rumo em passo discreto (\texttt{trajectory\_build\_explore\_step}),
+        o planejador emite uma micro-aproximação retilínea sempre que o avanço
+        restante até o centro do bloco exceder $\SI{6,0}{\milli\metre}$
+        (\texttt{rem\_to\_cur > 6,0}), garantindo alinhamento exato antes do pivô
+        de $\SI{90}{\deg}$. Nos últimos $\SI{90,0}{\milli\metre}$ antes da parada,
+        a equação~\eqref{eq:ctrl_taper_cosseno} reduz progressivamente a referência
         longitudinal até $v_{\mathrm{turn}}$, enquanto a rotação em si executa o
         perfil angular \textit{S-curve} de \eqref{eq:ctrl_pivot_scurve} sob
         ganhos PID reduzidos em curva ($\alpha_P = \num{0,72}$, $\alpha_I = \num{0,45}$,
@@ -276,11 +280,14 @@ terminal \texttt{SEG\_STOP\_GOAL} em conformidade com a Regra~6.3 do torneio
 X~TUR \cite{xtur_ufu_2026}.
 \end{demonstracao}
 
-Em tempo de execução, a malha de \SI{1000}{\hertz} em \texttt{motion\_ctrl.c}
-avalia os envelopes de aceleração, frenagem e rampa cossenoidal pré-curva
-(\capref{controle_ml}), refinados pelo filtro \textit{S-curve} com \textit{jerk}
-limitado ($J_{\max} = \SI{12000}{\milli\metre\per\second\cubed}$ em
-\texttt{PROFILE\_FAST\_RUN}) e freio ativo em \textit{Slow Decay}
+Em tempo de execução, o compilador \texttt{trajectory\_compile\_path} atende
+tanto a Corrida Rápida (\texttt{PROFILE\_FAST\_RUN}) quanto o retorno contínuo
+pela melhor rota (\texttt{STATE\_RETURNING\_HOME} em \texttt{PROFILE\_EXPLORE},
+após alinhamento ortogonal prévio para \texttt{s\_return\_path.dirs[0]}). A malha
+de \SI{1000}{\hertz} em \texttt{motion\_ctrl.c} avalia os envelopes de aceleração,
+frenagem e rampa cossenoidal pré-curva (\capref{controle_ml}), refinados pelo
+filtro \textit{S-curve} com \textit{jerk} limitado ($J_{\max} = \SI{12000}{\milli\metre\per\second\cubed}$
+em \texttt{PROFILE\_FAST\_RUN}) e freio ativo em \textit{Slow Decay}
 (\texttt{drv\_drv8833\_brake\_all()}) sobre a meta. A \figref{forward_backward_vel}
 ilustra o perfil completo em uma sequência ortogonal típica de retas longas e
 curtas intercaladas por pivôs de \SI{90}{\deg} até a parada absoluta na meta.

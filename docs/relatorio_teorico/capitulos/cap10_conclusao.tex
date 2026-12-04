@@ -56,39 +56,44 @@ formalmente as hipóteses de estabilidade e otimalidade da camada seguinte:
     amortecimento de Levenberg--Marquardt e determina as escalas das rodas
     (ticks e voltas por bloco) em percurso longo de $\SI{2880}{\milli\metre}$
     ($18 \times 16\,\si{\centi\metre}$) com rejeição de derrapagens e tremores.
-    Em operação a \SI{1000}{\hertz}, o EKF de seis estados (RK2 + forma de
-    Joseph) funde o giroscópio 3D protegido por anti-\textit{spike} e
-    \texttt{bias\_freeze}, os encoders (ou observador do modelo motor sem
-    encoders), os sensores IR e a verdade estrutural da pista
-    (\texttt{TOPIC\_CELL\_TRUTH}), garantindo navegação até a chegada inclusive em
-    áreas abertas (\texttt{[OPEN]}) ou sob degradação sensorial.
+    Em operação a \SI{1000}{\hertz}, o núcleo \texttt{kinematics\_fusion.c} e o
+    EKF de seis estados (\texttt{state\_estimator.c}) integram âncora odômica
+    limpa com resets métricos pelos três \texttt{APDS-9960} a cada
+    $\SI{180}{\milli\metre}$, atualização estacionária oportunística ZUPT
+    ($b_{ax}$ e $\biasWz$), discriminador $a_{\mathrm{imu}} - a_{\mathrm{enc}}$
+    para colisão/patinagem, blindagem vertical contra buracos ($a_{b,z}$) com
+    restrição exata $K_5=0$ na forma de Joseph, proteção anti-\textit{spike} com
+    conservação angular em impactos e \texttt{TOPIC\_CELL\_TRUTH}, garantindo
+    navegação robusta inclusive sem paredes (\texttt{[OPEN]}) ou sem sensores.
 
-  \item \textbf{Controle cascata, suavização de curvas e ML anti-tremor (\capref{controle_ml}):}
+  \item \textbf{Controle cascata, \textit{cross-track} aberto e ML anti-tremor (\capref{controle_ml}):}
     O controlador unificado a \SI{1000}{\hertz} utiliza derivada filtrada sobre a
     medição (\SI{40}{\hertz}), \textit{anti-windup} por \textit{back-calculation},
-    rampa cossenoidal pré-curva nos últimos $\SI{90,0}{\milli\metre}$, pivô
-    angular \textit{S-curve} de $\SI{90}{\deg}$ com PID suavizado
-    ($\num{0,72}/\num{0,45}/\num{1,15}$), proteção de \textit{stall} com
-    contingência inercial e malha lateral ajustada a \SI{\pm 5,0}{\milli\metre}
-    com bloqueio rigoroso \texttt{turn\_gating} ($\SI{60}{\milli\second}$ pós-giro).
-    No módulo adaptativo, dois identificadores RLS $3\times 3$ a \SI{100}{\hertz}
-    rastreiam a planta N20 $\num{100}{:}1$ ao longo da descarga Li-Ion 2S e o
-    estágio \texttt{ml\_heading\_vib\_step} combina extrator de tremor de
-    \SI{32}{\hertz}, linha de base LMS, biquad adaptativo de ganho DC exato
-    unitário ($\SI{70}{\hertz} \to \SI{18}{\hertz}$) e congelamento inviolável de
-    viés (\texttt{bias\_freeze}).
+    freio elétrico imediato por colisão física, rampa cossenoidal pré-curva nos
+    últimos $\SI{90,0}{\milli\metre}$, pivô angular \textit{S-curve} de
+    $\SI{90}{\deg}$ com PID suavizado ($\num{0,72}/\num{0,45}/\num{1,15}$),
+    proteção de \textit{stall} e malha lateral ajustada a
+    \SI{\pm 5,0}{\milli\metre} (com lei \textit{cross-track} reforçada
+    $K_{\mathrm{ct,open}} = \num{2,6}$ sem paredes) sob bloqueio
+    \texttt{turn\_gating} ($\SI{60}{\milli\second}$ pós-giro). No módulo adaptativo,
+    dois identificadores RLS $3\times 3$ a \SI{100}{\hertz} rastreiam a planta
+    N20 $\num{100}{:}1$ ao longo da descarga Li-Ion 2S e o estágio
+    \texttt{ml\_heading\_vib\_step} combina extrator de tremor de \SI{32}{\hertz},
+    linha de base LMS, biquad adaptativo de ganho DC unitário e congelamento de
+    viés (\texttt{bias\_freeze}) estendido a impactos.
 
-  \item \textbf{Mapeamento Bayesiano, grafos e trajetórias ortogonais estritas (\capref{mapeamento_bayesiano}, \capref{grafos_planejamento} e \capref{trajetorias}):}
-    A representação em \textit{log-odds} com resolução de quiralidade, confirmação
-    topológica sem IR e detecção de áreas abertas alimenta o \textit{Flood Fill}
-    e a busca A* em \num{1024} estados com penalidades ajustadas a giros
-    estacionários de $\SI{90}{\deg}$ ($\SI{680,0}{\milli\second}$) e
-    $\SI{180}{\deg}$ ($\SI{1400,0}{\milli\second}$). Comprovada a otimalidade
-    ($\tOpt \ge \num{0,98}\,\tKnown$), o planejador compila retas colineares e
-    pivôs puros de $\pm\SI{90}{\deg}$ no próprio eixo com compensação da
-    envoltória assimétrica ($\Delta x_{\mathrm{env}} = +\SI{16,95}{\milli\metre}$) e
-    passada \textit{Forward--Backward} em $O(M)$ até a imobilização terminal
-    (\texttt{SEG\_STOP\_GOAL}).
+  \item \textbf{Mapeamento Bayesiano, relocalização HMM, grafos e retorno exato (\capref{mapeamento_bayesiano}, \capref{grafos_planejamento} e \capref{trajetorias}):}
+    A representação em \textit{log-odds} (bloqueada em colisões e buracos)
+    combina-se ao filtro discreto HMM \texttt{maze\_reloc.c} independente dos
+    encoders para recuperar a pose métrica ($<\SI{5}{\milli\metre}$ via
+    \texttt{APDS-9960}) após colisões ou derrapagens, permanecendo inibida em
+    campos sem paredes. O \textit{Flood Fill} direcionado a nós desconhecidos
+    sobre a rota otimista e a busca A* em \num{1024} estados encerram explorações
+    desnecessárias assim que $\tOpt \ge \num{0,98}\,\tKnown$ ou em área aberta,
+    executando retorno contínuo pela inversa exata da melhor rota
+    (\texttt{solver\_plan\_return\_path}) e Fast Run com pivôs estritos de
+    $\pm\SI{90}{\deg}$, compensação da envoltória ($\Delta x_{\mathrm{env}} =
+    +\SI{16,95}{\milli\metre}$) e passada \textit{Forward--Backward} em $O(M)$.
 
   \item \textbf{Determinismo em tempo real FreeRTOS SMP e I\textsuperscript{2}C (\capref{tempo_real}):}
     O particionamento dual-core isola a malha crítica no Core~1
@@ -96,8 +101,9 @@ formalmente as hipóteses de estabilidade e otimalidade da camada seguinte:
     WCET, escalonável por RTA) da lógica tática no Core~0, comunicando-se via
     \num{9} \textit{mailboxes} (incluindo \texttt{CELL\_TRUTH} por
     \textit{spinlock}) e \num{3} FIFOs no \texttt{mm\_topic\_bus} estático, com
-    \textit{probe} adaptativo da IMU em \texttt{I2C0} e multiplexação SDA por GPIO
-    Matrix em \texttt{I2C1}.
+    hierarquia acíclica \texttt{s\_sup\_mutex} $\to$ \texttt{s\_maze\_mutex}
+    $\to$ \texttt{s\_reloc\_mutex} $\to$ \texttt{s\_state\_mux}, supervisão pós-impacto
+    de \SI{35}{\milli\metre} e multiplexação SDA por GPIO Matrix em \texttt{I2C1}.
 \end{enumerate}
 
 % ==============================================================================
@@ -109,9 +115,9 @@ A compilação completa do sistema no ambiente \texttt{ESP-IDF v6.1.0}
 (\texttt{-std=gnu17 -Wall -Wextra -O2}) para o alvo \texttt{esp32}
 (\texttt{ESP32-WROVER-E}) obteve êxito integral com \textbf{zero erros} e
 \textbf{zero avisos de compilação}. A \tabref{metricas_globais_build} consolida
-as medições estáticas reais reportadas por \texttt{idf.py size} e registradas em
-\texttt{PROJECT\_MAP.md}, enquanto o detalhamento completo componente a
-componente encontra-se catalogado no \apendref{parametros}.
+as medições estáticas reais reportadas por \texttt{idf.py size} sobre o binário
+atual, enquanto o detalhamento completo componente a componente encontra-se
+catalogado no \apendref{parametros}.
 
 \begin{table}[htbp]
   \centering
@@ -123,29 +129,30 @@ componente encontra-se catalogado no \apendref{parametros}.
     \toprule
     \textbf{Métrica / Segmento de Memória} & \textbf{Ocupação} & \textbf{Capacidade} & \textbf{Percentual / Folga} \\
     \midrule
-    Imagem binária total (\texttt{0x68d20}) & \SI{429232}{\byte} & \SI{4194304}{\byte} & \SI{10,23}{\percent} (\texttt{factory}) \\
-    DRAM estática total (\texttt{.bss} + \texttt{.data}) & \SI{85950}{\byte} & \SI{180736}{\byte} & \SI{47,56}{\percent} ($< \SI{55}{\percent}$) \\
-    \quad $\hookrightarrow$ Seção \texttt{.bss} estática & \SI{73128}{\byte} & \SI{180736}{\byte} & \SI{40,46}{\percent} \\
+    Imagem binária (\texttt{idf.py size} / \texttt{0x6c140}) & \SI{442576}{\byte} & \SI{4194304}{\byte} & \SI{10,55}{\percent} (\texttt{MicroRato.bin}: \SI{442688}{\byte}) \\
+    DRAM estática total (\texttt{.bss} + \texttt{.data}) & \SI{87246}{\byte} & \SI{180736}{\byte} & \SI{48,27}{\percent} ($< \SI{55}{\percent}$) \\
+    \quad $\hookrightarrow$ Seção \texttt{.bss} estática & \SI{74424}{\byte} & \SI{180736}{\byte} & \SI{41,18}{\percent} \\
     \quad $\hookrightarrow$ Seção \texttt{.data} inicializada & \SI{12822}{\byte} & \SI{180736}{\byte} & \SI{7,09}{\percent} \\
     IRAM interna (\texttt{.text} + \texttt{.vectors}) & \SI{57815}{\byte} & \SI{131072}{\byte} & \SI{44,11}{\percent} (\SI{73257}{\byte} livres) \\
-    Código em Flash (\texttt{.text} XiP)   & \SI{270879}{\byte} & --- & --- \\
-    Dados constantes em Flash              & \SI{87676}{\byte} & --- & \SI{87404}{\byte} \texttt{.rodata}, \SI{256}{\byte} \texttt{appdesc}, \SI{16}{\byte} \texttt{tdata} \\
-    PSRAM estática (\texttt{.ext\_ram.bss}) & \SI{58928}{\byte} & \SI{8388608}{\byte} & \SI{0,70}{\percent} (\num{3} módulos) \\
+    Código em Flash (\texttt{.text} XiP)   & \SI{283343}{\byte} & --- & --- \\
+    Dados constantes em Flash              & \SI{88556}{\byte} & --- & \SI{88284}{\byte} \texttt{.rodata}, \SI{256}{\byte} \texttt{appdesc}, \SI{16}{\byte} \texttt{tdata} \\
+    PSRAM estática (\texttt{.ext\_ram.bss}) & \SI{60476}{\byte} & \SI{8388608}{\byte} & \SI{0,72}{\percent} (\num{3} módulos) \\
     Memória \texttt{RTC SLOW}               & \SI{64}{\byte} & \SI{8192}{\byte} & \SI{0,78}{\percent} \\
     \bottomrule
   \end{tabularx}
-  \fonte{Métricas reais de compilação obtidas via \texttt{idf.py size} registradas em \texttt{PROJECT\_MAP.md} (2026).}
+  \fonte{Métricas reais de compilação obtidas via \texttt{idf.py size} sobre o binário ESP-IDF v6.1 compilado (2026).}
 \end{table}
 
 Além da verificação estática de compilação, toda a cadeia numérica crítica foi
 submetida à suíte determinística de testes em linguagem C17 no host
-(\texttt{test\_micromouse\_suite.exe}), totalizando \textbf{\num{9} suítes
-aprovadas, \num{3868} asserções individuais e zero falhas}, cujos resultados
-quantitativos encontram-se resumidos na \tabref{validacao_host_c17}.
+(\texttt{test\_micromouse\_suite.exe}, compilada com \texttt{-std=gnu17 -Wall -Wextra -Werror}),
+totalizando \textbf{\num{12} suítes aprovadas, \num{3903} asserções individuais
+e zero falhas}, cujos resultados quantitativos encontram-se resumidos na
+\tabref{validacao_host_c17}.
 
 \begin{table}[htbp]
   \centering
-  \caption{Resultados quantitativos da suíte determinística de validação C17 em host (\num{9}/\num{9} suítes aprovadas).}
+  \caption{Resultados quantitativos da suíte determinística de validação C17 em host (\num{12}/\num{12} suítes aprovadas).}
   \label{tab:validacao_host_c17}
   \footnotesize
   \setlength{\tabcolsep}{4pt}
@@ -154,13 +161,16 @@ quantitativos encontram-se resumidos na \tabref{validacao_host_c17}.
     \textbf{Subsistema Verificado} & \textbf{Cenário / Perturbação Injetada} & \textbf{Métrica Observada} \\
     \midrule
     Autocalibração $\SOthree$ + 3D OLS & \num{12} orientações 3D arbitrárias (sem \textit{prior} CAD) & Gravidade $\le \SI{0,020}{\deg}$; guinada $\le \SI{0,066}{\deg}$; braço $\le \SI{0,40}{\milli\metre}$ \\
-    ML Anti-Tremor + EKF               & Tremor acoplado em malha fechada & Redução de \SI{86,4}{\percent} no ruído PID; deriva EKF \SI{0,017}{\deg} \\
-    Metrologia longa de rodas          & Percurso $\SI{2880}{\milli\metre}$ ($18\times 16$) limpo / estresse & Limpo $< \SI{0,15}{\percent}$; estresse L=\SI{0,347}{\percent}, R=\SI{0,292}{\percent}, voltas=\SI{0,320}{\percent} \\
+    ML Anti-Tremor + EKF               & Tremor acoplado em malha fechada & Redução de \SI{86,4}{\percent} no ruído PID; deriva Ctrl \SI{0,234}{\deg} \\
+    Metrologia longa de rodas          & Percurso $\SI{2880}{\milli\metre}$ ($18\times 16$) limpo / estresse & Estresse L=\SI{0,347}{\percent}, R=\SI{0,292}{\percent}, voltas=\SI{0,320}{\percent} \\
     Regressão IR Huber--Cauchy         & Pontos com \textit{outliers} no \texttt{APDS-9960} & Erro quadrático médio \SI{1,23}{\milli\metre} \\
-    Pivô \textit{S-curve} \SI{90}{\deg} & Modos \texttt{EXPLORE} e \texttt{FAST\_RUN} (com variação de carga) & Erro \SI{0,88}{\deg} / \SI{0,85}{\deg}; \textit{overshoot} \SI{0,00}{\deg} \\
+    Pivô \textit{S-curve} \SI{90}{\deg} & Modos \texttt{EXPLORE} e \texttt{FAST\_RUN} & Erro \SI{0,88}{\deg} / \SI{0,85}{\deg}; \textit{overshoot} \SI{0,00}{\deg} \\
+    Fusão física / ZUPT / CT (Suíte~10) & Buraco $a_{b,z}$, patinagem, \textit{wheelspin} em parede e pista aberta & Colisão $< \SI{30}{\milli\second}$; $\Delta\biasWz < 10^{-4}$; $|e_{\mathrm{ct}}| < \SI{1,0}{\milli\metre}$ \\
+    Relocalização HMM (Suíte~11)       & Erro odômico de 1 bloco ($6\times 6$ e $16\times 16$) + pista aberta & Pose reconstruída $< \SI{5,0}{\milli\metre}$; \num{0} falsos saltos aberto \\
+    Exploração e retorno (Suíte~12)    & Atalho desconhecido ($6\times 6$) e retorno inverso $16\times 16$ aberto & Inversão exata; $\le \num{4}$ segs no retorno $16\times 16$ aberto \\
     \bottomrule
   \end{tabular}
-  \fonte{Medições executadas na suíte determinística \texttt{test/} compilada sob \texttt{-std=gnu17} (2026).}
+  \fonte{Medições executadas na suíte determinística \texttt{test\_micromouse\_suite.c} compilada sob \texttt{-std=gnu17 -Werror} (\num{3903} asserções, 2026).}
 \end{table}
 
 Cumpre demarcar com rigor metodológico a fronteira entre as garantias já
@@ -169,12 +179,13 @@ resultados integralmente validados neste trabalho abrangem: (i) todas as deduç�
 matemáticas e teoremas dos Capítulos~1 a~9; (ii) compilação limpa no
 \texttt{ESP-IDF v6.1.0} (\num{0} erros e \num{0} avisos), invariantes de
 memória DRAM/PSRAM, escalonamento dual-core RTA e ocupação I\textsuperscript{2}C;
-e (iii) a aprovação da suíte C17 em host (\num{9}/\num{9} suítes, \num{3868}
+e (iii) a aprovação da suíte C17 em host (\num{12}/\num{12} suítes, \num{3903}
 asserções cobrindo calibração 3D, anti-tremor, metrologia de \SI{2880}{\milli\metre},
-IR, pivôs de \SI{90}{\deg}, inversão de motores, modo sem paredes e degradação
-sensorial). Por outro lado, o perfilamento por contadores de ciclo
-(\texttt{CCOUNT}) no hardware físico e a cronometragem oficial em arenas
-$6\times 6$ e $16\times 16$ permanecem como etapa de ensaio em pista.
+IR, pivôs de \SI{90}{\deg}, inversão de motores, colisão/patinagem/buracos/ZUPT,
+relocalização HMM independente dos encoders, modo sem paredes e retorno exato).
+Por outro lado, o perfilamento por contadores de ciclo (\texttt{CCOUNT}) no
+hardware físico e a cronometragem oficial em arenas $6\times 6$ e $16\times 16$
+permanecem como etapa de ensaio em pista.
 
 % ==============================================================================
 \section{Perspectivas Futuras de Evolução Científica e de Engenharia}

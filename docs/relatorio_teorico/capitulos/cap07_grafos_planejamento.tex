@@ -290,9 +290,9 @@ transição em \texttt{maze\_solver.c}:
     \begin{equation}
       \label{eq:cap07_custo_curva90}
       \begin{aligned}
-        v_{\mathrm{pós}} &= \max\!\Bigl(\SI{120,0}{\milli\metre\per\second},\;
+        v_{\text{pós}} &= \max\!\Bigl(\SI{120,0}{\milli\metre\per\second},\;
           \min\!\bigl(v_{\mathrm{cap}},\, \num{0,55}\,v_{\max}^{\mathrm{fast}}\bigr)\Bigr), \\
-        c_{90} &= \num{680,0} + \frac{1000\,L_{\mathrm{passo}}}{v_{\mathrm{pós}}}\;\si{\milli\second}.
+        c_{90} &= \num{680,0} + \frac{1000\,L_{\mathrm{passo}}}{v_{\text{pós}}}\;\si{\milli\second}.
       \end{aligned}
     \end{equation}
 
@@ -397,7 +397,7 @@ ramos possíveis de \texttt{prv\_edge\_cost\_ms}:
       = \frac{4375}{11} \approx \SI{397,7273}{\milli\second} > \SI{377,84}{\milli\second}.
     \]
   \item \textit{Ramo de pivô estrito de \SI{90}{\deg} ($\Delta d \in \{1, 3\}$):}
-    como $v_{\mathrm{pós}} \le \num{0,55}\cdot\num{440,0} = \SI{242,0}{\milli\metre\per\second}$,
+    como $v_{\text{pós}} \le \num{0,55}\cdot\num{440,0} = \SI{242,0}{\milli\metre\per\second}$,
     obtém-se:
     \[
       c_{90} \ge \num{680,0} + \frac{1000 \cdot \num{175,0}}{\num{242,0}}
@@ -578,96 +578,113 @@ encurtamento máximo naquela aresta isolada é de apenas $\SI{2,78}{\percent}$
 visitada do trajeto otimista.
 \end{demonstracao}
 
-Enquanto a condição \eqref{eq:cap07_criterio_98} não for atingida, a função
-auxiliar \texttt{prv\_find\_first\_unknown\_on\_path} percorre a rota otimista
-recém-computada \texttt{s\_opt\_path\_buf} e seleciona como alvo exploratório
-$(t_x, t_y)$: em prioridade~1, a célula destino da primeira transição cuja aresta
-não esteja confirmada em \texttt{known\_mask}; e em prioridade~2, a primeira
-célula ainda não visitada ao longo da rota otimista. O planejador
-\texttt{task\_nav\_planner} redireciona imediatamente o \textit{Flood Fill}
-para $(t_x, t_y)$ via \texttt{solver\_flood\_fill\_to\_target}, para conduzir o
-robô à inspeção do atalho potencial até confirmá-lo (e incorporá-lo a
-$G_{\mathrm{known}}$) ou bloqueá-lo (o que eleva $\tOpt$). Adicionalmente, se
-\texttt{GOAL\_MODE\_CENTER} não confirmar chegada até \SI{85}{\percent} do
-orçamento de exploração ou ficar inalcançável, o supervisor aciona a
-contingência de busca por uma sala aberta $2\times 2$ (\corref{cap06_sala_2x2}).
+Enquanto a condição de parada não for atingida, \texttt{solver\_check\_optimality}
+verifica adicionalmente por \texttt{prv\_path\_is\_fully\_known(map, \&s\_opt\_path\_buf)}
+se \SI{100}{\percent} das arestas ao longo da própria rota otimista já estão
+confirmadas como livres — encerrando imediatamente a exploração caso nenhuma
+célula desconhecida possa melhorar a rota ótima (comportamento imediato em pistas
+sem paredes). Caso ainda existam potenciais atalhos não explorados,
+\texttt{solver\_find\_nearest\_unknown\_on\_opt\_path} combina o campo de
+\textit{Flood Fill} centrado no robô ao caminho otimista global para apontar a
+célula desconhecida acessível de menor distância ao robô sobre a rota otimista
+(em lugar de explorar desvios distantes sem retorno competitivo), conduzindo
+\texttt{task\_nav\_planner} via \texttt{solver\_flood\_fill\_to\_target} apenas
+ao nó estritamente necessário. Adicionalmente, em \texttt{supervisor.c}, quando
+não há paredes na pista (\texttt{!SENSOR\_HEALTH\_WALLS}) e a meta já foi
+confirmada, marca-se imediatamente \texttt{fast\_run\_ready = true} sem rodar
+explorações adicionais. Caso \texttt{GOAL\_MODE\_CENTER} não confirme chegada
+até \SI{85}{\percent} do orçamento de exploração ou ficar inalcançável, o
+supervisor aciona a contingência de busca por uma sala aberta $2\times 2$
+(\corref{cap06_sala_2x2}).
 
 % ------------------------------------------------------------------------------
-\subsection{Heurística de Retorno Oportunista \texorpdfstring{$d_{\mathrm{start}} + d_{\mathrm{goal}}$}{d\_start + d\_goal}}
+\subsection{Retorno Exato pela Melhor Rota e Restrição Monotônica em \texttt{STATE\_RETURNING\_HOME}}
 \label{subsec:cap07_retorno_oportunista}
 % ------------------------------------------------------------------------------
 
-Concluída a verificação da meta ou esgotado o orçamento de exploração, o
-sistema transita para \texttt{STATE\_RETURNING\_HOME}, com a tarefa de retornar
-à célula de largada $(x_{\mathrm{start}}, y_{\mathrm{start}})$ para alinhar-se
-ao Norte, gravar o mapa com \texttt{CRC-32} em NVS e habilitar o modo
-\texttt{STATE\_READY\_FAST\_RUN}. Em lugar de regressar de forma estritamente
-passiva, a rotina \texttt{solver\_return\_explore\_step} executa dois campos de
-\textit{Flood Fill} simultâneos sobre $G_t$: $d_{\mathrm{start}}(v)$ (distância
-geodésica até a largada em \texttt{s\_ff\_dist}) e $d_{\mathrm{goal}}(v)$
-(distância geodésica até $\mathcal{G}$ em \texttt{s\_ff\_dist\_aux}), para
-definir o comprimento otimista global $L_{\mathrm{opt}} =
-d_{\mathrm{goal}}(x_{\mathrm{start}}, y_{\mathrm{start}})$.
+Confirmada a rota ótima até a meta (ou esgotado o orçamento exploratório), o
+sistema transita para \texttt{STATE\_RETURNING\_HOME} com o objetivo de regressar
+à célula de largada $(x_{\mathrm{start}}, y_{\mathrm{start}})$, alinhar-se ao
+Norte, gravar o mapa com \texttt{CRC-32} em NVS e habilitar
+\texttt{STATE\_READY\_FAST\_RUN}. Para evitar que o robô regresse por um caminho
+mais longo ou realize explorações redundantes quando já conhece a melhor rota,
+introduz-se a rotina \texttt{solver\_plan\_return\_path()}:
+\begin{enumerate}
+  \item Caso exista uma melhor rota de ida válida \texttt{best\_fwd\_path}
+    (\texttt{s\_fast\_best\_path}) contendo a célula corrente $(x, y)$, a função
+    \textbf{inverte exatamente célula a célula} o segmento compreendido entre
+    $(x, y)$ e $(x_{\mathrm{start}}, y_{\mathrm{start}})$, validando a
+    traversabilidade de cada aresta no mapa via \texttt{prv\_can\_traverse};
+  \item Caso o robô encontre-se fora de \texttt{best\_fwd\_path} (por exemplo,
+    após verificar um atalho alternativo), computa-se o caminho mínimo direto de
+    retorno pelo algoritmo A*/Dijkstra até $(x_{\mathrm{start}}, y_{\mathrm{start}})$.
+\end{enumerate}
+Quando \texttt{map->fast\_run\_ready} está ativo, o planejador do supervisor
+alinha primeiro o robô por pivôs estritos de \SI{90}{\deg} à direção inicial
+\texttt{s\_return\_path.dirs[0]} e compila o retorno contínuo via
+\texttt{trajectory\_compile\_path} reutilizando o buffer de segmentos em PSRAM,
+regressando suavemente sobre o traçado exato da melhor rota (no máximo
+\num{4} segmentos ortogonais em campo aberto $16\times 16$).
 
-Na célula corrente $u$, o algoritmo avalia todos os vizinhos acessíveis $v$ que
-atendam simultaneamente a quatro requisitos:
+Mesmo quando o retorno ainda opera passo a passo via
+\texttt{solver\_return\_explore\_step} antes da convergência global completa,
+definem-se sobre $G_t$ os campos $d_{\mathrm{start}}(v)$ e $d_{\mathrm{goal}}(v)$
+com comprimento otimista $L_{\mathrm{opt}} = d_{\mathrm{goal}}(x_{\mathrm{start}},
+y_{\mathrm{start}})$. Se \texttt{map->fast\_run\_ready == true}, todo desvio
+exploratório é estritamente proibido; antes disso, avalia-se primeiro se existe
+diferença potencial em relação à rota conhecida e restringem-se eventuais
+células candidatas $v$ à condição monotônica não expansiva:
 \begin{equation}
   \label{eq:cap07_criterio_retorno}
   \begin{gathered}
     \mathtt{visited\_count}(v) = 0,
     \qquad
     v \notin \mathtt{DEAD\_END}, \\
-    d_{\mathrm{start}}(v) + d_{\mathrm{goal}}(v) \le L_{\mathrm{opt}} + 2,
+    d_{\mathrm{start}}(v) + d_{\mathrm{goal}}(v) \le L_{\mathrm{opt}} + 1,
     \qquad
-    d_{\mathrm{start}}(v) \le d_{\mathrm{start}}(u) + 1.
+    d_{\mathrm{start}}(v) \le d_{\mathrm{start}}(u).
   \end{gathered}
 \end{equation}
-O termo $d_{\mathrm{start}}(v) + d_{\mathrm{goal}}(v) \le L_{\mathrm{opt}} + 2$
-filtra apenas células inéditas situadas em corredores competitivos entre a
-largada e a meta (com folga máxima de dois passos sobre a menor rota topológica),
-enquanto $d_{\mathrm{start}}(v) \le d_{\mathrm{start}}(u) + 1$ restringe o
-desvio para impedir afastamento excessivo do retorno. Caso não exista vizinho
-elegível por \eqref{eq:cap07_criterio_retorno} — ou caso o orçamento temporal de
-exploração tenha expirado —, o passo recai no gradiente estritamente decrescente
-de $d_{\mathrm{start}}$ via \texttt{prv\_pick\_flood\_neighbor}.
+A desigualdade estrita $d_{\mathrm{start}}(v) \le d_{\mathrm{start}}(u)$
+impede qualquer afastamento da largada em busca de células laterais; caso nenhum
+vizinho satisfaça \eqref{eq:cap07_criterio_retorno} (ou caso não haja economia
+potencial de atalho), a política segue diretamente o gradiente decrescente de
+$d_{\mathrm{start}}$.
 
-\begin{proposicao}{Convergência Finita e Ausência de Ciclos no Retorno Oportunista}{cap07_retorno_convergencia}
+\begin{proposicao}{Convergência Finita e Ausência de Ciclos no Retorno Monotônico}{cap07_retorno_convergencia}
 Sob existência de caminho que conecta a posição atual à célula de largada em
-$G_t$, a política sequencial de \texttt{solver\_return\_explore\_step} alcança
-$(x_{\mathrm{start}}, y_{\mathrm{start}})$ em um número finito de transições,
-sem ocorrência de ciclos infinitos.
+$G_t$, tanto \texttt{solver\_plan\_return\_path} quanto a política passo a passo
+de \texttt{solver\_return\_explore\_step} alcançam $(x_{\mathrm{start}},
+y_{\mathrm{start}})$ em um número finito de transições, sem ciclos infinitos e
+com distância à largada monotonicamente não crescente.
 \end{proposicao}
 
 \begin{demonstracao}
-Considere a tripla ordenada $\Phi(t) = \bigl(\absval{E_{\mathrm{desc}}(t)},\;
-\absval{U_{\mathrm{ined}}(t)},\; d_{\mathrm{start}}(u_t)\bigr) \in \N^3$, em
-que $E_{\mathrm{desc}}(t)$ é o conjunto de arestas ainda desconhecidas no grafo,
-$U_{\mathrm{ined}}(t) = \{v \in V \mid \mathtt{visited\_count}(v) = 0\}$ é o
-conjunto de células jamais visitadas e $u_t$ é a célula atual do robô.
-Observe cada transição $u_t \to u_{t+1}$:
+No retorno compilado por \texttt{solver\_plan\_return\_path}, o caminho possui
+comprimento finito $M \le N^2$ e é estritamente livre de vértices repetidos por
+inversão de caminho simples ótimo. No regime passo a passo de
+\texttt{solver\_return\_explore\_step}, considere a tripla ordenada $\Phi(t) =
+\bigl(\absval{E_{\mathrm{desc}}(t)},\; \absval{U_{\mathrm{ined}}(t)},\;
+d_{\mathrm{start}}(u_t)\bigr) \in \N^3$, em que $E_{\mathrm{desc}}(t)$ é o
+conjunto de arestas desconhecidas, $U_{\mathrm{ined}}(t) = \{v \in V \mid
+\mathtt{visited\_count}(v) = 0\}$ e $u_t$ é a célula corrente. Em toda transição
+$u_t \to u_{t+1}$:
 \begin{enumerate}
   \item Se uma nova parede for confirmada durante o movimento, uma aresta é
-    removida definitivamente de $E_{\mathrm{desc}}$, o que reduz estritamente
-    $\absval{E_{\mathrm{desc}}}$. Como há no máximo $2N(N-1) \le 480$ arestas
-    internas, esse evento ocorre um número finito de vezes.
-  \item Se o passo selecionar um desvio oportunista por
-    \eqref{eq:cap07_criterio_retorno}, tem-se $\mathtt{visited\_count}(u_{t+1})
-    = 0$ antes da chegada; ao alcançar $u_{t+1}$, \texttt{task\_mapper}
-    incrementa o contador de visitas, com remoção estrita de $u_{t+1}$ de
-    $U_{\mathrm{ined}}$ e redução de $\absval{U_{\mathrm{ined}}}$ em uma unidade.
-    Logo, desvios oportunistas não podem repetir-se sobre a mesma célula e
-    ocorrem no máximo $\absval{V} \le 256$ vezes.
-  \item Na ausência de novas paredes e sem desvios elegíveis, a decisão recai
-    em \texttt{prv\_pick\_flood\_neighbor} sobre $d_{\mathrm{start}}$, que
-    escolhe um vizinho com $d_{\mathrm{start}}(u_{t+1}) = d_{\mathrm{start}}(u_t) - 1$,
-    o que reduz estritamente a terceira coordenada de $\Phi(t)$ até
-    $d_{\mathrm{start}}(u_t) = 0$.
+    removida definitivamente de $E_{\mathrm{desc}}$, reduzindo estritamente
+    $\absval{E_{\mathrm{desc}}}$ (ocorre no máximo $2N(N-1) \le 480$ vezes);
+  \item Se \eqref{eq:cap07_criterio_retorno} selecionar uma célula inédita
+    com $d_{\mathrm{start}}(u_{t+1}) \le d_{\mathrm{start}}(u_t)$, ao visitá-la
+    o mapeador remove $u_{t+1}$ de $U_{\mathrm{ined}}$, reduzindo estritamente
+    $\absval{U_{\mathrm{ined}}}$ (no máximo $\absval{V} \le 256$ vezes);
+  \item Caso contrário, \texttt{prv\_pick\_flood\_neighbor} escolhe um vizinho
+    com $d_{\mathrm{start}}(u_{t+1}) = d_{\mathrm{start}}(u_t) - 1$, reduzindo
+    estritamente a terceira coordenada até $d_{\mathrm{start}}(u_t) = 0$.
 \end{enumerate}
-Como em toda transição sem estabilização em $(x_{\mathrm{start}}, y_{\mathrm{start}})$
-a função potencial $\Phi(t)$ decresce estritamente na ordem lexicográfica sobre o
-conjunto bem-ordenado $\N^3$ (e permanece limitada inferiormente por $(0, 0, 0)$),
-não pode existir sequência infinita nem ciclo fechado de estados. O robô atinge
-a largada em tempo finito.
+Como $\Phi(t)$ decresce estritamente em ordem lexicográfica sobre o conjunto
+bem-ordenado $\N^3$ limitado inferiormente por $(0, 0, 0)$, não existe ciclo
+fechado e o robô atinge $(x_{\mathrm{start}}, y_{\mathrm{start}})$ em tempo
+finito.
 \end{demonstracao}
 
 Finalmente, a rota conhecida ótima consolidada após o retorno é exportada na

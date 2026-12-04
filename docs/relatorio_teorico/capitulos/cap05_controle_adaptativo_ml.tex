@@ -3,10 +3,11 @@
 % ==============================================================================
 % Projeto   : Robô Micromouse MicroRato (X TUR — UFU 2026)
 % Escopo    : Arquitetura unificada a 1000 Hz (motion_ctrl.c), geração S-curve,
-%             rampa cossenoidal pré-curva e giro estrito de 90 graus no eixo,
-%             travas frontais IR, malha externa tolerante a +-5 mm e Stanley,
-%             PID discreto com biquad adaptativo (H(0)=1), anti-windup e RLS 3x3
-%             para N20 100:1 / 150 RPM, Fuzzy-PID e mitigação ML anti-tremor.
+%             rampa cossenoidal pré-curva, giro estrito de 90 graus no eixo,
+%             freio imediato por colisão física, travas frontais IR, malha externa
+%             tolerante a +-5 mm e cross-track reforçado sem paredes, PID com
+%             biquad adaptativo (H(0)=1), anti-windup, RLS 3x3 (100:1 / 150 RPM),
+%             Fuzzy-PID e filtro anti-tremor com conservação integral de guinada.
 % Fontes C17: components/mm_motion_ctrl/src/motion_ctrl.c (.h)
 %             components/mm_ml_adaptive/src/ml_adaptive.c (.h)
 %             components/mm_config/include/robot_params.h, motion_types.h
@@ -114,12 +115,16 @@ posição relativa do eixo das rodas $\vet{r}_k = [x_k - x_{\mathrm{start}},\,
 y_k - y_{\mathrm{start}}]\transp$ proveniente do EKF (\capref{ekf_espacial}),
 o avanço longitudinal $\arcLen_k$ e o erro transversal (\textit{cross-track})
 $e_{\mathrm{ct},k}$ decorrem das projeções ortogonais:
-\begin{equation}
+\begin{align}
   \label{eq:ctrl_proj_espacial}
-  \arcLen_k = \sat{u_x r_{x,k} + u_y r_{y,k}}{0}{L}, \qquad
-  e_{\mathrm{ct},k} = -u_y r_{x,k} + u_x r_{y,k}.
-\end{equation}
-Pela orientação do vetor normal $[-u_y,\, u_x]\transp$ obtido por rotação de
+  \arcLen_k &= \sat{u_x r_{x,k} + u_y r_{y,k}}{0}{L}, \qquad
+  e_{\mathrm{ct},k} = -u_y r_{x,k} + u_x r_{y,k}, \nonumber \\
+  d_{\mathrm{rem},k} &= \max\bigl(0,\, u_x (x_{\mathrm{end}} - x_k) + u_y (y_{\mathrm{end}} - y_k)\bigr),
+\end{align}
+na qual $d_{\mathrm{rem},k}$ é avaliado diretamente em relação ao ponto final
+programado $\vet{p}_{\mathrm{end}}$ ao longo do eixo cardeal fixo do segmento,
+evitando erros de truncamento quando o robô inicia o trecho ligeiramente
+deslocado. Pela orientação do vetor normal $[-u_y,\, u_x]\transp$ obtido por rotação de
 $+\SI{90}{\deg}$ a partir de $\vet{u}_\ell$, desvios à esquerda da reta nominal
 produzem $e_{\mathrm{ct},k} > 0$ e desvios à direita produzem $e_{\mathrm{ct},k} < 0$.
 
@@ -274,9 +279,15 @@ $d_{\mathrm{rem}} \le \SI{0,5}{\milli\metre}$, aciona-se o estado
 física comprovada.
 \end{demonstracao}
 
-Adicionalmente, o sistema incorpora supervisão contínua contra travamento
-mecânico (\textit{stall}) compatível com operação sem encoders: quando o encoder
-correspondente está saudável (\texttt{has\_enc\_*}), detecta-se travamento se
+Adicionalmente, o controlador integra duas camadas imediatas de segurança física
+sobre o hardware: (i) \textbf{freio instantâneo de colisão}, no qual a flag
+\texttt{pose.collision\_detected} proveniente de \texttt{kinematics\_fusion.c}
+dispara imediatamente \texttt{collision\_latched} (\texttt{motion\_ctrl\_is\_collision\_detected()}),
+interrompendo o segmento ativo e aplicando freio elétrico em \textit{Slow Decay}
+até o supervisor concluir a recuperação ou relocalização e enviar
+\texttt{motion\_ctrl\_clear\_stall()}; e (ii) \textbf{supervisão contínua contra
+travamento mecânico (\textit{stall})} compatível com operação sem encoders:
+quando o encoder correspondente está saudável (\texttt{has\_enc\_*}), detecta-se travamento se
 $\absval{u_{\mathrm{sat}}} \ge \num{0,30}$ (\texttt{STALL\_PWM\_MIN}) com
 $\absval{v_{\mathrm{roda}}} \le \SI{10,0}{\milli\metre\per\second}$
 (\texttt{STALL\_VEL\_MAX\_MM\_S}) por $\SI{250}{\milli\second}$ consecutivos; na
@@ -406,11 +417,14 @@ lateral de Stanley \cite{hoffmann_2007}:
 \begin{equation}
   \label{eq:ctrl_stanley}
   \theta_{\mathrm{ct}}
-  = \sat{\atanDois{-\,\num{1,0}\,e_{\mathrm{ct}}}{\max\!\left(\absval{v_{\mathrm{ref}}},\, \num{150,0}\right)}}{-\num{0,22}}{+\num{0,22}},
+  = \sat{\atanDois{-\,K_{\mathrm{ct,open}}\,e_{\mathrm{ct}}}{\max\!\left(\absval{v_{\mathrm{ref}}},\, v_{\mathrm{soft}}\right)}}{-\theta_{\mathrm{ct},\max}}{+\theta_{\mathrm{ct},\max}},
 \end{equation}
-em que o ângulo corretivo é limitado a $\pm\SI{0,22}{\radian}$ ($\approx \pm\SI{12,6}{\deg}$)
-e o termo $v_{\mathrm{soft}} = \SI{150,0}{\milli\metre\per\second}$ no denominador
-previne singularidades a baixa velocidade. Observe-se a consistência de sinais
+com ganho $K_{\mathrm{ct,open}} = \text{CT\_GAIN\_K\_OPEN} = \num{2,6}$, velocidade
+de suavização $v_{\mathrm{soft}} = \text{CT\_SOFT\_VEL\_MM\_S} = \SI{120,0}{\milli\metre\per\second}$
+e teto angular $\theta_{\mathrm{ct},\max} = \text{CT\_MAX\_ANGLE\_RAD} = \SI{0,28}{\radian}$
+($\approx \pm\SI{16,0}{\deg}$), prevenindo singularidades a baixa velocidade e
+assegurando convergência transversal rápida ($< \SI{1,0}{\milli\metre}$ em
+$\SI{1,5}{\second}$) mesmo após choques mecânicos em campo sem paredes. Observe-se a consistência de sinais
 com \eqref{eq:ctrl_proj_espacial}: um erro transversal à esquerda ($e_{\mathrm{ct}} > 0$)
 produz $\theta_{\mathrm{ct}} < 0$, inclinando a orientação desejada de volta para
 a linha reta programada mesmo na ausência completa de paredes laterais.
@@ -1207,20 +1221,29 @@ bifurcado executado sincronamente na frequência de amostragem da IMU:
         preservando ganho estático unitário sem saltos de estado interno, além de
         escalar os ganhos externos de rumo conforme $\eta_{P,\mathrm{vib}}$ e
         $\eta_{D,\mathrm{vib}}$.
-  \item \textbf{Canal de integração EKF com \textit{Winsorization} anti-\textit{spike} sem perda de referência:}
+  \item \textbf{Canal de integração EKF com conservação integral de guinada em impactos (\textit{Winsorization} seletiva):}
         o canal enviado à predição de $\theta$ do EKF \emph{não} sofre filtragem
-        passa-baixas com atraso cumulativo; aplica-se apenas um detector não linear
-        por mediana de \num{3} amostras e limiar adaptativo
-        $\tau_{\mathrm{spk}} = \max(\num{0,90},\, 6\,\hat{\sigma}_{\omega,z})$
-        fora de giros rápidos ($\neg\mathrm{is\_turning} \land \absval{\omega_{z,\mathrm{lpf2}}} < \num{1,5}$),
-        recortando apenas picos espúrios isolados sem atenuar nenhum grau de curva
-        real. Simultaneamente, as variâncias de medição no EKF multiplicam-se por
+        passa-baixas com atraso cumulativo. Em cada ciclo fora de giros
+        programados ($\neg\mathrm{is\_turning} \land \absval{\omega_{z,\mathrm{lpf2}}} < \num{1,5}$),
+        compara-se a amostra bruta com a referência dinâmica lenta
+        $\omega_{z,\mathrm{lpf2}}$ frente ao limiar
+        $\tau_{\mathrm{spk}} = \max(\num{0,90},\, 6\,\hat{\sigma}_{\omega,z})$:
+        se ocorrer um pico isolado de $1$ amostra (\texttt{spike\_consec == 1}),
+        o módulo retém o valor suprimido em \texttt{spike\_suppressed\_rad\_s} e
+        envia a mediana de $3$ amostras ao EKF; entretanto, se a perturbação
+        persistir na amostra seguinte (\texttt{spike\_consec > 1}, indicando impacto
+        real contra parede ou buraco no piso e não \textit{glitch} elétrico
+        espúrio), a integral suprimida é imediatamente restaurada à saída
+        \texttt{omega\_ekf\_rad\_s}, assegurando conservação exata do ângulo
+        integrado do giroscópio 3D durante impactos contínuos. Simultaneamente,
+        as variâncias de medição no EKF multiplicam-se por
         $1 + 18\,L_{\mathrm{vib}}^2$ (giroscópio) e $1 + 28\,L_{\mathrm{vib}}$
         (acelerômetro).
   \item \textbf{Trava inviolável de preservação do bias (\texttt{bias\_freeze}):}
         a adaptação online do deslocamento residual $\hat{b}_{\omega,z}$ no EKF
         é imediatamente congelada (\texttt{bias\_freeze = true}) sempre que
-        $\mathrm{is\_turning} \lor (L_{\mathrm{vib}} > \num{0,22}) \lor (\absval{\omega_z} > \num{0,25}) \lor (\absval{e_\omega} > \num{0,18})$,
-        garantindo matematicamente que nem vibrações severas nem manobras rápidas
-        possam corromper a referência zero calibrada em $\SOthree$.
+        $\mathrm{is\_turning} \lor (L_{\mathrm{vib}} > \num{0,22}) \lor (\absval{\omega_z} > \num{0,25}) \lor (\absval{e_\omega} > \num{0,18}) \lor (\mathtt{spike\_consec} > 0)$,
+        impondo ainda $K_5 = 0$ na forma de Joseph (\capref{ekf_espacial}), de
+        modo que nem vibrações severas, nem \textit{glitches}, nem impactos
+        corrompam a referência zero calibrada em $\SOthree$.
 \end{enumerate}
