@@ -5,10 +5,11 @@
 % Instituição: Universidade Federal de Uberlândia (UFU)
 % Escopo    : Cinemática diferencial não holonômica, compensação trigonométrica
 %             exata dos 3 sensores APDS-9960 sob desalinhamento psi, Filtro de
-%             Kalman Estendido de 6 estados a 1000 Hz (state_estimator.c) com
-%             integração RK2, Jacobiana F completa, matriz Q(dt), atualização
-%             escalar na forma de Joseph (referenciando Apêndice A), detecção de
-%             slip (95 mm/s -> 25x R_enc), preservação de referência (bias_freeze),
+%             Kalman Estendido de 6 estados a 1000 Hz (state_estimator.c e
+%             kinematics_fusion.c) com integração RK2, âncora odômica limpa, ZUPT
+%             oportunístico (b_ax e b_wz), discriminador físico colisão vs.
+%             patinagem (a_imu - a_enc), proteção vertical de buracos (a_b,z),
+%             forma estabilizada de Joseph com ganho restrito K_5 = 0,
 %             turn_gating (60 ms), fusão CELL_TRUTH (±5 mm) e degradação graciosa.
 % ==============================================================================
 
@@ -26,18 +27,21 @@ apresenta deriva térmica de \textit{bias} e contaminação por tremores em alta
 frequência, e os sensores infravermelhos fornecem medições descontínuas
 condicionadas à presença de paredes e à estabilidade do chassi fora de curvas.
 
-O componente \texttt{mm\_kinematics} (\texttt{state\_estimator.c}) resolve esse
-acoplamento na tarefa determinística \texttt{task\_state\_estimator} (Core~1,
-prioridade~\num{9}, período de \SI{1}{\milli\second}) integrando quatro mecanismos
-cooperativos: um Filtro de Kalman Estendido (EKF) de seis estados a
-\SI{1000}{\hertz} com integração RK2 e forma estabilizada de Joseph
-\cite{kalman_1960,barshalom_2001,thrun_2005}; o bloco de proteção anti-tremor
-com congelamento de referência (\texttt{ml\_heading\_vib\_step}); o processador
-geométrico no domínio espacial com passo $\dsStep = \SI{2,0}{\milli\metre}$; e a
-fusão multi-modal com a verdade estrutural da pista (\texttt{TOPIC\_CELL\_TRUTH}),
-suportada por monitoramento contínuo \texttt{SENSOR\_HEALTH\_*} que garante
-degradação graciosa completa até a chegada mesmo na ausência de paredes ou de
-subsistemas sensoriais.
+O componente \texttt{mm\_kinematics} (\texttt{state\_estimator.c} apoiado pelo núcleo
+puro C17 \texttt{kinematics\_fusion.c}) resolve esse acoplamento na tarefa
+determinística \texttt{task\_state\_est} (Core~1, prioridade~\num{9}, período
+de \SI{1}{\milli\second}) integrando cinco mecanismos cooperativos: um Filtro de
+Kalman Estendido (EKF) de seis estados a \SI{1000}{\hertz} com integração RK2 e
+forma estabilizada de Joseph com ganho restrito $K_5 = 0$
+\cite{kalman_1960,barshalom_2001,thrun_2005}; a fusão híbrida física com âncora
+odômica limpa, ZUPT oportunístico, discriminador $a_{\mathrm{imu}} - a_{\mathrm{enc}}$
+contra colisões/patinagem e detector vertical de buracos ($a_{b,z}$); o bloco de
+proteção anti-tremor com conservação de integral angular (\texttt{ml\_heading\_vib\_step});
+o processador geométrico no domínio espacial com passo $\dsStep = \SI{2,0}{\milli\metre}$;
+e a fusão multi-modal com a verdade estrutural da pista
+(\texttt{TOPIC\_CELL\_TRUTH}), suportada por monitoramento contínuo
+\texttt{SENSOR\_HEALTH\_*} que garante degradação graciosa completa até a
+chegada mesmo na ausência de paredes ou de subsistemas sensoriais.
 
 % ==============================================================================
 \section{Cinemática Diferencial Não Holonômica e Compensação Geométrica IR}
@@ -208,8 +212,11 @@ em que $(x_k, y_k)$ estão em \si{\milli\metre}, $\theta_k \in (-\pi, \pi]$ em
 \si{\radian\per\second} e $\biasWz$ representa o \textit{bias} residual variante
 no tempo do giroscópio em torno de $Z_b$ (\si{\radian\per\second}), que se soma
 à calibração estática $\vetBiasGyro$ da Fase~1 para absorver deriva térmica em
-prova. Na reinicialização sobre a célula de partida, fixa-se a covariância
-inicial diagonal $\covEKF_0 = \diag{25{,}0;\ 25{,}0;\ 0{,}02;\ 100{,}0;\ 0{,}25;\ 0{,}002}$.
+prova. Na inicialização em \texttt{kin\_fusion\_init}, fixa-se a covariância
+inicial diagonal $\covEKF_0 = \diag{20{,}0;\ 20{,}0;\ 0{,}015;\ 80{,}0;\ 0{,}20;\ 0{,}0008}$,
+enquanto \texttt{kin\_fusion\_correct\_pose} permite atualizar $(x, y)$ após
+relocalização topológica preservando intactos $\biasWz$, $b_{ax}$ e $\theta$
+(\texttt{update\_theta = false}).
 
 \subsection{Predição Runge--Kutta do Ponto Médio (RK2), Jacobiana \texorpdfstring{$\jacobF_k$}{F\_k} e Matriz \texorpdfstring{$\procQ$}{Q}}
 \label{subsec:cap4_ekf_rk2}
@@ -339,35 +346,39 @@ sistematizada no \algref{ekf-joseph-escalar} do \apendref{deducoes}. A
     \toprule
     \textbf{Canal Sensorial} & \textbf{Taxa} & \textbf{Vetor $\vet{h}\transp$} & \textbf{Variância $R$} & \textbf{Inovação $\innov$ e Critério de Admissão} \\
     \midrule
-    Giroscópio $Z$ & \SI{400}{\hertz} & $[0,0,0,0,1,1]$ ou $[0,0,0,0,1,0]$ & $r_{\mathrm{vib}}(\num{0,010})^2$\,\si{\radian\squared\per\second\squared} & $\omega_{b,z}-(\hat{\omega}+\hat{b}_{\omega_z})$; se \texttt{bias\_freeze}, congela $\hat{b}_{\omega_z}$ \\
-    Encoders ($v$) & \SI{1000}{\hertz} & $[0,0,0,1,0,0]$ & $m_{\mathrm{slip}}(\num{16,0})^2$\,\si{\milli\metre\squared\per\second\squared} & $v_{\mathrm{enc}}-\hat{v}$; $m_{\mathrm{slip}}=25$ se $\absval{\innov}>\SI{95}{\milli\metre\per\second}$ \\
-    Encoders ($\omega$) & \SI{1000}{\hertz} & $[0,0,0,0,1,0]$ & $m_{\mathrm{slip}}(\num{0,09})^2$ ou $(\num{0,03})^2$ & $\omega_{\mathrm{enc}}-\hat{\omega}$; fallback modelo motor se sem encoders \\
-    Paredes laterais & \SI{1000}{\hertz} & $\vet{e}_1\transp$ ou $\vet{e}_2\transp$ & $\num{20,25}$ ou $\SI{100,0}{\milli\metre\squared}$ & $z_{\mathrm{coord}}-\hat{x}_i$; requer $\neg\texttt{turn\_gating}$ e $\absval{\innov}<\SI{17}{\milli\metre}$ \\
-    Inclinação espacial & \SI{2}{\milli\metre} & $[0,0,1,0,0,0]$ & $(\num{0,040})^2(1+4v_{\mathrm{vib}})$ & $\wrappifn{\theta_{\mathrm{corr}}+\psi_{\mathrm{meas}}-\hat{\theta}}$; plano e $\neg\texttt{turn\_gating}$ \\
-    Borda / Poste / Meta & \SI{2}{\milli\metre} & $\vet{e}_1\transp$ ou $\vet{e}_2\transp$ & $(\num{4,0})^2=\SI{16,0}{\milli\metre\squared}$ & $p_{\mathrm{eixo,esp}}-\hat{x}_i$; $\absval{\innov}\le\SI{15}{\milli\metre}$ ($\Delta_{\mathrm{tol}}=\SI{5}{\milli\metre}$) \\
+    Giroscópio $Z$ & \SI{400}{\hertz} & $[0,0,0,0,1,1]$ ou $[0,0,0,0,1,0]$ & $r_{\mathrm{vib}}(\num{0,010})^2$\,\si{\radian\squared\per\second\squared} & $\omega_{b,z}-(\hat{\omega}+\hat{b}_{\omega_z})$; impõe $K_5=0$ se trava/buraco \\
+    Encoders ($v$) & \SI{1000}{\hertz} & $[0,0,0,1,0,0]$ & $m_{\mathrm{slip}}(\num{16,0})^2$\,\si{\milli\metre\squared\per\second\squared} & $v_{\mathrm{enc}}-\hat{v}$; $m_{\mathrm{slip}}=25$ sob \textit{slip}/colisão \\
+    Encoders ($\omega$) & \SI{1000}{\hertz} & $[0,0,0,0,1,0]$ & $(\num{0,35})^2$ ou $(\num{0,03})^2$ & $\omega_{\mathrm{enc}}-\hat{\omega}$; bloqueado em \texttt{bump}/\texttt{slip}/\texttt{turn\_gating} \\
+    ZUPT ($v, \omega, \biasWz$) & \SI{1000}{\hertz} & $\vet{e}_4\transp,\,\vet{e}_5\transp,\,\vet{e}_6\transp$ & $1{,}0;\; 10^{-4};\; (\num{0,020})^2$ & $-\hat{v}$, $-\hat{\omega}$ e $\omega_{b,z}-\biasWz$ em repouso ($\ge \SI{35}{\milli\second}$) \\
+    Paredes laterais & \SI{1000}{\hertz} & $\vet{e}_1\transp$ ou $\vet{e}_2\transp$ & $\num{20,25}$ ou $\SI{100,0}{\milli\metre\squared}$ & $z_{\mathrm{coord}}-\hat{x}_i$; $\neg(\texttt{turn}\lor\texttt{bump}\lor\texttt{col})$, $\absval{\innov}<\SI{17}{\milli\metre}$ \\
+    IR frontal & \SI{1000}{\hertz} & $\vet{e}_1\transp$ ou $\vet{e}_2\transp$ & $\SI{25,0}{\milli\metre\squared}$ & $\dPerp{F} \in [\Lfront{+}6,\, \SI{130}{\milli\metre}]$ (ativo em ZUPT); $\absval{\innov}\le\SI{22}{\milli\metre}$ \\
+    Inclinação espacial & \SI{2}{\milli\metre} & $[0,0,1,0,0,0]$ & $(\num{0,045})^2(1+4v_{\mathrm{vib}})$ & $\wrappifn{\theta_{\mathrm{corr}}+\psi_{\mathrm{meas}}-\hat{\theta}}$; $\neg(\texttt{turn}\lor\texttt{bump})$ \\
+    Borda / Poste & \SI{2}{\milli\metre} & $\vet{e}_1\transp$ ou $\vet{e}_2\transp$ & $(\num{4,0})^2=\SI{16,0}{\milli\metre\squared}$ & Validado por \texttt{CELL\_TRUTH}; $\absval{\innov}\le\SI{15}{\milli\metre}$ ($\Delta_{\mathrm{tol}}=\SI{5}{\milli\metre}$) \\
     \bottomrule
   \end{tabularx}
-  \fonte{Elaboração própria (2026), com base em \texttt{state\_estimator.c} e \texttt{robot\_params.h}.}
+  \fonte{Elaboração própria (2026), com base em \texttt{state\_estimator.c}, \texttt{kinematics\_fusion.c} e \texttt{robot\_params.h}.}
 \end{table}
 
 \paragraph{Detecção e mitigação de escorregamento (\textit{slip}).}
-Sempre que o robô acelera bruscamente ou derrapa sobre poeira no piso, as rodas
-giram em falso e $v_{\mathrm{enc}}$ diverge da velocidade integrada pela IMU.
-Antes da atualização pelos encoders, o estimador testa o resíduo cinemático:
+Sempre que o robô acelera bruscamente, patina em poeira ou colide contra uma
+barreira, o desacoplamento cinemático entre rodas e chassi manifesta-se tanto no
+resíduo de velocidade $\absval{v_{\mathrm{enc}} - \hat{v}_{k|k-1}} > \SI{95,0}{\milli\metre\per\second}$
+quanto no discriminador acelerométrico $r_a = a_{\mathrm{imu},x} - a_{\mathrm{enc},x}$
+detalhado na \secref{cap4_fusao_hibrida}. Detectado \texttt{slip\_now} ou
+\texttt{collision\_now}, \texttt{kin\_fusion\_step} aplica o fator
+$m_{\mathrm{slip}} = 25$:
 \begin{align}
   \label{eq:cap4_slip_cond}
-  \absval{v_{\mathrm{enc}} - \hat{v}_{k|k-1}} > \SI{95,0}{\milli\metre\per\second}
-  &\;\Longrightarrow\;
-  m_{\mathrm{slip}} = 25, \nonumber \\
-  R_{v,\mathrm{eff}} = 25\,R_{v,\mathrm{base}}(1 + 4v_{\mathrm{vib}}), &\qquad
-  R_{\omega,\mathrm{eff}} = 25\,R_{\omega,\mathrm{base}}(1 + 4v_{\mathrm{vib}}).
+  R_{v,\mathrm{eff}} = 25\,R_{v,\mathrm{base}}(1 + 4v_{\mathrm{vib}}), \qquad
+  R_{\omega,\mathrm{eff}} = 25\,R_{\omega,\mathrm{base}}(1 + 4v_{\mathrm{vib}}),
 \end{align}
-Para um canal escalar desacoplado de variância predita $P_{vv}^{-}$, o ganho de
-Kalman vale $K_v = \frac{P_{vv}^{-}}{P_{vv}^{-} + m_{\mathrm{slip}}R_{v,\mathrm{base}}}$.
-Ao multiplicar $R_{\mathrm{enc}}$ por \num{25}, o denominador domina o ganho e
-desloca o peso estatístico da fusão para a predição inercial de $a_{\mathrm{cm},x}$
-e para o giroscópio Z, evitando que a derrapagem das rodas corrompa a pose
-estimada \cite{thrun_2005}.
+comutando automaticamente a propagação de velocidade para o modelo inercial
+$a_{\mathrm{cm},x}$ e preservando a guinada $\theta$ sob proteção da IMU 3D
+(\cite{thrun_2005}). Observe-se ainda que, com a IMU saudável, a atualização
+angular pelos encoders (\texttt{KF\_R\_W\_ENC\_COUPLED\_IMU} $= \num{0,35}^2$) é
+completamente desabilitada durante \texttt{bump\_detected}, \texttt{slip\_now},
+\texttt{collision\_now} ou \texttt{turn\_gating}, impedindo que saltos das rodas
+em buracos desorientem o rumo do robô.
 
 % ==============================================================================
 \section{Análise de Observabilidade Local da Fusão Giroscópio--Odometria--Parede}
@@ -700,6 +711,169 @@ distâncias $\dPerp{F,L,R}$) para a malha de controle e dispara eventos
 para alimentar o mapeador Bayesiano tratado nos capítulos seguintes.
 
 % ==============================================================================
+\section{Fusão Cinemática Híbrida (\texttt{kinematics\_fusion.c}): ZUPT, Encoders, Colisão e Buracos}
+\label{sec:cap4_fusao_hibrida}
+% ==============================================================================
+
+A operação real do \textit{MicroRato} envolve tanto paradas breves em vértices de
+exploração e pivôs quanto trechos retilíneos contínuos em alta velocidade sobre
+arenas com possíveis irregularidades de piso ou contatos em paredes. O módulo
+puro C17 \texttt{kinematics\_fusion.c} estrutura a camada física que precede e
+governa as atualizações escalares do EKF em \texttt{state\_estimator.c}.
+
+\subsection{Compromisso entre ZUPT Oportunístico, Encoders N20 e Reset por 3\texorpdfstring{$\times$}{x} \texttt{APDS-9960}}
+\label{subsec:cap4_zupt_odometria}
+
+Uma estratégia puramente inercial que integrasse duas vezes $a_{\mathrm{cm},x}$
+com auxílio exclusivo de atualizações estacionárias \textit{Zero-Velocity Update}
+(ZUPT) sofre de uma limitação matemática intrínseca em trajetórias contínuas:
+mesmo um pequeno erro residual de viés longitudinal $\tilde{b}_{ax} = a_{\mathrm{imu},x}
+- a_{\mathrm{real}} - b_{ax}$ (por exemplo, $\SI{0,05}{\metre\per\second\squared}$
+equivalente a $\approx \SI{0,3}{\deg}$ de inclinação do chassi ou empenamento de
+placa) propaga-se quadraticamente na posição sem parada intermediária,
+\begin{equation}
+  \label{eq:cap4_drift_quadratico}
+  \Delta v(t) = \tilde{b}_{ax}\,t, \qquad
+  \Delta p(t) = \int_0^t \Delta v(\tau)\,\mathrm{d}\tau = \frac{1}{2}\tilde{b}_{ax}\,t^2,
+\end{equation}
+atingindo $\SI{40,0}{\milli\metre}$ de desvio em apenas $t = \sqrt{2 \cdot 0{,}04 / 0{,}05}
+\approx \SI{1,26}{\second}$ de corrida contínua, além de sacrificar tempo de
+prova caso o robô fosse obrigado a parar a cada célula de $\SI{180,0}{\milli\metre}$
+apenas para aplicar ZUPT.
+
+Em contrapartida, \texttt{kin\_fusion\_step} adota uma arquitetura híbrida que
+combina o melhor dos três mundos:
+\begin{enumerate}
+  \item \textbf{Âncora odômica direta em movimento contínuo:} sob tração limpa
+    ($\mathtt{has\_any\_enc} \land \neg\mathtt{slip\_now} \land \neg\mathtt{collision\_now}
+    \land \neg\mathtt{zupt\_active}$), a posição $(x, y)$ é ancorada diretamente
+    nos incrementos odômicos $\Delta s_{\mathrm{enc}}$ dos redutores N20
+    $100{:}1$ projetados ao longo da orientação integrada pelo giroscópio 3D:
+    \begin{equation}
+      \label{eq:cap4_ancora_odom}
+      x_{k+1} = x_k + \Delta s_{\mathrm{enc},k}\cos\theta_{\mathrm{mid}}, \qquad
+      y_{k+1} = y_k + \Delta s_{\mathrm{enc},k}\sin\theta_{\mathrm{mid}},
+    \end{equation}
+    eliminando por completo o ruído de dupla integração inercial. Em cruzeiro
+    limpo ($\absval{a_{\mathrm{enc},x,\mathrm{lpf}}} < \SI{0,40}{\metre\per\second\squared}$
+    e $\absval{v_{\mathrm{enc},\mathrm{lpf}}} > \SI{40,0}{\milli\metre\per\second}$),
+    a diferença filtrada $(a_{\mathrm{imu}} - a_{\mathrm{enc},x,\mathrm{lpf}}) - b_{ax}$
+    corrige lentamente $b_{ax}$ com ganho $\num{0,0015}$ por passo.
+  \item \textbf{Reset métrico por célula de $\SI{180,0}{\milli\metre}$ via 3$\times$ \texttt{APDS-9960}:}
+    sempre que há paredes confirmadas no ambiente (\texttt{SENSOR\_HEALTH\_WALLS}),
+    as medições compensadas $\dPerp{L}, \dPerp{R}$ centralizam o eixo transversal,
+    o canal frontal ($\dPerp{F} \in [\Lfront + \SI{6,0}{\milli\metre},\, \SI{130,0}{\milli\metre}]$,
+    ativo inclusive durante ZUPT diante de paredes não abertas) ajusta a
+    coordenada longitudinal e as bordas no \textit{ring buffer}
+    (\texttt{TOPIC\_CELL\_TRUTH}) zeram qualquer erro acumulado dos pneus célula
+    a célula. Na ausência parcial ou total de paredes, essas correções são
+    inibidas de forma segura para que a navegação prossiga sem falsos saltos
+    sobre \eqref{eq:cap4_ancora_odom}.
+  \item \textbf{ZUPT oportunístico em paradas naturais:} sempre que os encoders
+    indicarem repouso ($\Delta\text{ticks}=0$, $\absval{v_{\mathrm{enc}}} <
+    \text{ZUPT\_VEL\_THRESH\_MM\_S} = \SI{6,0}{\milli\metre\per\second}$) em
+    estado estático ou por ao menos $\text{ZUPT\_HOLD\_MS} = \SI{35}{\milli\second}$
+    junto à inércia quiescente ($\absval{\omega_{b,z} - \biasWz} < \SI{0,06}{\radian\per\second}$,
+    $\absval{a} < \SI{0,45}{\metre\per\second\squared}$), o algoritmo ativa
+    \texttt{zupt\_active = true}: trava $(x,y)$ no valor anterior, injeta
+    observações $v = 0$ ($R = \SI{1,0}{\milli\metre\squared\per\second\squared}$) e
+    $\omega = 0$ ($R = 10^{-4}\,\si{\radian\squared\per\second\squared}$) para
+    cortar o erro da primeira integral, e recalibra simultaneamente $b_{ax} \in
+    [\pm\SI{0,85}{\metre\per\second\squared}]$ (EMA de passo $\num{0,020}$) e
+    $\biasWz$ ($R = \num{0,020}^2$).
+\end{enumerate}
+
+\subsection{Discriminador Físico Colisão vs. Patinagem (\texorpdfstring{$a_{\mathrm{imu}} - a_{\mathrm{enc}}$}{a\_imu - a\_enc}) e Detector de Buracos (\texorpdfstring{$a_{b,z}$}{a\_b,z})}
+\label{subsec:cap4_colisao_buracos}
+
+Para detectar impactos contra paredes, derrapagem ou travamento de rodas contra
+obstáculos antes que o erro odômico se propague, \texttt{kinematics\_fusion.c}
+computa uma derivada causal suavizada da velocidade dos encoders (LPF IIR de 1ª
+ordem a $f_c = \SI{25}{\hertz}$ sobre $v_{\mathrm{enc}}$ seguida de derivada
+discreta filtrada a $f_c = \SI{20}{\hertz}$ produzindo $a_{\mathrm{enc},x,\mathrm{lpf}}$)
+e compara-a ao sinal da IMU compensado de bias e filtrado na mesma banda de
+$\SI{20}{\hertz}$ ($a_{\mathrm{imu},x,\mathrm{lpf}}$):
+\begin{equation}
+  \label{eq:cap4_residuo_acc}
+  r_a = a_{\mathrm{imu},x,\mathrm{lpf}} - a_{\mathrm{enc},x,\mathrm{lpf}} \quad [\si{\metre\per\second\squared}].
+\end{equation}
+Em paralelo, um integrador inercial de curto prazo $v_{\mathrm{imu,short}}$ acompanha
+$\hat{v}$ rapidamente em cruzeiro limpo ($\tau = \SI{50}{\milli\second}$ quando
+$\neg\mathtt{slip} \land \neg\mathtt{collision} \land \absval{r_a} < \SI{1,8}{\metre\per\second\squared}
+\land \absval{a_{\mathrm{imu},x}} < \SI{2,5}{\metre\per\second\squared}$), mas desacopla sua relaxação no
+instante em que surge anomalia dinâmica para preservar o impulso real
+$\Delta v_{\mathrm{imu}} = \int a_{\mathrm{imu},x}\,\mathrm{d}t$. A partir dessas
+grandezas avaliam-se três regimes mutuamente discriminados:
+\begin{itemize}
+  \item \textbf{Buraco ou desnível no piso (\texttt{bump\_detected}):} quando o
+    acelerômetro vertical livre de gravidade satisfaz $\absval{a_{b,z}} >
+    \text{BUMP\_ACC\_Z\_THRESH\_M\_S2} = \SI{2,8}{\metre\per\second\squared}$,
+    dispara-se uma retenção de $\text{BUMP\_HOLD\_MS} = \SI{80}{\milli\second}$
+    que bloqueia inferência lateral/óptica, suspende o acoplamento angular
+    $\omega_{\mathrm{enc}}$ e congela $\biasWz$ para evitar que vibrações de roda
+    no ar desorientem a referência 3D.
+  \item \textbf{Patinagem longitudinal/diferencial (\texttt{slip\_detected}):}
+    com $\neg\mathtt{bump\_detected}$ e persistência $\ge \SI{12}{\milli\second}$,
+    dispara quando $\absval{r_a} > \text{ACC\_SLIP\_DIFF\_THRESH\_M\_S2} =
+    \SI{2,2}{\metre\per\second\squared}$, $\absval{v_{\mathrm{enc}} - \hat{v}} >
+    \SI{95,0}{\milli\metre\per\second}$ ou $\absval{\omega_{\mathrm{enc}} -
+    (\omega_{b,z} - \biasWz)} > \text{OMEGA\_SLIP\_DIFF\_THRESH\_RAD\_S} =
+    \SI{0,85}{\radian\per\second}$.
+  \item \textbf{Colisão física ou \textit{wheelspin} empurrando parede (\texttt{collision\_detected}):}
+    exige assinatura de desaceleração ou bloqueio inercial por $\ge
+    \text{COLLISION\_PERSIST\_MS} = \SI{18}{\milli\second}$ (ou impacto severo
+    $a_{\mathrm{imu},x} < -\SI{8,0}{\metre\per\second\squared}$ em $\SI{6}{\milli\second}$):
+    \begin{enumerate}
+      \item Impacto frontal: $a_{\mathrm{imu},x} < -\SI{4,8}{\metre\per\second\squared}$
+        com $v_{\mathrm{mag}} > \SI{60}{\milli\metre\per\second}$ sem comando
+        equivalente de freio;
+      \item Impacto lateral fora de curvas: $\absval{a_{\mathrm{cm},y}} >
+        \SI{5,5}{\metre\per\second\squared}$ quando a centrípeta esperada
+        $\absval{\hat{v}\hat{\omega}}$ é inferior a $\SI{1,5}{\metre\per\second\squared}$;
+      \item Patinagem contra obstáculo (\textit{wheelspin wall}): comando positivo
+        ($u_{\mathrm{avg}} > \num{0,28}$) com rodas girando ($v_{\mathrm{enc}} >
+        \SI{60}{\milli\metre\per\second}$) sob bloqueio ou desaceleração inercial
+        real ($\absval{v_{\mathrm{imu,short}}} < \SI{55}{\milli\metre\per\second} \lor
+        a_{\mathrm{imu},x,\mathrm{lpf}} < -\SI{1,2}{\metre\per\second\squared} \lor
+        \mathrm{front\_wall\_close}$), desde que $r_a < -\SI{3,8}{\metre\per\second\squared}$
+        ou $(v_{\mathrm{enc}} - v_{\mathrm{imu,short}}) > \SI{110,0}{\milli\metre\per\second}$.
+    \end{enumerate}
+    Diferentemente da patinagem em reta aberta --- na qual $v_{\mathrm{imu,short}}$
+    permanece alto e sem desaceleração negativa ---, qualquer colisão interrompe
+    instantaneamente a propagação odômica sintética em $(x,y)$ e sinaliza
+    frenagem e relocalização ao supervisor.
+\end{itemize}
+
+\begin{proposicao}{Preservação Exata de $\biasWz$ por Ganho Restrito $K_5 = 0$ na Forma de Joseph}{joseph-k5-freeze}
+Suponha que após a operação nominal do EKF exista covariância cruzada não nula
+$P_{45}^- = P_{54}^- \neq 0$ entre a taxa angular $\omega$ ($x_4$) e o viés
+$\biasWz$ ($x_5$). Se durante um buraco, curva ou patinagem a atualização escalar
+apenas zerar $h_5 = 0$ com $\vet{h}_{\mathrm{frozen}}\transp = [0,0,0,0,1,0]$, o
+ganho sobre o viés permanece não nulo ($k_5 = P_{54}^- / S \neq 0$), causando
+deriva indesejada em $\biasWz$. Ao impor explicitamente $k_5 \gets 0$ na rotina
+\texttt{prv\_update\_scalar\_joseph\_freeze} antes de montar
+$\mat{A} = \identidade{6} - \vet{k}\vet{h}\transp$ e avaliar
+\eqref{eq:cap4_joseph_escalar}, garante-se $\Delta \biasWz \equiv 0$ e preserva-se
+estritamente a simetria e a definidez positiva $\covEKF^+ \succ \zeros$.
+\end{proposicao}
+
+\begin{demonstracao}
+Sob ganho ótimo irrestrito $\vet{k} = \covEKF^-\vet{h}/S$ com $\vet{h} = \vet{e}_5$,
+tem-se $(\covEKF^-\vet{h})_5 = \sum_{j=0}^{5} P_{5j}^- h_j = P_{54}^-$. Logo,
+toda inovação $\innov = z_\omega - \hat{\omega} \neq 0$ perturba $\hat{b}_{\omega_z}$
+por $\Delta \biasWz = (P_{54}^-/S)\innov \neq 0$. Definindo alternativamente o
+vetor restrito $\tilde{\vet{k}}$ com $\tilde{k}_i = k_i$ para $i \le 4$ e
+$\tilde{k}_5 = 0$, o incremento de estado na componente~5 anula-se identicamente
+($\Delta x_5 = \tilde{k}_5 \innov = 0$). Além disso, pelo item~2 do
+\teoref{joseph-ekf} (\apendref{deducoes}), a forma estabilizada de Joseph
+$\mathcal{J}(\vet{k}) = (\ident - \vet{k}\vet{h}\transp)\covEKF^-(\ident -
+\vet{k}\vet{h}\transp)\transp + \vet{k}R\vet{k}\transp$ garante simetria e
+definidez positiva estrita para \emph{qualquer} vetor de ganho $\vet{k} \in \R^6$
+(mesmo subótimo ou restrito), validando $\covEKF^+ = \mathcal{J}(\tilde{\vet{k}}) \succ \zeros$
+sem risco de colapso numérico ou perda da referência 3D.
+\end{demonstracao}
+
+% ==============================================================================
 \section{Fusão Multi-Modal \texttt{CELL\_TRUTH}, \textit{Turn Gating}, Preservação de Referência e Degradação Graciosa}
 \label{sec:cap4_verdade_degradacao}
 % ==============================================================================
@@ -720,11 +894,13 @@ em condições reais de competição ou área aberta:
     eliminando perda de referência por corrupção do \textit{bias} durante tremores.
   \item \textbf{Bloqueio estrito de coleta em curvas (\texttt{turn\_gating\_active}):}
     durante todo pivô de $\SI{90}{\deg}$, durante os $\SI{60}{\milli\second}$ de
-    acomodação pós-giro (\texttt{MOTION\_POST\_TURN\_SETTLE\_MS = 60U}) e sempre que
-    $\absval{\hat{\omega}} > \SI{0,30}{\radian\per\second}$, desabilitam-se
-    as atualizações ópticas laterais/frontais, a inferência de inclinação de parede,
-    o detector de bordas no \textit{ring buffer} e a emissão de \texttt{CELL\_EVENT},
-    além de limpar o \textit{ring buffer} espacial no instante exato de saída do pivô.
+    acomodação pós-giro (\texttt{MOTION\_POST\_TURN\_SETTLE\_MS = 60U}), sempre
+    que $\absval{\hat{\omega}} > \SI{0,30}{\radian\per\second}$ e também
+    durante janelas de choque ou colisão (\texttt{bump\_detected || collision\_detected}),
+    desabilitam-se as atualizações ópticas laterais, a inferência de inclinação de
+    parede, o detector de bordas no \textit{ring buffer} e a emissão de
+    \texttt{CELL\_EVENT}, além de limpar o \textit{ring buffer} espacial no
+    instante exato de saída do pivô.
   \item \textbf{Verdade estrutural da célula (\texttt{CELL\_TRUTH}) e degradação graciosa:}
     o mapa central publica atomicamente por \textit{spinlock} em \texttt{TOPIC\_CELL\_TRUTH}
     os centros calibrados, larguras $w_x, l_y$, vãos úteis $\freeGap,x/y$,

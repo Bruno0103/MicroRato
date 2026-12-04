@@ -142,7 +142,7 @@ Ressalta-se explicitamente que os valores $\wcet_i$ empregados nesta análise
 constituem \textbf{orçamentos e limites alvo de projeto} para o código compilado
 em Xtensa LX6 a \SI{240}{\mega\hertz}: enquanto a corretude algorítmica e a
 integração temporal entre tarefas foram verificadas na suíte de testes
-determinísticos em host C17 (\num{9}/\num{9} suítes aprovadas, \num{3868}
+determinísticos em host C17 (\num{12}/\num{12} suítes aprovadas, \num{3903}
 verificações), não se executaram medições em bancada por oscilador lógico ou
 contadores de ciclo (\texttt{CCOUNT}) sobre o silício físico. Calcula-se
 primeiro o fator total de utilização no Core~1:
@@ -247,7 +247,15 @@ Rotinas longas não periódicas (\texttt{imu\_auto\_calib\_run} em
 \texttt{STATE\_CALIBRATING} e gravação NVS ao término de
 \texttt{STATE\_RETURNING\_HOME}) ocorrem exclusivamente com o robô estacionário
 na partida, sem afetar a cadência de \SI{50}{\hertz} de
-\texttt{task\_supervisor} nem a malha de \SI{1000}{\hertz} no Core~1.
+\texttt{task\_supervisor} nem a malha de \SI{1000}{\hertz} no Core~1. Na rotina
+de supervisão a \SI{50}{\hertz}, \texttt{prv\_handle\_stall\_supervision\_locked}
+monitora conjuntamente \textit{stall} e impacto físico (\texttt{collision\_detected}):
+aborta o segmento ativo, aguarda \SI{60}{\milli\second} para assentamento ZUPT e
+estabilização IR, executa recuo controlado curto (\SI{35,0}{\milli\metre}) apenas
+quando há bloqueio frontal próximo ($<\SI{30}{\milli\metre}$ livres) ou
+\textit{stall} mecânico (dispensando recuo em raspões laterais), e invoca a
+relocalização HMM via \texttt{maze\_map\_try\_relocalize()} antes de retomar o
+planejamento (até \num{6} recuperações antes de declarar \texttt{STATE\_FAULT}).
 
 % ==============================================================================
 \section{Barramento Pub/Sub Zero-Allocation e Particionamento de Memória}
@@ -260,7 +268,7 @@ realiza-se integralmente através do componente \texttt{mm\_topic\_bus}
 (\textit{Plain Old Data}, sem ponteiros pendentes) armazenados em vetores
 estáticos na seção BSS via \texttt{xQueueCreateStatic()} e
 \texttt{xSemaphoreCreateMutexStatic()}, consumindo exatamente
-\SI{20290}{\byte} em DRAM interna e eliminando fragmentação ou falhas de
+\SI{20298}{\byte} em DRAM interna e eliminando fragmentação ou falhas de
 alocação dinâmica em tempo de corrida.
 
 \subsection{Semântica \textit{Latest-Value Mailbox} versus Filas FIFO e Prevenção de Deadlocks}
@@ -312,11 +320,13 @@ estruturais eliminam integralmente a possibilidade de impasse (\textit{deadlock}
     \texttt{ESP-IDF v6.1.0}. De modo análogo, \texttt{topic\_bus\_maze\_release\_write()}
     libera \texttt{s\_maze\_mutex} antes de publicar \texttt{MAZE\_SUMMARY} e
     despertar \texttt{task\_console\_viz}.
-  \item \textbf{Callback de quiralidade desacoplado:} em \texttt{maze\_map.c}, o
-    retorno \texttt{s\_pose\_shift\_cb} que corrige a pose do EKF é invocado
-    somente após a liberação de \texttt{s\_maze\_mutex}, impedindo ciclo entre
-    \texttt{s\_maze\_mutex} e o \textit{spinlock} \texttt{s\_state\_mux} de
-    \texttt{state\_estimator.c}.
+  \item \textbf{Callbacks de mapa e hierarquia sem deadlocks:} em \texttt{maze\_map.c},
+    tanto \texttt{s\_pose\_shift\_cb} (quiralidade) quanto \texttt{s\_pose\_correct\_cb}
+    (relocalização HMM independente dos encoders) são invocados estritamente
+    após a liberação de \texttt{s\_maze\_mutex} e \texttt{s\_reloc\_mutex}, mantendo
+    a ordem global acíclica \texttt{s\_sup\_mutex} $\to$ \texttt{s\_maze\_mutex}
+    $\to$ \texttt{s\_reloc\_mutex} $\to$ \texttt{s\_state\_mux} e impedindo ciclos
+    ABBA com \texttt{state\_estimator.c}.
 \end{itemize}
 
 \subsection{Particionamento Determinístico DRAM Interna versus PSRAM Externa}
@@ -328,17 +338,19 @@ torna-se indisponível ou de latência não determinística durante gravações 
 Flash SPI (NVS) e em rotinas de interrupção \cite{espressif_wrover_e_2026}. Por
 esse motivo, o firmware impõe um particionamento estrito em tempo de compilação:
 \begin{itemize}
-  \item \textbf{DRAM Interna Estática (\SI{85950}{\byte} de \SI{180736}{\byte},
-    \SI{47,56}{\percent}):} abriga todas as pilhas (\textit{stacks}) e blocos
-    TCB das \num{10} tarefas FreeRTOS, todos os \textit{mutexes}, todas as filas
-    do \texttt{mm\_topic\_bus}, o mapa central \texttt{s\_central\_maze}, o estado
-    do EKF e o \textit{ring buffer} espacial, garantindo $\SI{94786}{\byte}$
-    livres e cumprindo a meta de segurança $< \SI{55}{\percent}$.
-  \item \textbf{PSRAM Externa (\texttt{.ext\_ram.bss}: \SI{58928}{\byte}):}
+  \item \textbf{DRAM Interna Estática (\SI{87246}{\byte} de \SI{180736}{\byte},
+    \SI{48,27}{\percent}):} abriga todas as pilhas (\textit{stacks}) e blocos
+    TCB das \num{10} tarefas FreeRTOS, todos os \textit{mutexes} (incluindo
+    \texttt{s\_reloc\_mutex}), todas as filas do \texttt{mm\_topic\_bus}, o mapa
+    central \texttt{s\_central\_maze}, os buffers do filtro HMM, o estado EKF/fusão
+    e o \textit{ring buffer} espacial, garantindo $\SI{93490}{\byte}$ livres e
+    cumprindo com folga a meta de segurança $< \SI{55}{\percent}$.
+  \item \textbf{PSRAM Externa (\texttt{.ext\_ram.bss}: \SI{60476}{\byte}):}
     hospeda por meio do atributo \texttt{EXT\_RAM\_BSS\_ATTR}
     (\texttt{CONFIG\_SPIRAM\_ALLOW\_BSS\_SEG\_EXTERNAL\_MEMORY=y}) os grandes
-    vetores não acessados por ISR ou DMA no Core~0: \SI{27672}{\byte} em
-    \texttt{libmm\_supervisor.a} (\texttt{s\_fast\_segs[384]} e \texttt{maze\_path\_t}),
+    vetores não acessados por ISR ou DMA no Core~0: \SI{29220}{\byte} em
+    \texttt{libmm\_supervisor.a} (\texttt{s\_fast\_segs[384]}, \texttt{s\_planner\_path},
+    \texttt{s\_fast\_best\_path} e \texttt{s\_return\_path}),
     \SI{23064}{\byte} em \texttt{libmm\_maze\_solver.a} (matrizes do grafo de
     \num{1024} estados e \textit{min-heap}) e \SI{8192}{\byte} em
     \texttt{libmm\_console\_viz.a} (\texttt{s\_viz\_buf}).

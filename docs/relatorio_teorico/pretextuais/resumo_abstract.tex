@@ -31,11 +31,11 @@ $4\times$ por hardware (\texttt{PCNT}, \num{2800} contagens/volta) com janela
 deslizante de oito amostras em \SI{1000}{\hertz}. O firmware, estruturado em
 \num{16} componentes modulares (\texttt{mm\_*}) distribuídos em \num{10} tarefas
 sobre \texttt{ESP-IDF v6.1.0} e \texttt{FreeRTOS} SMP sem alocação dinâmica em
-laços críticos, ocupa \SI{429232}{\byte} em imagem binária,
-\SI{47,56}{\percent} da memória DRAM interna estática (\SI{85950}{\byte}) e
-\SI{58928}{\byte} em PSRAM, com escalonamento analisado por RMS/RTA, validação
-física em bancada e aprovação integral nas \num{9} suítes de testes unitários e
-de simulação física em C17 (\num{3868} verificações sem falhas). Do ponto de
+laços críticos, ocupa \SI{442576}{\byte} em imagem binária,
+\SI{48,27}{\percent} da memória DRAM interna estática (\SI{87246}{\byte}) e
+\SI{60476}{\byte} em PSRAM, com escalonamento analisado por RMS/RTA, validação
+física em bancada e aprovação integral nas \num{12} suítes de testes unitários e
+de simulação física em C17 (\num{3903} verificações sem falhas). Do ponto de
 vista algorítmico, formalizam-se quatro pilares integrados: (i) autocalibração
 tridimensional arbitrária sem \textit{prior} CAD (\texttt{calib\_v3},
 \SI{216}{\byte}) combinando estatística online de Welford, descoberta do eixo de
@@ -44,22 +44,26 @@ ortonormalização em $\SOthree$, estimação OLS acoplada $3\times 3$ do vetor
 alavanca $\vetrIMU$, metrologia longa autônoma das rodas em \SI{2880}{\milli\metre}
 ($18 \times \SI{16}{\centi\metre}$) com rejeição de derrapagens e filtro
 Mediana/MAD contra tremores, e ajuste óptico robusto IRLS Huber--Cauchy
-Levenberg--Marquardt; (ii) Filtro de Kalman Estendido de seis estados em
-\SI{1000}{\hertz} com integração RK2, forma estabilizada de Joseph, atualização
-estacionária ZUPT, transporte 3D completo com diferenciador Savitzky--Golay,
-bloqueio estrito em curvas (\texttt{turn\_gating} de \SI{60}{\milli\second}),
-fusão estrutural via \texttt{TOPIC\_CELL\_TRUTH} e degradação graciosa completa
-na ausência de paredes ou sensores; (iii) controle em cascata com filtragem
-ML adaptativa anti-tremor (\texttt{ml\_heading\_vib\_step}) com ganho DC
-unitário e congelamento de deriva de referência, identificação RLS $3\times 3$
-($\lambda = \num{0,995}$ a \SI{100}{\hertz}), escalonamento Fuzzy-PID Sugeno
-normalizado na folga real ($\SI{14,4}{\milli\metre}$) e desaceleração
-cossenoidal progressiva nos \SI{90,0}{\milli\metre} prévios às curvas; e
-(iv) mapeamento topológico Bayesiano tolerante a desvios construtivos de
-\SI{\pm 5,0}{\milli\metre}, busca \textit{Flood Fill} e Dijkstra/A* em
-\num{1024} estados e compilação de trajetórias ortogonais com pivôs estritos de
-\SI{90}{\deg} no próprio eixo (\textit{S-curve} angular de arranque limitado,
-zona linear de pouso e PID suavizado) e perfilamento \textit{Forward--Backward}.
+Levenberg--Marquardt; (ii) núcleo de fusão cinemática (\texttt{kinematics\_fusion.c})
+integrado ao Filtro de Kalman Estendido de seis estados em \SI{1000}{\hertz} com
+integração RK2, forma estabilizada de Joseph com restrição exata $K_5=0$ sobre
+$\biasWz$, ancoragem odômica limpa acoplada a resets métricos dos três
+\texttt{APDS-9960} por célula de \SI{180}{\milli\metre}, atualização
+estacionária oportunística ZUPT (calibrando $\biasWz$ e $b_{ax}$), discriminador
+físico $a_{\mathrm{imu}} - a_{\mathrm{enc}}$ contra colisões/patinagem e
+detector de buracos ($a_{b,z}$), bloqueio \texttt{turn\_gating} de \SI{60}{\milli\second},
+fusão \texttt{TOPIC\_CELL\_TRUTH} e degradação graciosa sem paredes ou sensores;
+(iii) controle em cascata com filtragem ML adaptativa anti-tremor
+(\texttt{ml\_heading\_vib\_step}) com conservação da integral angular em impactos,
+lei \textit{cross-track} reforçada para campo aberto ($K_{\mathrm{ct,open}}=\num{2,6}$),
+frenagem imediata por colisão, identificação RLS $3\times 3$ ($\lambda=\num{0,995}$
+a \SI{100}{\hertz}), escalonamento Fuzzy-PID Sugeno ($\SI{14,4}{\milli\metre}$)
+e rampa cossenoidal pré-curva ($\SI{90,0}{\milli\metre}$); e (iv) mapeamento
+topológico Bayesiano tolerante a $\SI{\pm 5,0}{\milli\metre}$, filtro discreto HMM
+(\texttt{maze\_reloc.c}) de relocalização independente dos encoders, busca
+\textit{Flood Fill} e Dijkstra/A* em \num{1024} estados com retorno contínuo pela
+inversa exata da melhor rota sem desvios redundantes e trajetórias ortogonais
+com pivôs de \SI{90}{\deg} e perfilamento \textit{Forward--Backward}.
 
 \vspace{\onelineskip}
 \noindent
@@ -90,11 +94,11 @@ quadrature pulse counters (\texttt{PCNT}, \num{2800} counts/rev) using an
 eight-sample sliding window at \SI{1000}{\hertz}. Implemented across \num{16}
 strictly acyclic components (\texttt{mm\_*}) and \num{10} tasks on
 \texttt{ESP-IDF v6.1.0} and \texttt{FreeRTOS} SMP without dynamic allocation in
-critical loops, the verified firmware binary occupies \SI{429232}{\byte} while
-consuming \SI{47.56}{\percent} of internal static DRAM (\SI{85950}{\byte}) and
-\SI{58928}{\byte} of PSRAM, with verified real-time schedulability, physical
-bench validation, and complete approval across all \num{9} C17 unit and physics
-simulation test suites (\num{3868} checks passed, zero failures). Four coupled
+critical loops, the verified firmware binary occupies \SI{442576}{\byte} while
+consuming \SI{48.27}{\percent} of internal static DRAM (\SI{87246}{\byte}) and
+\SI{60476}{\byte} of PSRAM, with verified real-time schedulability, physical
+bench validation, and complete approval across all \num{12} C17 unit and physics
+simulation test suites (\num{3903} checks passed, zero failures). Four coupled
 mathematical pillars are rigorously derived and mapped to the C17
 implementation: (i) CAD-prior-free arbitrary 3D self-calibration
 (\texttt{calib\_v3}, \SI{216}{\byte}) combining Welford online variance
@@ -103,22 +107,25 @@ cross-correlation, $\SOthree$ orthogonalization, coupled $3\times 3$ OLS lever-a
 identification, \SI{2880}{\milli\metre} ($18 \times \SI{16}{\centi\metre}$)
 long-distance wheel metrology with slip rejection and Median/MAD tremor
 filtering, and robust IRLS Huber--Cauchy Levenberg--Marquardt infrared curve
-fitting; (ii) a six-state Extended Kalman Filter at \SI{1000}{\hertz} using RK2
-midpoint propagation, Joseph stabilized covariance updates, stationary ZUPT, 3D
-Savitzky--Golay rigid-body transport, strict turn data-gating
-(\texttt{turn\_gating} of \SI{60}{\milli\second}), cell-truth fusion via
-\texttt{TOPIC\_CELL\_TRUTH}, and full graceful degradation without walls or
-sensors; (iii) cascade velocity and heading control featuring ML adaptive
-anti-tremor filtering (\texttt{ml\_heading\_vib\_step}) with unity DC gain and
-bias-reference freezing, $3\times 3$ Recursive Least Squares feedforward
-($\lambda = \num{0.995}$ at \SI{100}{\hertz}), nine-rule Sugeno Fuzzy-PID gain
-scheduling normalized by the real lateral clearance ($\SI{14.4}{\milli\metre}$),
-and progressive cosine pre-turn deceleration over \SI{90.0}{\milli\metre}; and
-(iv) Bayesian log-odds maze mapping tolerant to \SI{\pm 5.0}{\milli\metre}
-wall deviations, coupled to \textit{Flood Fill}, a \num{1024}-state Dijkstra/A*
-solver, and strictly orthogonal trajectories with jerk-limited S-curve
-in-place $\SI{90}{\deg}$ pivots (linear landing zone and softened pivot PID)
-plus Forward--Backward velocity profiling.
+fitting; (ii) a kinematics-fusion core (\texttt{kinematics\_fusion.c}) coupled
+to a six-state Extended Kalman Filter at \SI{1000}{\hertz} featuring RK2
+midpoint propagation, Joseph covariance updates with strict $K_5=0$ bias-locking,
+clean odometric anchoring combined with three-sensor \texttt{APDS-9960} metric
+resets per \SI{180}{\milli\metre} cell, opportunistic ZUPT (calibrating both
+$\biasWz$ and $b_{ax}$), $a_{\mathrm{imu}} - a_{\mathrm{enc}}$ collision/wheelspin
+discrimination, vertical bump protection ($a_{b,z}$), \SI{60}{\milli\second} turn
+gating, \texttt{TOPIC\_CELL\_TRUTH} fusion, and graceful degradation without walls
+or sensors; (iii) cascade velocity and heading control with ML anti-tremor
+filtering preserving angular impact integrals, strengthened wall-less
+cross-track tracking ($K_{\mathrm{ct,open}}=\num{2.6}$), immediate collision braking,
+$3\times 3$ RLS feedforward ($\lambda = \num{0.995}$ at \SI{100}{\hertz}), Sugeno
+Fuzzy-PID scaling ($\SI{14.4}{\milli\metre}$), and cosine pre-turn deceleration
+over \SI{90.0}{\milli\metre}; and (iv) Bayesian maze mapping tolerant to
+\SI{\pm 5.0}{\milli\metre} wall deviations, an encoder-independent HMM discrete
+relocalizer (\texttt{maze\_reloc.c}), \textit{Flood Fill} and \num{1024}-state
+Dijkstra/A* search with exact inverse-path continuous return without redundant
+detours, plus orthogonal jerk-limited \SI{90}{\deg} in-place pivots and
+Forward--Backward profiling.
 
 \vspace{\onelineskip}
 \noindent

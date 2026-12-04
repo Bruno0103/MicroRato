@@ -63,32 +63,32 @@
   % CAMADA 2 (y = -2.3 a -5.1): Núcleo EKF 6-Estados (Core 1, 1000 Hz)
   % ============================================================================
   \node[bloco, text width=4.35cm] (rk2) at (0.0, -2.55) {
-    \textbf{Predição RK2 Ponto Médio}\\
+    \textbf{Predição RK2 / Âncora + ZUPT}\\
     $\stateEKF = [x,y,\theta,v,\omega,\biasWz]\transp$\\
-    $\covEKF \gets \jacobF_k \covEKF \jacobF_k\transp + \procQ(\Delta t)$
+    Encoders limpos em $(x,y)$; ZUPT $(\SI{35}{\milli\second})$
   };
 
   \node[decisao] (slipchk) at (5.45, -2.55) {
-    $\absval{v_{\mathrm{enc}} - \hat{v}}$\\
-    $> \SI{95}{\milli\metre\per\second}$?
+    $\absval{a_{\mathrm{imu}} - a_{\mathrm{enc}}}$\\
+    ou $\absval{a_{b,z}} > \num{2,8}$?
   };
 
-  \node[alerta, text width=3.40cm] (slipact) at (5.45, -5.05) {
-    \textbf{Escorregamento (\textit{Slip})}\\
-    Infla $\measR_{\mathrm{enc}}$ em $25\times$
+  \node[alerta, text width=3.55cm] (slipact) at (5.45, -5.05) {
+    \textbf{Colisão / Patinagem / Buraco}\\
+    Infla $\measR_{\mathrm{enc}}$ ($25\times$), trava IR,\\
+    impõe $K_5=0$ sobre $\biasWz$
   };
 
   \node[bloco, text width=4.55cm] (joseph) at (11.00, -3.70) {
-    \textbf{Atualização Escalar de Joseph}\\
-    $\covEKF \gets (\ident - \kalmanK\jacobH)\covEKF(\ident - \kalmanK\jacobH)\transp$\\
-    $\quad +\, \kalmanK\measR\kalmanK\transp$\\
-    Giro (\texttt{bias\_freeze}), Enc., Paredes
+    \textbf{Atualização Joseph Restrita ($K_5$)}\\[-1pt]
+    $\covEKF \gets (\ident - \kalmanK\jacobH)\covEKF(\ident - \kalmanK\jacobH)\transp + \kalmanK\measR\kalmanK\transp$\\
+    Giro ($K_5{=}0$ se trava), Enc., ZUPT, IR ($\le\SI{130}{\milli\metre}$)
   };
 
   \node[bloco, fill=mrNavy!8, text width=4.10cm] (poseout) at (0.0, -5.05) {
     \textbf{Saídas em Tempo Real}\\
     \texttt{TOPIC\_ROBOT\_POSE} (\SI{1}{\kilo\hertz})\\
-    Saúde sensorial + \texttt{turn\_gating}
+    \texttt{collision}, \texttt{bump}, \texttt{zupt}, \texttt{turn\_gating}
   };
 
   % --- Contorno do Núcleo EKF 6-DOF bem abaixo da camada de sensores ---
@@ -96,7 +96,7 @@
     \node[caixaGrupo, fit=(rk2) (slipchk) (slipact) (joseph) (poseout), inner sep=8pt] (grupoekf) {};
   \end{scope}
   \node[font=\scriptsize\bfseries, text=mrNavy, fill=white, inner sep=2pt]
-    at (2.72, -1.52) {Núcleo EKF $6$-DOF (Core 1, \SI{1000}{\hertz})};
+    at (2.72, -1.52) {Fusão \texttt{kinematics\_fusion.c} + EKF $6$-DOF (Core 1, \SI{1000}{\hertz})};
 
   % --- Ligações Sensor -> EKF (passando com folga pelo rótulo superior) ---
   \draw[seta] (imu.south) -- node[left=1pt, pos=0.42, font=\scriptsize] {$a_{\mathrm{cm},x},\,\omega_{b,z}$} (rk2.north);
@@ -129,14 +129,14 @@
 
   \node[espacial, text width=4.45cm] (borda) at (0.0, -10.35) {
     \textbf{Borda / Poste ($\absval{\mathrm{d}d_\perp/\mathrm{d}s} > 3{,}5$)}\\
-    {\scriptsize Reset longitudinal (gate $\pm\SI{15}{\milli\metre}$)}\\
+    {\scriptsize Valida \texttt{CELL\_TRUTH} (gate $\pm\SI{15}{\milli\metre}$)}\\
     Atualiza $\hat{L}_{\mathrm{cel}}$ (EMA $0{,}7 / 0{,}3$)
   };
 
   \node[espacial, text width=4.35cm] (inclin) at (5.45, -10.35) {
-    \textbf{Trecho Plano ($\absval{\mathrm{d}d_\perp/\mathrm{d}s} < 0{,}28$)}\\
+    \textbf{Trecho Plano ($\absval{\mathrm{d}d_\perp/\mathrm{d}s} < 0{,}35$)}\\
     $\psi_{\mathrm{meas}} = \arcsin(\mp\,\mathrm{d}d_\perp/\mathrm{d}s)$\\
-    Atualiza $\theta$ no EKF ($\sigma_\theta = \SI{0,040}{\radian}$)
+    Atualiza $\theta$ no EKF ($\sigma_\theta = \SI{0,045}{\radian}$)
   };
 
   \node[espacial, text width=4.55cm] (energia) at (11.00, -10.35) {

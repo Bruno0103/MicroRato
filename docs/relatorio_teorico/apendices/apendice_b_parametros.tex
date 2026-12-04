@@ -6,8 +6,9 @@
 % Fontes C17: robot_params.h, board_pins.h, calib_types.h, maze_types.h,
 %             motion_types.h, hal_i2c_bus.c, drv_drv8833.c, drv_encoder_pcnt.c,
 %             drv_lsm6ds3.c, drv_apds9960.c, drv_ws2812_rmt.c, hmi_manager.c,
-%             imu_auto_calib.c, state_estimator.c, ml_adaptive.c, motion_ctrl.c,
-%             maze_map.h/c, maze_solver.c, trajectory_planner.h/c, supervisor.h/c,
+%             imu_auto_calib.c, kinematics_fusion.c, state_estimator.c,
+%             ml_adaptive.c, motion_ctrl.c, maze_map.h/c, maze_reloc.h/c,
+%             maze_solver.c, trajectory_planner.h/c, supervisor.h/c,
 %             topic_bus.h, partitions.csv, PROJECT_MAP.md
 % Nota      : Todas as tabelas empregam ambiente `table` com espaçamento simples
 %             (\SingleSpacing) e fonte compacta (\scriptsize) conforme ABNT,
@@ -195,6 +196,7 @@ de \texttt{motion\_ctrl.c} e \texttt{ml\_adaptive.c}.
     \texttt{KP\_HEADING\_INIT} / \texttt{KD}     & Malha externa de orientação               & \num{5,5} / \num{0,20} & \si{\second\inv} / adim. \\
     \texttt{KP\_WALL\_ALIGN\_INIT} / \texttt{KD} & Alinhamento lateral ($\pm\SI{5}{\milli\metre}$) & \num{0,032} / \num{0,005} & \si{\radian\per\second\per\milli\metre} / \si{\radian\per\milli\metre} \\
     \texttt{WALL\_ALIGN\_MAX\_\allowbreak OMEGA\_RAD\_S} & Saturação de correção lateral    & \num{2,0}     & \si{\radian\per\second} (\texttt{robot\_params.h}) \\
+    \texttt{CT\_GAIN\_K\_OPEN} / \texttt{MAX} / \texttt{SOFT} & \textit{Cross-track} aberto ($K_{\mathrm{ct}}$, $\theta_{\max}$, $v_s$) & \num{2,6} / \num{0,28} / \num{120} & - / \si{\radian} / \si{\milli\metre\per\second} \\
     \texttt{MC\_LPF\_40HZ\_ALPHA} / \texttt{KB}  & LPF \SI{40}{\hertz} e \textit{anti-windup} ($K_b$) & \num{0,200852} / \num{12,0} & adim. / \si{\second\inv} ($I_{\max}=\pm\num{0,60}$) \\
     \texttt{KP\_FRONT\_DIST\_INIT} / \texttt{LOCK} & Ganho frontal IR e janela de meta      & \num{3,5} / \num{58,0} & adim. / \si{\milli\metre} (\texttt{motion\_ctrl.c}) \\
     \texttt{MC\_FRONT\_HARD / STOP / GOAL}       & Travas frontais hard / pré / meta         & \num{8,5} / \num{24,0} / \num{31,45} & \si{\milli\metre} (\texttt{motion\_ctrl.c}) \\
@@ -244,16 +246,21 @@ $\measR$ e parâmetros do \textit{ring buffer} espacial de \texttt{mm\_kinematic
     \texttt{EST\_SPATIAL\_DS\_MM} / \texttt{RING} & Passo espacial ($\dsStep$) e \textit{ring buffer} & \num{2,0} / \num{128} & \si{\milli\metre} / bins (\SI{256}{\milli\metre}) \\
     \texttt{EST\_EDGE\_SLOPE} / \texttt{GAP} / \texttt{GATE} & Borda IR ($\absval{\mathrm{d}d/\mathrm{d}s}$), passo e janela & \num{3,5}/\num{80,0}/\num{15,0} & - / \si{\milli\metre} / \si{\milli\metre} \\
     \texttt{EST\_R\_V\_ENC\_BASE}                & Variância base vel. linear (encoder)      & \num{256,0}   & $16^2$ \si{\milli\metre\squared\per\second\squared} \\
-    \texttt{EST\_R\_W\_ENC\_BASE} / \texttt{NO\_IMU} & Variância angular enc. (com / sem IMU) & \num{0,0081} / \num{9e-4} & $0{,}09^2$ / $0{,}03^2$ \si{\radian\squared\per\second\squared} \\
+    \texttt{KF\_R\_W\_ENC\_\allowbreak COUPLED / NO\_IMU} & Variância angular enc. (IMU / sem IMU) & \num{0,1225} / \num{9e-4} & $0{,}35^2$ / $0{,}03^2$ \si{\radian\squared\per\second\squared} \\
     \texttt{EST\_R\_V / W\_MODEL\_FALLBACK}      & Variância do observador motor sem encoders & \num{2025,0} / \num{0,0784} & $45^2$ / $0{,}28^2$ \\
     \texttt{EST\_R\_GYRO\_Z}                     & Variância base do giroscópio Z no EKF     & \num{1,0e-4}  & $0{,}010^2$ \si{\radian\squared\per\second\squared} \\
     \texttt{EST\_R\_WALL\_2\_LAT} / \texttt{1\_LAT} & Variância lateral (2 vs. 1 parede)     & \num{20,25} / \num{100,0} & $4{,}5^2$ / $10^2$ \si{\milli\metre\squared} \\
-    \texttt{EST\_R\_WALL\_FRONT\_LONG}           & Variância bloqueio longitudinal frontal   & \num{25,0}    & $5{,}0^2$ \si{\milli\metre\squared} \\
-    \texttt{EST\_R\_WALL\_THETA} / \texttt{EDGE} & Variância angular / borda longitudinal    & \num{1,6e-3} / \num{16,0} & \si{\radian\squared} / \si{\milli\metre\squared} \\
-    \texttt{SLIP\_RESIDUAL\_\allowbreak THRESH\_MM\_S} & Limiar de detecção de \textit{slip} & \num{95,0}    & \si{\milli\metre\per\second} (\texttt{robot\_params.h}) \\
+    \texttt{EST\_R\_WALL\_FRONT\_LONG}           & Variância frontal IR ($\le\SI{130}{\milli\metre}$) & \num{25,0}    & $5{,}0^2$ \si{\milli\metre\squared} \\
+    \texttt{EST\_R\_WALL\_THETA} / \texttt{EDGE} & Variância angular / borda longitudinal    & \num{2,025e-3} / \num{16,0} & \si{\radian\squared} / \si{\milli\metre\squared} \\
+    \texttt{SLIP\_RESIDUAL\_\allowbreak THRESH / ACC / W} & Limiares \textit{slip} ($v$, $r_a$, $\Delta\omega$) & \num{95,0} / \num{2,2} / \num{0,85} & \si{\milli\metre\per\second}, \si{\metre\per\second\squared}, \si{\radian\per\second} \\
+    \texttt{COLLISION\_ACC\_PEAK / LAT / DIFF}   & Impacto frontal / lateral / $r_a$         & \num{4,8} / \num{5,5} / \num{3,8} & \si{\metre\per\second\squared} (\texttt{robot\_params.h}) \\
+    \texttt{COLLISION\_DV\_IMPULSE / PERSIST}    & Impulso \textit{wheelspin} e persistência & \num{110,0} / \num{18} & \si{\milli\metre\per\second} / \si{\milli\second} \\
+    \texttt{BUMP\_ACC\_Z\_THRESH / HOLD\_MS}     & Limiar vertical de buraco ($a_{b,z}$) e retenção & \num{2,8} / \num{80} & \si{\metre\per\second\squared} / \si{\milli\second} \\
+    \texttt{ZUPT\_VEL / GYRO / ACC / HOLD}       & Limiares e janela ZUPT oportunístico      & \num{6,0}/\num{0,06}/\num{0,45}/\num{35} & \si{\milli\metre\per\second}, \si{\radian\per\second}, \si{\metre\per\second\squared}, \si{\milli\second} \\
+    \texttt{KF\_R\_ZUPT\_V / W / BWZ}            & Variâncias ZUPT ($v$, $\omega$, $\biasWz$) & \num{1,0} / \num{1e-4} / \num{4e-4} & \texttt{kinematics\_fusion.c} \\
     \texttt{EST\_SLIP\_INFLATE\_\allowbreak FACTOR} & Inflação $\measR_{\mathrm{enc}}$ no \textit{slip} & \num{25,0} & multiplicador \\
-    \texttt{IMU\_BIAS\_WZ\_MAX\_ABS\_RAD\_S}     & Teto de segurança para deriva de $\biasWz$ & \num{0,035}  & \si{\radian\per\second} (\texttt{robot\_params.h}) \\
-    $\diag{\procQ}$ (\texttt{state\_estimator.c}) & Ruído processo ($s_a = \min(30, r_a)$) & \multicolumn{2}{>{\raggedright\arraybackslash}p{5.8cm}@{}}{$[0{,}02\Delta t,\; 0{,}02\Delta t,\; 10^{-5}\Delta t,$ \newline $2{,}0{\cdot}10^5\Delta t^2 s_a,\; 9000\Delta t^2,\; 2{\cdot}10^{-7}\Delta t]$} \\
+    \texttt{IMU\_BIAS\_WZ / AX\_MAX\_ABS}        & Tetos físicos seguros de $\biasWz$ e $b_{ax}$ & \num{0,035} / \num{0,85} & \si{\radian\per\second} / \si{\metre\per\second\squared} \\
+    $\diag{\procQ}$ (\texttt{kinematics\_fusion.c}) & Ruído processo ($s_a = \min(30, r_a)$) & \multicolumn{2}{>{\raggedright\arraybackslash}p{5.8cm}@{}}{$[0{,}02\Delta t,\; 0{,}02\Delta t,\; 10^{-5}\Delta t,$ \newline $2{,}0{\cdot}10^5\Delta t^2 s_a,\; 9000\Delta t^2,\; 2{\cdot}10^{-7}\Delta t]$} \\
     $\diag{\covEKF_0}$ (reset EKF)               & Covariância inicial após reset de pose    & \multicolumn{2}{>{\raggedright\arraybackslash}p{5.8cm}@{}}{$[20{,}0;\; 20{,}0;\; 0{,}015;\; 80{,}0;\; 0{,}20;\; 0{,}0008]$} \\
     \bottomrule
   \end{tabular}
@@ -293,11 +300,12 @@ estados, a supervisão de aceno/\textit{stall} e os limites da competição X~TU
     \texttt{SOLVER\_TURN90\_\allowbreak OVERHEAD\_MS} & Penalidade por pivô estrito de \SI{90}{\deg} & \num{680,0} & \si{\milli\second} (\texttt{maze\_solver.c}) \\
     \texttt{SOLVER\_UTURN180\_\allowbreak PENALTY\_MS} & Penalidade por reversão $2\times\SI{90}{\deg}$ & \num{1400,0} & \si{\milli\second} (\texttt{maze\_solver.c}) \\
     \texttt{SOLVER\_A\_STAR\_\allowbreak MIN\_STEP\_MS} & Custo mínimo admissível ($\num{0,95}\cdot\frac{175}{0,44}$) & \num{377,84} & \si{\milli\second} (\texttt{maze\_solver.c}) \\
-    Critério \texttt{fast\_run\_ready}           & Razão de otimalidade ($\tOpt / \tKnown$)  & $\ge \num{0,98}$ & \texttt{maze\_solver.c} \\
+    Critério \texttt{fast\_run\_ready}           & Razão ($\tOpt / \tKnown$) ou rota livre   & $\ge \num{0,98}$ & \texttt{maze\_solver.c} \\
+    \texttt{RELOC\_MISMATCH / CONF / MARGIN}     & Gatilho e aprovação HMM (\texttt{maze\_reloc.c}) & \num{3} / \num{0,62} / \num{0,18} & passos / prob. (\texttt{robot\_params.h}) \\
     \texttt{SUP\_MAX\_FAST\_SEGS}                & Capacidade do buffer de segmentos PSRAM   & \num{384}     & segs (\texttt{supervisor.c}) \\
     \texttt{SUP\_EXPLORE\_SETTLE\_US} / \texttt{STEP} & Assentamento centro / entre passos   & \num{60} / \num{40} & \si{\milli\second} (\texttt{supervisor.c}) \\
-    \texttt{SUP\_STALL\_RECOVERY\_\allowbreak BACK\_MM} & Recuo de recuperação pós-\textit{stall} & \num{45,0} & \si{\milli\metre} (\texttt{supervisor.c}) \\
-    \texttt{SUP\_MAX\_STALL\_RECOVERIES}         & Tentativas antes de \texttt{STATE\_FAULT} & \num{3}       & ciclos (\texttt{supervisor.c}) \\
+    \texttt{SUP\_STALL\_RECOVERY\_\allowbreak BACK / ZUPT} & Recuo frontal curto e espera ZUPT  & \num{35,0} / \num{60} & \si{\milli\metre} / \si{\milli\second} (\texttt{supervisor.c}) \\
+    \texttt{SUP\_MAX\_STALL\_RECOVERIES}         & Tentativas pós-impacto antes de \texttt{FAULT} & \num{6}  & ciclos (\texttt{supervisor.c}) \\
     \texttt{HMI\_BTN\_DEBOUNCE\_MS} / \texttt{MULTI} & \textit{Debounce} e janela multiclique & \num{25} / \num{380} & \si{\milli\second} (\texttt{robot\_params.h}) \\
     \texttt{HMI\_LONG\_PRESS\_MS} / \texttt{COUNT} & Pressão longa e contagem regressiva     & \num{1000} / \num{2000} & \si{\milli\second} (\texttt{robot\_params.h}) \\
     \texttt{HMI\_WAVE\_TRIGGER\_MM}              & Limiar de aceno frontal sem toque         & \num{60,0}    & \si{\milli\metre} (\texttt{robot\_params.h}) \\
@@ -381,23 +389,23 @@ memória de todos os módulos medido por \texttt{idf.py size-components}.
     \toprule
     \textbf{Arquivo de Biblioteca} & \textbf{Total (\si{\byte})} & \textbf{DRAM (\si{\byte})} & \textbf{IRAM (\si{\byte})} & \textbf{Flash C. (\si{\byte})} & \textbf{Flash D. (\si{\byte})} & \textbf{PSRAM (\si{\byte})} \\
     \midrule
-    \texttt{libmm\_kinematics.a}   & \num{59046} & \num{11286} & \num{0}   & \num{47604} & \num{156} & \num{0}     \\
-    \texttt{libmm\_supervisor.a}   & \num{55057} & \num{11297} & \num{0}   & \num{15992} & \num{96}  & \num{27672} \\
-    \texttt{libmm\_maze\_solver.a} & \num{28174} & \num{98}    & \num{0}   & \num{5004}  & \num{8}   & \num{23064} \\
-    \texttt{libmm\_topic\_bus.a}   & \num{23580} & \num{20290} & \num{0}   & \num{3290}  & \num{0}   & \num{0}     \\
-    \texttt{libmm\_console\_viz.a} & \num{21968} & \num{4809}  & \num{0}   & \num{8967}  & \num{0}   & \num{8192}  \\
-    \texttt{libmm\_maze\_map.a}    & \num{12393} & \num{4234}  & \num{0}   & \num{8135}  & \num{24}  & \num{0}     \\
-    \texttt{libmm\_drv\_motors.a}  & \num{9627}  & \num{4067}  & \num{0}   & \num{5185}  & \num{375} & \num{0}     \\
-    \texttt{libmm\_motion\_ctrl.a} & \num{9423}  & \num{221}   & \num{0}   & \num{9178}  & \num{24}  & \num{0}     \\
+    \texttt{libmm\_kinematics.a}   & \num{61999} & \num{11375} & \num{0}   & \num{50468} & \num{156} & \num{0}     \\
+    \texttt{libmm\_supervisor.a}   & \num{58273} & \num{11305} & \num{0}   & \num{17652} & \num{96}  & \num{29220} \\
+    \texttt{libmm\_maze\_solver.a} & \num{29709} & \num{98}    & \num{0}   & \num{6539}  & \num{8}   & \num{23064} \\
+    \texttt{libmm\_topic\_bus.a}   & \num{23588} & \num{20298} & \num{0}   & \num{3290}  & \num{0}   & \num{0}     \\
+    \texttt{libmm\_console\_viz.a} & \num{21253} & \num{4809}  & \num{0}   & \num{8252}  & \num{0}   & \num{8192}  \\
+    \texttt{libmm\_maze\_map.a}    & \num{19679} & \num{5434}  & \num{0}   & \num{14213} & \num{32}  & \num{0}     \\
+    \texttt{libmm\_drv\_motors.a}  & \num{9967}  & \num{4067}  & \num{0}   & \num{5525}  & \num{375} & \num{0}     \\
+    \texttt{libmm\_motion\_ctrl.a} & \num{9746}  & \num{221}   & \num{0}   & \num{9501}  & \num{24}  & \num{0}     \\
     \texttt{libmm\_drv\_apds9960.a}& \num{9256}  & \num{4521}  & \num{0}   & \num{4622}  & \num{113} & \num{0}     \\
     \texttt{libmm\_hmi.a}          & \num{7308}  & \num{3817}  & \num{138} & \num{3231}  & \num{122} & \num{0}     \\
     \texttt{libmm\_drv\_lsm6ds3.a} & \num{6742}  & \num{4225}  & \num{29}  & \num{2409}  & \num{79}  & \num{0}     \\
-    \texttt{libmm\_ml\_adaptive.a} & \num{5460}  & \num{152}   & \num{0}   & \num{5176}  & \num{132} & \num{0}     \\
+    \texttt{libmm\_ml\_adaptive.a} & \num{5656}  & \num{152}   & \num{0}   & \num{5372}  & \num{132} & \num{0}     \\
     \texttt{libmm\_trajectory.a}   & \num{4454}  & \num{0}     & \num{0}   & \num{4406}  & \num{48}  & \num{0}     \\
     \texttt{libmm\_hal\_i2c.a}     & \num{3738}  & \num{200}   & \num{0}   & \num{3342}  & \num{196} & \num{0}     \\
     \texttt{libmm\_storage.a}      & \num{2188}  & \num{305}   & \num{0}   & \num{1883}  & \num{0}   & \num{0}     \\
     \texttt{libmain.a}             & \num{1441}  & \num{0}     & \num{0}   & \num{1441}  & \num{0}   & \num{0}     \\
     \bottomrule
   \end{tabular}
-  \fonte{Medições reais de \texttt{idf.py size-components} registradas em \texttt{PROJECT\_MAP.md} (2026).}
+  \fonte{Medições reais obtidas via \texttt{idf.py size-components} sobre o firmware ESP-IDF v6.1 compilado (2026).}
 \end{table}
