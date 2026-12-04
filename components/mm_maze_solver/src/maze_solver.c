@@ -766,6 +766,27 @@ esp_err_t solver_dijkstra_weighted(const maze_map_t *map,
  * ========================================================================== */
 
 /**
+ * @brief Verifica se todas as transições de `path` já estão confirmadas como livres (`!optimistic`).
+ */
+static bool prv_path_is_fully_known(const maze_map_t *map, const maze_path_t *path)
+{
+    if ((map == NULL) || (path == NULL) || (path->length == 0U) || (path->length > MAZE_MAX_PATH_LEN)) {
+        return false;
+    }
+    if (path->length == 1U) {
+        return true;
+    }
+    for (uint16_t i = 0U; (i + 1U) < path->length; i++) {
+        const uint8_t cx = path->cells[i][0];
+        const uint8_t cy = path->cells[i][1];
+        if (!prv_can_traverse(map, cx, cy, path->dirs[i], false, NULL, NULL)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
  * @brief Localiza a primeira célula/aresta desconhecida ao longo da rota otimista
  *        para direcionar investigação de atalho oculto.
  */
@@ -859,14 +880,31 @@ esp_err_t solver_check_optimality(const maze_map_t *map,
     bool ready = false;
 
     if (known_err == ESP_OK) {
-        /* Critério de otimalidade X TUR: rota conhecida dentro de 2% do ótimo teórico */
-        if ((float)s_opt_path_buf.t_opt_ms >= 0.98f * (float)known_dst->t_known_ms) {
+        /* Critério de otimalidade X TUR: rota conhecida dentro de 2% do ótimo teórico,
+         * OU a própria rota otimista já tem 100% de suas arestas confirmadas como livres. */
+        if (prv_path_is_fully_known(map, &s_opt_path_buf) ||
+            ((float)s_opt_path_buf.t_opt_ms >= 0.98f * (float)known_dst->t_known_ms)) {
             ready = true;
+            if (prv_path_is_fully_known(map, &s_opt_path_buf) &&
+                (s_opt_path_buf.t_opt_ms <= known_dst->t_known_ms)) {
+                const uint32_t t_opt_saved = s_opt_path_buf.t_opt_ms;
+                *known_dst = s_opt_path_buf;
+                known_dst->t_known_ms = t_opt_saved;
+                known_dst->t_opt_ms = t_opt_saved;
+            }
             tx = map->start_x;
             ty = map->start_y;
         } else {
             prv_find_first_unknown_on_path(map, &s_opt_path_buf, &tx, &ty);
         }
+    } else if (prv_path_is_fully_known(map, &s_opt_path_buf)) {
+        const uint32_t t_opt_saved = s_opt_path_buf.t_opt_ms;
+        *known_dst = s_opt_path_buf;
+        known_dst->t_known_ms = t_opt_saved;
+        known_dst->t_opt_ms = t_opt_saved;
+        ready = true;
+        tx = map->start_x;
+        ty = map->start_y;
     } else {
         known_dst->t_known_ms = UINT32_MAX;
         prv_find_first_unknown_on_path(map, &s_opt_path_buf, &tx, &ty);
@@ -884,8 +922,188 @@ esp_err_t solver_check_optimality(const maze_map_t *map,
     return ESP_OK;
 }
 
+esp_err_t solver_find_nearest_unknown_on_opt_path(const maze_map_t *map,
+                                                  uint8_t start_x, uint8_t start_y,
+                                                  maze_dir_t start_dir,
+                                                  uint8_t robot_x, uint8_t robot_y,
+                                                  uint8_t *out_tx, uint8_t *out_ty)
+{
+    if ((map == NULL) || (out_tx == NULL) || (out_ty == NULL)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if ((map->size < 2U) || (map->size > MAZE_MAX_SIZE) ||
+        (start_x >= map->size) || (start_y >= map->size) ||
+        (robot_x >= map->size) || (robot_y >= map->size) ||
+        ((uint8_t)start_dir >= 4U) || (map->goal_count == 0U)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    esp_err_t err = prv_acquire_solver_lock();
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    const esp_err_t opt_err = prv_dijkstra_unlocked(map, start_x, start_y, start_dir,
+                                                    map->goal_cells, map->goal_count,
+                                                    true, &s_opt_path_buf);
+    if ((opt_err != ESP_OK) || (s_opt_path_buf.length == 0U)) {
+        prv_release_solver_lock();
+        return (opt_err != ESP_OK) ? opt_err : ESP_ERR_NOT_FOUND;
+    }
+
+    const uint8_t r_seed[1][2] = { { robot_x, robot_y } };
+    prv_compute_flood_field(map, r_seed, 1U, s_ff_dist);
+
+    uint16_t best_d = SOLVER_INF_DIST;
+    uint8_t best_x = robot_x;
+    uint8_t best_y = robot_y;
+    bool found = false;
+
+    /* Prioridade 1: ponta desconhecida da rota otimista com menor distância até o robô */
+    for (uint16_t i = 0U; (i + 1U) < s_opt_path_buf.length; i++) {
+        const uint8_t cx = s_opt_path_buf.cells[i][0];
+        const uint8_t cy = s_opt_path_buf.cells[i][1];
+        const uint8_t bit = (uint8_t)(1U << (uint8_t)s_opt_path_buf.dirs[i]);
+        if ((map->grid[cx][cy].known_mask & bit) != 0U) {
+            continue;
+        }
+        const uint8_t nx = s_opt_path_buf.cells[i + 1U][0];
+        const uint8_t ny = s_opt_path_buf.cells[i + 1U][1];
+
+        /* Se o robô já está em (cx, cy), aponta diretamente para (nx, ny) para cruzar e confirmar */
+        const uint8_t cand_x = ((cx == robot_x) && (cy == robot_y)) ? nx : cx;
+        const uint8_t cand_y = ((cx == robot_x) && (cy == robot_y)) ? ny : cy;
+        const uint16_t d = s_ff_dist[cand_x][cand_y];
+        if ((d < SOLVER_INF_DIST) && (!found || (d < best_d))) {
+            found = true;
+            best_d = d;
+            best_x = cand_x;
+            best_y = cand_y;
+        }
+    }
+
+    /* Prioridade 2: célula ainda não visitada sobre a rota otimista */
+    if (!found) {
+        for (uint16_t i = 0U; i < s_opt_path_buf.length; i++) {
+            const uint8_t cx = s_opt_path_buf.cells[i][0];
+            const uint8_t cy = s_opt_path_buf.cells[i][1];
+            if (map->grid[cx][cy].visited_count == 0U) {
+                const uint16_t d = s_ff_dist[cx][cy];
+                if ((d < SOLVER_INF_DIST) && (!found || (d < best_d))) {
+                    found = true;
+                    best_d = d;
+                    best_x = cx;
+                    best_y = cy;
+                }
+            }
+        }
+    }
+
+    if (!found) {
+        prv_find_first_unknown_on_path(map, &s_opt_path_buf, &best_x, &best_y);
+    }
+
+    *out_tx = best_x;
+    *out_ty = best_y;
+    prv_release_solver_lock();
+    return ESP_OK;
+}
+
+esp_err_t solver_plan_return_path(const maze_map_t *map,
+                                  const maze_path_t *best_fwd_path,
+                                  uint8_t cur_x, uint8_t cur_y, maze_dir_t cur_dir,
+                                  maze_path_t *out_return_path)
+{
+    if ((map == NULL) || (out_return_path == NULL)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if ((map->size < 2U) || (map->size > MAZE_MAX_SIZE) ||
+        (cur_x >= map->size) || (cur_y >= map->size) || ((uint8_t)cur_dir >= 4U)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    memset(out_return_path, 0, sizeof(*out_return_path));
+    out_return_path->t_known_ms = UINT32_MAX;
+    out_return_path->t_opt_ms = UINT32_MAX;
+
+    /* 1. Tenta inverter exatamente a melhor rota encontrada (`best_fwd_path`) até `start` */
+    if ((best_fwd_path != NULL) && (best_fwd_path->length >= 2U) &&
+        (best_fwd_path->length <= MAZE_MAX_PATH_LEN)) {
+        int32_t match_idx = -1;
+        for (int32_t i = (int32_t)best_fwd_path->length - 1; i >= 0; i--) {
+            if ((best_fwd_path->cells[i][0] == cur_x) && (best_fwd_path->cells[i][1] == cur_y)) {
+                match_idx = i;
+                break;
+            }
+        }
+
+        if (match_idx == 0) {
+            out_return_path->length = 1U;
+            out_return_path->cells[0][0] = cur_x;
+            out_return_path->cells[0][1] = cur_y;
+            out_return_path->dirs[0] = cur_dir;
+            out_return_path->t_known_ms = 0U;
+            out_return_path->t_opt_ms = 0U;
+            return ESP_OK;
+        }
+
+        if (match_idx > 0) {
+            bool valid_rev = true;
+            for (uint16_t k = 0U; k <= (uint16_t)match_idx; k++) {
+                const uint16_t src = (uint16_t)match_idx - k;
+                out_return_path->cells[k][0] = best_fwd_path->cells[src][0];
+                out_return_path->cells[k][1] = best_fwd_path->cells[src][1];
+            }
+            for (uint16_t k = 0U; k < (uint16_t)match_idx; k++) {
+                const int dx = (int)out_return_path->cells[k + 1U][0] - (int)out_return_path->cells[k][0];
+                const int dy = (int)out_return_path->cells[k + 1U][1] - (int)out_return_path->cells[k][1];
+                maze_dir_t step_d = DIR_NORTH;
+                if (dx == 1)       { step_d = DIR_EAST; }
+                else if (dx == -1) { step_d = DIR_WEST; }
+                else if (dy == 1)  { step_d = DIR_NORTH; }
+                else if (dy == -1) { step_d = DIR_SOUTH; }
+                else {
+                    valid_rev = false;
+                    break;
+                }
+                if (!prv_can_traverse(map, out_return_path->cells[k][0], out_return_path->cells[k][1],
+                                      step_d, true, NULL, NULL)) {
+                    valid_rev = false;
+                    break;
+                }
+                out_return_path->dirs[k] = step_d;
+            }
+            if (valid_rev) {
+                out_return_path->length = (uint16_t)match_idx + 1U;
+                out_return_path->dirs[out_return_path->length - 1U] =
+                    out_return_path->dirs[out_return_path->length - 2U];
+                out_return_path->t_known_ms = best_fwd_path->t_known_ms;
+                out_return_path->t_opt_ms = best_fwd_path->t_opt_ms;
+                return ESP_OK;
+            }
+            memset(out_return_path, 0, sizeof(*out_return_path));
+        }
+    }
+
+    /* 2. Fora da melhor rota de ida: calcula retorno direto ótimo pelas arestas conhecidas */
+    esp_err_t err = prv_acquire_solver_lock();
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    const uint8_t start_seed[1][2] = { { map->start_x, map->start_y } };
+    err = prv_dijkstra_unlocked(map, cur_x, cur_y, cur_dir, start_seed, 1U, false, out_return_path);
+    if (err != ESP_OK) {
+        /* Fallback otimista caso falte confirmação formal em alguma célula do retorno */
+        err = prv_dijkstra_unlocked(map, cur_x, cur_y, cur_dir, start_seed, 1U, true, out_return_path);
+    }
+
+    prv_release_solver_lock();
+    return err;
+}
+
 /* ============================================================================
- * Retorno Inteligente ao Início (`d_start + d_goal`)
+ * Retorno Inteligente ao Início (`d_start` estrito após convergência)
  * ========================================================================== */
 
 esp_err_t solver_return_explore_step(const maze_map_t *map,
@@ -909,7 +1127,6 @@ esp_err_t solver_return_explore_step(const maze_map_t *map,
 
     const uint8_t start_seed[1][2] = { { map->start_x, map->start_y } };
     prv_compute_flood_field(map, start_seed, 1U, s_ff_dist);
-    prv_compute_flood_field(map, map->goal_cells, map->goal_count, s_ff_dist_aux);
 
     const uint16_t d_cur_start = s_ff_dist[cur_x][cur_y];
     if (d_cur_start == SOLVER_INF_DIST) {
@@ -924,62 +1141,77 @@ esp_err_t solver_return_explore_step(const maze_map_t *map,
         return ESP_OK;
     }
 
-    /* Comprimento otimista global entre largada e meta para filtrar desvios promissores */
-    const uint16_t l_opt = s_ff_dist_aux[map->start_x][map->start_y];
+    /* Se a melhor rota para Fast Run já está pronta, proíbe desvios exploratórios na volta */
+    if (!map->fast_run_ready) {
+        prv_compute_flood_field(map, map->goal_cells, map->goal_count, s_ff_dist_aux);
+        const uint16_t l_opt = s_ff_dist_aux[map->start_x][map->start_y];
 
-    /* 1. Tenta aproveitar vizinho não visitado com baixo `d_start + d_goal` sem afastar da volta */
-    uint16_t best_metric = 0xFFFFU;
-    uint16_t best_tie = 0xFFFFU;
-    uint8_t cand_x = cur_x;
-    uint8_t cand_y = cur_y;
-    maze_dir_t cand_dir = cur_dir;
-    bool found_unvisited_detour = false;
-
-    for (uint8_t d = 0U; d < 4U; d++) {
-        uint8_t nx = 0U;
-        uint8_t ny = 0U;
-        const maze_dir_t dir = (maze_dir_t)d;
-        if (!prv_can_traverse(map, cur_x, cur_y, dir, true, &nx, &ny)) {
-            continue;
-        }
-        const uint16_t ds = s_ff_dist[nx][ny];
-        const uint16_t dg = s_ff_dist_aux[nx][ny];
-        if ((ds == SOLVER_INF_DIST) || (dg == SOLVER_INF_DIST)) {
-            continue;
-        }
-        const maze_cell_t *nb = &map->grid[nx][ny];
-        if ((nb->visited_count > 0U) || ((nb->flags & CELL_FLAG_DEAD_END) != 0U)) {
-            continue;
+        /* Avalia se existe de fato potencial atalho em rota otimista vs conhecida antes de desviar */
+        bool need_shortcut_probe = false;
+        const esp_err_t opt_e = prv_dijkstra_unlocked(map, map->start_x, map->start_y, DIR_NORTH,
+                                                      map->goal_cells, map->goal_count, true, &s_opt_path_buf);
+        const esp_err_t knw_e = prv_dijkstra_unlocked(map, map->start_x, map->start_y, DIR_NORTH,
+                                                      map->goal_cells, map->goal_count, false, &s_known_path_buf);
+        if ((opt_e == ESP_OK) && ((knw_e != ESP_OK) || ((float)s_opt_path_buf.t_opt_ms < 0.98f * (float)s_known_path_buf.t_known_ms))) {
+            need_shortcut_probe = true;
         }
 
-        const uint16_t sum_sg = (uint16_t)(ds + dg);
-        const bool competitive = (l_opt == SOLVER_INF_DIST) || (sum_sg <= (uint16_t)(l_opt + 2U));
-        const bool safe_progress = (ds <= (uint16_t)(d_cur_start + 1U));
-        if (!competitive || !safe_progress) {
-            continue;
-        }
+        if (need_shortcut_probe) {
+            uint16_t best_metric = 0xFFFFU;
+            uint16_t best_tie = 0xFFFFU;
+            uint8_t cand_x = cur_x;
+            uint8_t cand_y = cur_y;
+            maze_dir_t cand_dir = cur_dir;
+            bool found_unvisited_detour = false;
 
-        const uint16_t tie = prv_flood_tiebreak_score(map, nx, ny, cur_dir, dir);
-        if (!found_unvisited_detour || (sum_sg < best_metric) ||
-            ((sum_sg == best_metric) && (tie < best_tie))) {
-            found_unvisited_detour = true;
-            best_metric = sum_sg;
-            best_tie = tie;
-            cand_x = nx;
-            cand_y = ny;
-            cand_dir = dir;
+            for (uint8_t d = 0U; d < 4U; d++) {
+                uint8_t nx = 0U;
+                uint8_t ny = 0U;
+                const maze_dir_t dir = (maze_dir_t)d;
+                if (!prv_can_traverse(map, cur_x, cur_y, dir, true, &nx, &ny)) {
+                    continue;
+                }
+                const uint16_t ds = s_ff_dist[nx][ny];
+                const uint16_t dg = s_ff_dist_aux[nx][ny];
+                if ((ds == SOLVER_INF_DIST) || (dg == SOLVER_INF_DIST)) {
+                    continue;
+                }
+                const maze_cell_t *nb = &map->grid[nx][ny];
+                if ((nb->visited_count > 0U) || ((nb->flags & CELL_FLAG_DEAD_END) != 0U)) {
+                    continue;
+                }
+
+                const uint16_t sum_sg = (uint16_t)(ds + dg);
+                const bool competitive = (l_opt == SOLVER_INF_DIST) || (sum_sg <= (uint16_t)(l_opt + 2U));
+                /* Jamais se afasta da largada (`ds <= d_cur_start`, nunca `+ 1`) */
+                const bool monotonic_return = (ds <= d_cur_start);
+                if (!competitive || !monotonic_return) {
+                    continue;
+                }
+
+                const uint16_t tie = prv_flood_tiebreak_score(map, nx, ny, cur_dir, dir);
+                if (!found_unvisited_detour || (sum_sg < best_metric) ||
+                    ((sum_sg == best_metric) && (tie < best_tie))) {
+                    found_unvisited_detour = true;
+                    best_metric = sum_sg;
+                    best_tie = tie;
+                    cand_x = nx;
+                    cand_y = ny;
+                    cand_dir = dir;
+                }
+            }
+
+            if (found_unvisited_detour) {
+                *out_next_x = cand_x;
+                *out_next_y = cand_y;
+                *out_next_dir = cand_dir;
+                prv_release_solver_lock();
+                return ESP_OK;
+            }
         }
     }
 
-    if (found_unvisited_detour) {
-        *out_next_x = cand_x;
-        *out_next_y = cand_y;
-        *out_next_dir = cand_dir;
-        prv_release_solver_lock();
-        return ESP_OK;
-    }
-
-    /* 2. Sem desvio promissor: segue gradiente estritamente decrescente até (start_x, start_y) */
+    /* Segue gradiente decrescente direto até (start_x, start_y) */
     err = prv_pick_flood_neighbor(map, s_ff_dist, cur_x, cur_y, cur_dir,
                                   out_next_x, out_next_y, out_next_dir);
 

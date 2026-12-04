@@ -53,6 +53,8 @@ typedef struct {
     float vib_energy_ema;   /**< Energia suavizada da vibração mecânica de alta frequência */
     float noise_baseline;   /**< Assinatura basal de ruído aprendida por LMS em repouso/reta limpa */
     float gyro_noise_sigma; /**< Desvio padrão online estimado do ruído do giroscópio em Z (rad/s) */
+    float spike_suppressed_rad_s; /**< Excesso angular retido em 1 amostra suspeita de glitch para eventual restituição em pulso físico multi-amostra */
+    uint8_t spike_consec;   /**< Contador de amostras consecutivas no mesmo sentido de guinada (0=limpo, 1=1ª retenção, >=2=choque real liberado) */
     uint32_t sample_idx;    /**< Contador de amostras processadas */
     bool initialized;       /**< Flag de inicialização dos estados */
 } ml_heading_vib_filter_t;

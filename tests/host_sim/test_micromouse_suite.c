@@ -25,6 +25,8 @@
 #include <string.h>
 
 #include "calib_types.h"
+#include "kinematics_fusion.h"
+#include "maze_reloc.h"
 #include "maze_solver.h"
 #include "maze_types.h"
 #include "ml_adaptive.h"
@@ -1532,6 +1534,507 @@ static void test_suite9_motor_polarity_and_smooth_90_pivots(void)
  * Ponto de Entrada Principal da Suíte de Testes
  * ========================================================================== */
 
+/* ============================================================================
+ * SUÍTE 10: Detecção Colisão/Patinagem, Buracos (a_z), ZUPT e Cross-Track Aberto
+ * ========================================================================== */
+
+static void test_suite10_collision_slip_bump_zupt_and_open_ct(void)
+{
+    printf("[Suite 10] Colisao, patinagem, buraco vertical, ZUPT e seguimento CT sem paredes...\n");
+
+    /* 10A. Filtro ML anti-spike + conservação integral de guinada durante impacto contínuo */
+    ml_heading_vib_filter_t filt;
+    ml_heading_vib_init(&filt);
+    const float a_zero[3] = {0.0f, 0.0f, 0.0f};
+    const float w_zero[3] = {0.0f, 0.0f, 0.0f};
+    ml_heading_vib_out_t vout = {0};
+
+    for (int i = 0; i < 60; i++) {
+        ml_heading_vib_step(&filt, a_zero, w_zero, 0.001f, false, &vout);
+    }
+
+    /* Glitch de 1 ms (+6.5 rad/s): deve ser suprimido e congelar adaptação de bias */
+    const float w_glitch[3] = {0.0f, 0.0f, 6.5f};
+    ml_heading_vib_step(&filt, a_zero, w_glitch, 0.001f, false, &vout);
+    TEST_ASSERT(vout.bias_freeze, "Glitch de 1 amostra deve congelar bias_wz no EKF");
+    TEST_ASSERT(fabsf(vout.omega_ekf_rad_s) < 1.0f,
+                "Glitch de 1 amostra suprimido na saida EKF (ekf=%.3f rad/s)",
+                (double)vout.omega_ekf_rad_s);
+
+    for (int i = 0; i < 30; i++) {
+        ml_heading_vib_step(&filt, a_zero, w_zero, 0.001f, false, &vout);
+    }
+
+    /* Impacto multi-amostra real (8 ms a +0.50 rad/s = +0.0040 rad): deve conservar integral */
+    const float w_impact[3] = {0.0f, 0.0f, 0.50f};
+    float int_ekf_rad = 0.0f;
+    const float int_raw_rad = 8.0f * 0.50f * 0.001f;
+    for (int i = 0; i < 8; i++) {
+        ml_heading_vib_step(&filt, a_zero, w_impact, 0.001f, false, &vout);
+        int_ekf_rad += vout.omega_ekf_rad_s * 0.001f;
+    }
+    for (int i = 0; i < 35; i++) {
+        ml_heading_vib_step(&filt, a_zero, w_zero, 0.001f, false, &vout);
+        int_ekf_rad += vout.omega_ekf_rad_s * 0.001f;
+    }
+    TEST_ASSERT(fabsf(int_ekf_rad - int_raw_rad) < 0.0008f,
+                "Integral angular preservada em impacto continuo (ekf=%.5f vs raw=%.5f rad)",
+                (double)int_ekf_rad, (double)int_raw_rad);
+
+    /* 10B. Buraco vertical no piso (a_body_z > limiar): protege theta_3D e congela b_wz mesmo com w_enc espúrio */
+    kin_fusion_ctx_t kf_bump;
+    kin_fusion_init(&kf_bump, 90.0f, 90.0f, (float)(TEST_PI * 0.5));
+    kin_fusion_in_t kin = {
+        .dt_s = 0.001f,
+        .has_imu = true,
+        .imu_fresh = true,
+        .a_cm_x_m_s2 = 0.0f,
+        .a_cm_y_m_s2 = 0.0f,
+        .a_body_z_m_s2 = 0.0f,
+        .w_body_z_rad_s = 0.0f,
+        .vib_level = 0.05f,
+        .r_gyro_scale = 1.0f,
+        .r_accel_scale = 1.0f,
+        .bias_freeze = false,
+        .has_any_enc = true,
+        .has_enc_l = true,
+        .has_enc_r = true,
+        .enc_step_valid = true,
+        .ds_enc_step_mm = 0.26f,
+        .delta_ticks_abs = 6U,
+        .enc_vel_valid = true,
+        .v_enc_mm_s = 260.0f,
+        .w_enc_rad_s = 0.0f,
+        .enc_vel_dt_s = 0.001f,
+        .has_model_fallback = false,
+        .u_avg_cmd = 0.40f,
+        .motors_idle = false,
+        .static_state = false,
+        .turn_gating = false,
+        .is_recovery_back = false,
+        .front_wall_close = false
+    };
+    kin_fusion_out_t kout = {0};
+
+    for (int i = 0; i < 80; i++) {
+        kin_fusion_step(&kf_bump, &kin, &kout);
+    }
+    const float theta_pre_bump = kf_bump.x[2];
+    const float bwz_pre_bump = kf_bump.x[5];
+
+    /* Passagem por buraco de 15 ms com picos em a_body_z e w_enc espúrio de +3.2 rad/s */
+    kin.a_body_z_m_s2 = 6.5f;
+    kin.w_body_z_rad_s = 0.02f;
+    kin.w_enc_rad_s = 3.20f;
+    kin.bias_freeze = true;
+    bool bump_seen = false;
+    for (int i = 0; i < 15; i++) {
+        kin_fusion_step(&kf_bump, &kin, &kout);
+        if (kout.bump_detected) {
+            bump_seen = true;
+        }
+    }
+    TEST_ASSERT(bump_seen, "Buraco vertical (|a_z|=6.5 m/s^2) deve ativar bump_detected");
+    TEST_ASSERT(fabsf(kf_bump.x[5] - bwz_pre_bump) < 1e-4f,
+                "Bias b_wz congelado durante buraco (delta=%.6f rad/s)",
+                (double)fabsf(kf_bump.x[5] - bwz_pre_bump));
+    TEST_ASSERT(fabsf(kf_bump.x[2] - theta_pre_bump) < 0.015f,
+                "w_enc espurio (3.2 rad/s) no buraco nao deve desorientar theta_3D (delta=%.4f rad)",
+                (double)fabsf(kf_bump.x[2] - theta_pre_bump));
+
+    /* 10C. Convergência cross-track (CT_GAIN_K_OPEN) em pista sem paredes */
+    float open_x = 102.0f; /* +12 mm fora do eixo X=90.0 mm */
+    float open_th = (float)(TEST_PI * 0.5);
+    const float open_v = 240.0f;
+    const float open_ux = 0.0f;
+    const float open_uy = 1.0f;
+    for (int i = 0; i < 1500; i++) {
+        const float e_ct = (open_x - 90.0f) * open_uy - (0.0f) * open_ux;
+        float theta_ct = atanf((CT_GAIN_K_OPEN * e_ct) / fmaxf(open_v, CT_SOFT_VEL_MM_S));
+        if (theta_ct > CT_MAX_ANGLE_RAD) theta_ct = CT_MAX_ANGLE_RAD;
+        if (theta_ct < -CT_MAX_ANGLE_RAD) theta_ct = -CT_MAX_ANGLE_RAD;
+        const float theta_ref = (float)(TEST_PI * 0.5) + theta_ct;
+        float err_th = theta_ref - open_th;
+        while (err_th > (float)TEST_PI) err_th -= (float)(2.0 * TEST_PI);
+        while (err_th < -(float)TEST_PI) err_th += (float)(2.0 * TEST_PI);
+        open_th += 12.0f * err_th * 0.001f;
+        open_x += open_v * cosf(open_th) * 0.001f;
+    }
+    TEST_ASSERT(fabsf(open_x - 90.0f) < 1.0f,
+                "Controle cross-track sem paredes converge ao centro (|e_ct|=%.2f mm < 1.0 mm)",
+                (double)fabsf(open_x - 90.0f));
+
+    /* 10D-1. Detecção de patinagem longitudinal pura (rodas disparam, IMU quase parada, sem parede frontal) */
+    kin_fusion_ctx_t kf_slip;
+    kin_fusion_init(&kf_slip, 90.0f, 180.0f, (float)(TEST_PI * 0.5));
+    kin.a_body_z_m_s2 = 0.0f;
+    kin.w_body_z_rad_s = 0.0f;
+    kin.w_enc_rad_s = 0.0f;
+    kin.bias_freeze = false;
+    kin.v_enc_mm_s = 240.0f;
+    kin.ds_enc_step_mm = 0.24f;
+    kin.u_avg_cmd = 0.45f;
+    kin.front_wall_close = false;
+    for (int i = 0; i < 60; i++) {
+        kin_fusion_step(&kf_slip, &kin, &kout);
+    }
+
+    bool slip_seen = false;
+    bool false_col_on_slip = false;
+    kin.u_avg_cmd = 0.75f;
+    kin.a_cm_x_m_s2 = 0.15f;
+    for (int i = 0; i < 80; i++) {
+        kin.v_enc_mm_s = 240.0f + ((float)(i + 1) * 4.5f); /* +4.5 m/s^2 no encoder */
+        kin.ds_enc_step_mm = kin.v_enc_mm_s * 0.001f;
+        kin_fusion_step(&kf_slip, &kin, &kout);
+        if (kout.slip_detected) slip_seen = true;
+        if (kout.collision_detected) false_col_on_slip = true;
+    }
+    TEST_ASSERT(slip_seen && !false_col_on_slip,
+                "Patinagem pura deve acusar slip_detected sem falso alarme de colisao (slip=%d, col=%d)",
+                (int)slip_seen, (int)false_col_on_slip);
+
+    /* 10D-2. Detecção rápida (< 30 ms) de colisão em parede com wheelspin */
+    kin_fusion_ctx_t kf_col;
+    kin_fusion_init(&kf_col, 90.0f, 250.0f, (float)(TEST_PI * 0.5));
+    kin.u_avg_cmd = 0.45f;
+    kin.a_cm_x_m_s2 = 0.0f;
+    kin.v_enc_mm_s = 240.0f;
+    kin.ds_enc_step_mm = 0.24f;
+    kin.front_wall_close = false;
+    for (int i = 0; i < 60; i++) {
+        kin_fusion_step(&kf_col, &kin, &kout);
+    }
+
+    int detect_ms = -1;
+    kin.u_avg_cmd = 0.55f;
+    kin.a_cm_x_m_s2 = -9.5f;   /* Impacto frontal severo na parede */
+    kin.v_enc_mm_s = 320.0f;   /* Rodas continuam patinando contra a parede! */
+    kin.ds_enc_step_mm = 0.32f;
+    kin.front_wall_close = true;
+    for (int ms = 1; ms <= 30; ms++) {
+        kin_fusion_step(&kf_col, &kin, &kout);
+        if (kout.collision_detected && (detect_ms < 0)) {
+            detect_ms = ms;
+        }
+    }
+    TEST_ASSERT((detect_ms >= 1) && (detect_ms < 30),
+                "Colisao com wheelspin detectada em %d ms (< 30 ms exigidos)",
+                detect_ms);
+
+    /* 10E. ZUPT oportunístico: zera velocidade residual e refina b_ax / b_wz sem derivar posição */
+    kin_fusion_ctx_t kf_zupt;
+    kin_fusion_init(&kf_zupt, 90.0f, 90.0f, (float)(TEST_PI * 0.5));
+    kf_zupt.x[3] = 4.0f;
+    kf_zupt.x[4] = 0.03f;
+
+    const kin_fusion_in_t kin_stop = {
+        .dt_s = 0.001f,
+        .has_imu = true,
+        .imu_fresh = true,
+        .a_cm_x_m_s2 = 0.26f,
+        .a_cm_y_m_s2 = 0.0f,
+        .a_body_z_m_s2 = 0.0f,
+        .w_body_z_rad_s = 0.022f,
+        .vib_level = 0.01f,
+        .r_gyro_scale = 1.0f,
+        .r_accel_scale = 1.0f,
+        .bias_freeze = false,
+        .has_any_enc = true,
+        .has_enc_l = true,
+        .has_enc_r = true,
+        .enc_step_valid = true,
+        .ds_enc_step_mm = 0.0f,
+        .delta_ticks_abs = 0U,
+        .enc_vel_valid = true,
+        .v_enc_mm_s = 0.0f,
+        .w_enc_rad_s = 0.0f,
+        .enc_vel_dt_s = 0.001f,
+        .has_model_fallback = false,
+        .u_avg_cmd = 0.0f,
+        .motors_idle = true,
+        .static_state = true,
+        .turn_gating = false,
+        .is_recovery_back = false,
+        .front_wall_close = false
+    };
+    for (int i = 0; i < 150; i++) {
+        kin_fusion_step(&kf_zupt, &kin_stop, &kout);
+    }
+    TEST_ASSERT(kout.zupt_active, "ZUPT oportunistico deve ativar apos ZUPT_HOLD_MS de repouso");
+    TEST_ASSERT(fabsf(kf_zupt.x[3]) < 0.05f,
+                "ZUPT deve zerar velocidade linear (v=%.4f mm/s)", (double)kf_zupt.x[3]);
+    TEST_ASSERT(kf_zupt.accel_bias_x_m_s2 > 0.10f,
+                "ZUPT deve calibrar bias b_ax residual (b_ax=%.4f m/s^2)",
+                (double)kf_zupt.accel_bias_x_m_s2);
+    TEST_ASSERT(kf_zupt.x[5] > 0.008f,
+                "ZUPT deve refinar bias giroscopio b_wz em repouso (b_wz=%.5f rad/s)",
+                (double)kf_zupt.x[5]);
+    TEST_ASSERT((fabsf(kf_zupt.x[0] - 90.0f) < 0.5f) && (fabsf(kf_zupt.x[1] - 90.0f) < 0.5f),
+                "ZUPT deve manter posicao sem deriva por dupla integracao (x=%.2f, y=%.2f)",
+                (double)kf_zupt.x[0], (double)kf_zupt.x[1]);
+}
+
+/* ============================================================================
+ * SUÍTE 11: Relocalização Topológica HMM + Reconstrução Métrica APDS-9960
+ * ========================================================================== */
+
+static void test_suite11_topological_relocalization(void)
+{
+    printf("[Suite 11] Relocalizacao topologica HMM (6x6 e 16x16 sem encoders) + trava sem paredes...\n");
+
+    /* 11A. Mapa 6x6 conhecido até a região do trajeto com erro odômico de 1 célula em X */
+    maze_map_t map6;
+    prv_init_clean_maze(&map6, 6U, GOAL_MODE_CENTER);
+    /* Corredor (0,0)->(0,1)->(0,2) dobrando Leste para (1,2)->(2,2) com canto em (2,2) */
+    prv_set_wall_sym(&map6, 0U, 0U, DIR_EAST);
+    prv_set_wall_sym(&map6, 0U, 1U, DIR_EAST);
+    prv_set_wall_sym(&map6, 0U, 2U, DIR_NORTH);
+    prv_set_wall_sym(&map6, 1U, 2U, DIR_NORTH);
+    prv_set_wall_sym(&map6, 1U, 2U, DIR_SOUTH);
+    prv_set_wall_sym(&map6, 2U, 2U, DIR_NORTH);
+    prv_set_wall_sym(&map6, 2U, 2U, DIR_EAST);
+    for (uint8_t x = 0U; x <= 2U; x++) {
+        for (uint8_t y = 0U; y <= 2U; y++) {
+            map6.grid[x][y].known_mask = WALL_ALL;
+            map6.grid[x][y].visited_count = 1U;
+        }
+    }
+
+    maze_reloc_t reloc6;
+    maze_reloc_reset(&reloc6, 6U, 0U, 0U);
+    maze_reloc_update_ir(&reloc6, &map6, DIR_NORTH, true, false, true, true, true, true);
+    maze_reloc_predict_move(&reloc6, &map6, DIR_NORTH, false); /* (0,1) */
+    maze_reloc_update_ir(&reloc6, &map6, DIR_NORTH, true, false, true, true, true, true);
+    maze_reloc_predict_move(&reloc6, &map6, DIR_NORTH, false); /* (0,2) */
+    maze_reloc_update_ir(&reloc6, &map6, DIR_NORTH, true, true, true, true, true, false);
+    maze_reloc_predict_move(&reloc6, &map6, DIR_EAST, false);  /* (1,2) */
+    maze_reloc_update_ir(&reloc6, &map6, DIR_EAST, true, false, true, true, true, true);
+    maze_reloc_predict_move(&reloc6, &map6, DIR_EAST, true);   /* (2,2) após anomalia! */
+    /* Em (2,2) virado para DIR_EAST: frente=Leste(1), esquerda=Norte(1), direita=Sul(0) */
+    maze_reloc_update_ir(&reloc6, &map6, DIR_EAST, true, true, true, true, true, false);
+
+    /* Posição real dentro de (2,2): centro (450, 450) + (+3.2, -2.5) mm => (453.2, 447.5).
+     * Borda interna da parede em (2,2) fica em 3*180 - half_wall. */
+    const float half_wall = 0.5f * MAZE_WALL_THICKNESS_MM;
+    const float true_x6 = ((2.0f + 0.5f) * MAZE_CELL_SIZE_MM) + 3.2f;
+    const float true_y6 = ((2.0f + 0.5f) * MAZE_CELL_SIZE_MM) - 2.5f;
+    const float d_front_c6 = ((3.0f * MAZE_CELL_SIZE_MM) - half_wall) - true_x6;
+    const float d_left_c6  = ((3.0f * MAZE_CELL_SIZE_MM) - half_wall) - true_y6;
+
+    maze_reloc_result_t res6 = {0};
+    const bool ok6 = maze_reloc_evaluate(&reloc6, &map6, 1U, 2U, DIR_EAST,
+                                         d_front_c6, true,
+                                         d_left_c6, true,
+                                         250.0f, false,
+                                         true, &res6);
+    TEST_ASSERT(ok6 && res6.pose_corrected,
+                "Relocalizador HMM deve corrigir erro odometrico de 1 celula em 6x6 (conf=%.2f, margin=%.2f)",
+                (double)res6.confidence, (double)res6.margin);
+    TEST_ASSERT((res6.best_x == 2U) && (res6.best_y == 2U),
+                "Celula relocalizada esperada (2,2), obtida (%u,%u)",
+                (unsigned)res6.best_x, (unsigned)res6.best_y);
+    TEST_ASSERT((fabsf(res6.fix_x_mm - true_x6) < 5.0f) && (fabsf(res6.fix_y_mm - true_y6) < 5.0f),
+                "Pose metrica reconstruida pelos APDS-9960 deve ficar < 5 mm (fix=(%.1f,%.1f) vs true=(%.1f,%.1f))",
+                (double)res6.fix_x_mm, (double)res6.fix_y_mm, (double)true_x6, (double)true_y6);
+
+    /* 11B. Mapa 16x16 com paredes distintas: recuperação de célula após deslize de 1 célula em Y */
+    static maze_map_t map16;
+    prv_init_clean_maze(&map16, 16U, GOAL_MODE_CENTER);
+    prv_set_wall_sym(&map16, 0U, 0U, DIR_EAST);
+    prv_set_wall_sym(&map16, 0U, 1U, DIR_EAST);
+    prv_set_wall_sym(&map16, 0U, 2U, DIR_EAST);
+    prv_set_wall_sym(&map16, 0U, 3U, DIR_NORTH);
+    prv_set_wall_sym(&map16, 1U, 3U, DIR_NORTH);
+    prv_set_wall_sym(&map16, 1U, 3U, DIR_EAST);
+    for (uint8_t x = 0U; x <= 2U; x++) {
+        for (uint8_t y = 0U; y <= 4U; y++) {
+            map16.grid[x][y].known_mask = WALL_ALL;
+            map16.grid[x][y].visited_count = 1U;
+        }
+    }
+
+    maze_reloc_t reloc16;
+    maze_reloc_reset(&reloc16, 16U, 0U, 0U);
+    maze_reloc_update_ir(&reloc16, &map16, DIR_NORTH, true, false, true, true, true, true);
+    maze_reloc_predict_move(&reloc16, &map16, DIR_NORTH, false); /* (0,1) */
+    maze_reloc_update_ir(&reloc16, &map16, DIR_NORTH, true, false, true, true, true, true);
+    maze_reloc_predict_move(&reloc16, &map16, DIR_NORTH, false); /* (0,2) */
+    maze_reloc_update_ir(&reloc16, &map16, DIR_NORTH, true, false, true, true, true, true);
+    maze_reloc_predict_move(&reloc16, &map16, DIR_NORTH, true);  /* (0,3) após buraco/patinagem */
+    maze_reloc_update_ir(&reloc16, &map16, DIR_NORTH, true, true, true, true, true, false);
+
+    const float true_x16 = (0.5f * MAZE_CELL_SIZE_MM) + 2.1f;
+    const float true_y16 = (3.5f * MAZE_CELL_SIZE_MM) - 3.4f;
+    const float d_front16 = ((4.0f * MAZE_CELL_SIZE_MM) - half_wall) - true_y16;
+    const float d_left16  = true_x16 - half_wall;
+
+    maze_reloc_result_t res16 = {0};
+    const bool ok16 = maze_reloc_evaluate(&reloc16, &map16, 0U, 2U, DIR_NORTH,
+                                          d_front16, true,
+                                          d_left16, true,
+                                          250.0f, false,
+                                          true, &res16);
+    TEST_ASSERT(ok16 && (res16.best_x == 0U) && (res16.best_y == 3U),
+                "Relocalizacao 16x16 deve recuperar (0,3) a partir de estimativa (0,2) (obtido (%u,%u))",
+                (unsigned)res16.best_x, (unsigned)res16.best_y);
+    TEST_ASSERT((fabsf(res16.fix_x_mm - true_x16) < 5.0f) && (fabsf(res16.fix_y_mm - true_y16) < 5.0f),
+                "Pose 16x16 reconstruida dentro de 5 mm (fix=(%.1f,%.1f) vs true=(%.1f,%.1f))",
+                (double)res16.fix_x_mm, (double)res16.fix_y_mm, (double)true_x16, (double)true_y16);
+
+    /* 11C. Pista 16x16 sem paredes: HMM nunca deve gerar teleporte falso */
+    static maze_map_t open16;
+    prv_build_ground_truth_maze(&open16, 16U, false);
+    maze_reloc_t reloc_open;
+    maze_reloc_reset(&reloc_open, 16U, 0U, 0U);
+    maze_reloc_predict_move(&reloc_open, &open16, DIR_EAST, false);
+    maze_reloc_update_ir(&reloc_open, &open16, DIR_EAST, true, false, true, false, true, true);
+    maze_reloc_predict_move(&reloc_open, &open16, DIR_NORTH, false);
+    maze_reloc_update_ir(&reloc_open, &open16, DIR_NORTH, true, false, true, false, true, false);
+    maze_reloc_predict_move(&reloc_open, &open16, DIR_NORTH, true);
+    maze_reloc_update_ir(&reloc_open, &open16, DIR_NORTH, true, false, true, false, true, false);
+
+    maze_reloc_result_t res_open = {0};
+    const bool ok_open = maze_reloc_evaluate(&reloc_open, &open16, 1U, 2U, DIR_NORTH,
+                                             250.0f, false, 250.0f, false, 250.0f, false,
+                                             true, &res_open);
+    TEST_ASSERT(!ok_open && !res_open.pose_corrected,
+                "Pista sem paredes nao deve disparar falso teleporte topologico (conf=%.2f, margin=%.2f)",
+                (double)res_open.confidence, (double)res_open.margin);
+}
+
+/* ============================================================================
+ * SUÍTE 12: Exploração Ótima Direcionada e Retorno Exato pela Melhor Rota
+ * ========================================================================== */
+
+static void test_suite12_optimal_explore_and_exact_return(void)
+{
+    printf("[Suite 12] Exploracao otima direcionada e retorno exato pela inversa da melhor rota...\n");
+
+    /* 12A. 6x6 e 16x16 sem paredes: convergência imediata e retorno inverso exato <= 4 segmentos */
+    static maze_map_t m6;
+    prv_build_ground_truth_maze(&m6, 6U, false);
+    m6.goal_confirmed = true;
+    m6.fast_run_ready = true;
+
+    maze_path_t best6 = {0};
+    uint8_t exp_tx = 0U, exp_ty = 0U;
+    bool ready6 = false;
+    TEST_ASSERT(solver_check_optimality(&m6, 0U, 0U, DIR_NORTH, &best6, &exp_tx, &exp_ty, &ready6) == ESP_OK && ready6,
+                "6x6 sem paredes deve confirmar otimalidade imediatamente sem exploracoes extras");
+
+    maze_path_t ret6 = {0};
+    const uint8_t g6_x = best6.cells[best6.length - 1U][0];
+    const uint8_t g6_y = best6.cells[best6.length - 1U][1];
+    TEST_ASSERT(solver_plan_return_path(&m6, &best6, g6_x, g6_y, DIR_EAST, &ret6) == ESP_OK,
+                "solver_plan_return_path deve retornar ESP_OK em 6x6 aberto");
+    bool exact_rev6 = (ret6.length == best6.length) && (ret6.length >= 2U);
+    if (exact_rev6) {
+        for (uint16_t k = 0U; k < ret6.length; k++) {
+            const uint16_t rk = (uint16_t)(best6.length - 1U - k);
+            if ((ret6.cells[k][0] != best6.cells[rk][0]) ||
+                (ret6.cells[k][1] != best6.cells[rk][1])) {
+                exact_rev6 = false;
+                break;
+            }
+        }
+    }
+    TEST_ASSERT(exact_rev6, "Retorno 6x6 sem paredes deve inverter celula a celula a melhor rota");
+
+    static maze_map_t m16;
+    prv_build_ground_truth_maze(&m16, 16U, false);
+    m16.goal_confirmed = true;
+    m16.fast_run_ready = true;
+
+    maze_path_t best16 = {0};
+    bool ready16 = false;
+    TEST_ASSERT(solver_check_optimality(&m16, 0U, 0U, DIR_NORTH, &best16, &exp_tx, &exp_ty, &ready16) == ESP_OK && ready16,
+                "16x16 sem paredes deve confirmar otimalidade sem explorar outras rotas");
+
+    maze_path_t ret16 = {0};
+    const uint8_t g16_x = best16.cells[best16.length - 1U][0];
+    const uint8_t g16_y = best16.cells[best16.length - 1U][1];
+    TEST_ASSERT(solver_plan_return_path(&m16, &best16, g16_x, g16_y, DIR_EAST, &ret16) == ESP_OK,
+                "solver_plan_return_path deve retornar ESP_OK em 16x16 aberto");
+
+    bool exact_rev16 = (ret16.length == best16.length) && (ret16.length >= 2U);
+    if (exact_rev16) {
+        for (uint16_t k = 0U; k < ret16.length; k++) {
+            const uint16_t rk = (uint16_t)(best16.length - 1U - k);
+            if ((ret16.cells[k][0] != best16.cells[rk][0]) ||
+                (ret16.cells[k][1] != best16.cells[rk][1])) {
+                exact_rev16 = false;
+                break;
+            }
+        }
+    }
+    TEST_ASSERT(exact_rev16, "Retorno 16x16 sem paredes deve ser o reverso exato da melhor rota (len=%u)",
+                (unsigned)ret16.length);
+
+    /* Compilação contínua do retorno em 16x16 aberto: apenas reta + pivo 90° + reta + parada (<= 4 segs) */
+    motion_segment_t segs[128];
+    uint16_t seg_cnt = 0U;
+    uint32_t seq = 100U;
+    TEST_ASSERT(trajectory_compile_path(&m16, &ret16, PROFILE_EXPLORE, 0.70f, &seq, segs, 128U, &seg_cnt) == ESP_OK,
+                "trajectory_compile_path deve compilar o retorno 16x16 com sucesso");
+    TEST_ASSERT((seg_cnt >= 2U) && (seg_cnt <= 4U),
+                "Retorno continuo em 16x16 sem paredes deve usar <= 4 segmentos (obtido %u)",
+                (unsigned)seg_cnt);
+
+    uint8_t rnx = 0U, rny = 0U;
+    maze_dir_t rnd = DIR_NORTH;
+    TEST_ASSERT(solver_return_explore_step(&m16, 4U, 4U, DIR_WEST, &rnx, &rny, &rnd) == ESP_OK,
+                "solver_return_explore_step deve sugerir passo valido em fast_run_ready");
+    TEST_ASSERT((rnx + rny) < (4U + 4U),
+                "Com fast_run_ready=true, retorno deve aproximar da largada sem desvios (para (%u,%u))",
+                (unsigned)rnx, (unsigned)rny);
+
+    /* 12B. 6x6 com paredes: identifica o no desconhecido mais proximo no caminho otimista (atalho)
+     * e para de explorar imediatamente apos confirmar que o atalho nao melhora a rota conhecida */
+    static maze_map_t m_short;
+    prv_init_clean_maze(&m_short, 6U, GOAL_MODE_CENTER);
+    m_short.goal_confirmed = true;
+    /* Marca toda a grade como conhecida/cercada exceto a rota longa pela esquerda e o atalho inferior */
+    for (uint8_t x = 0U; x < 6U; x++) {
+        for (uint8_t y = 0U; y < 6U; y++) {
+            m_short.grid[x][y].known_mask = WALL_ALL;
+            m_short.grid[x][y].visited_count = 1U;
+        }
+    }
+    /* Isola o corredor longo conhecido (0,0)->(0,4)->(2,4)->(2,3) das colunas internas */
+    prv_set_wall_sym(&m_short, 0U, 1U, DIR_EAST);
+    prv_set_wall_sym(&m_short, 0U, 2U, DIR_EAST);
+    prv_set_wall_sym(&m_short, 0U, 3U, DIR_EAST);
+    prv_set_wall_sym(&m_short, 1U, 4U, DIR_SOUTH);
+    prv_set_wall_sym(&m_short, 2U, 4U, DIR_EAST);
+    prv_set_wall_sym(&m_short, 1U, 3U, DIR_EAST);
+    prv_set_wall_sym(&m_short, 1U, 2U, DIR_EAST);
+    prv_set_wall_sym(&m_short, 1U, 1U, DIR_EAST);
+    /* Deixa apenas uma célula desconhecida no atalho direto (1,0)->(2,0)->(2,1)->(2,2) */
+    m_short.grid[2][1].known_mask = 0U;
+    m_short.grid[2][1].visited_count = 0U;
+
+    maze_path_t best_sh = {0};
+    bool ready_sh = false;
+    TEST_ASSERT(solver_check_optimality(&m_short, 0U, 0U, DIR_NORTH, &best_sh, &exp_tx, &exp_ty, &ready_sh) == ESP_OK,
+                "solver_check_optimality deve executar em 6x6 com atalho oculto");
+    TEST_ASSERT(!ready_sh, "Com atalho curto ainda desconhecido em (2,1), otimalidade deve aguardar verificacao");
+
+    uint8_t unk_x = 0U, unk_y = 0U;
+    TEST_ASSERT(solver_find_nearest_unknown_on_opt_path(&m_short, 0U, 0U, DIR_NORTH, 2U, 3U, &unk_x, &unk_y) == ESP_OK,
+                "solver_find_nearest_unknown_on_opt_path deve localizar o no desconhecido do atalho");
+    TEST_ASSERT((unk_x == 2U) && (unk_y == 1U),
+                "Alvo de atalho esperado (2,1), obtido (%u,%u)",
+                (unsigned)unk_x, (unsigned)unk_y);
+
+    /* Revela que ha parede bloqueando o atalho entre (2,0) e (2,1): nao existe mais atalho melhor */
+    prv_set_wall_sym(&m_short, 2U, 0U, DIR_NORTH);
+    m_short.grid[2][1].known_mask = WALL_ALL;
+    m_short.grid[2][1].visited_count = 1U;
+    TEST_ASSERT(solver_check_optimality(&m_short, 0U, 0U, DIR_NORTH, &best_sh, &exp_tx, &exp_ty, &ready_sh) == ESP_OK && ready_sh,
+                "Apos descartar atalho desconhecido, fast_run_ready deve convergir imediatamente");
+}
+
 int main(void)
 {
     printf("========================================================================\n");
@@ -1548,6 +2051,9 @@ int main(void)
     test_suite7_closed_loop_xtur_6x6_and_16x16();
     test_suite8_open_field_and_degraded_sensors();
     test_suite9_motor_polarity_and_smooth_90_pivots();
+    test_suite10_collision_slip_bump_zupt_and_open_ct();
+    test_suite11_topological_relocalization();
+    test_suite12_optimal_explore_and_exact_return();
 
     printf("\n========================================================================\n");
     printf(" RESUMO FINAL: %d verificacoes APROVADAS | %d FALHAS\n",

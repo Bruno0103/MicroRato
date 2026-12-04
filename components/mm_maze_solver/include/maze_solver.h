@@ -169,16 +169,61 @@ esp_err_t solver_check_optimality(const maze_map_t *map,
                                   bool *out_ready_fast_run);
 
 /**
- * @brief Calcula o próximo passo no retorno à largada `(start_x, start_y)`,
- *        aproveitando desvios mínimos por células não visitadas com baixo `d_start + d_goal`.
+ * @brief Localiza a célula/aresta desconhecida sobre a rota otimista global que esteja
+ *        mais próxima da posição atual do robô `(robot_x, robot_y)` segundo Flood Fill.
  *
  * @details
- * Mantém dois campos de distância Flood Fill simultâneos (`d_start` e `d_goal`).
- * Caso haja um vizinho ainda não visitado (`visited_count == 0`, fora de beco sem saída)
- * que pertença a um corredor competitivo (`d_start + d_goal <= L_opt + 2`) sem afastar
- * significativamente do retorno (`d_start[nb] <= d_start[cur] + 1`), prioriza esse
- * desvio para eliminar incógnitas no caminho de volta. Caso contrário, segue o menor
- * `d_start` com os desempates padrão do Flood Fill (garantindo convergência sem ciclos).
+ * Evita viagens inúteis de ponta a ponta pelo labirinto ao escolher sempre a incógnita
+ * promissora mais próxima ao robô em linha de corredores transitáveis.
+ *
+ * @param[in]  map      Mapa topológico atual.
+ * @param[in]  start_x  Coordenada X de origem da corrida rápida (`map->start_x`).
+ * @param[in]  start_y  Coordenada Y de origem da corrida rápida (`map->start_y`).
+ * @param[in]  start_dir Orientação inicial na largada (`DIR_NORTH`).
+ * @param[in]  robot_x  Coordenada X atual do robô.
+ * @param[in]  robot_y  Coordenada Y atual do robô.
+ * @param[out] out_tx   Alvo X recomendado.
+ * @param[out] out_ty   Alvo Y recomendado.
+ * @return `ESP_OK` em sucesso, `ESP_ERR_NOT_FOUND` se rota otimista não existir, ou `ESP_ERR_INVALID_ARG`.
+ */
+esp_err_t solver_find_nearest_unknown_on_opt_path(const maze_map_t *map,
+                                                  uint8_t start_x, uint8_t start_y,
+                                                  maze_dir_t start_dir,
+                                                  uint8_t robot_x, uint8_t robot_y,
+                                                  uint8_t *out_tx, uint8_t *out_ty);
+
+/**
+ * @brief Planeja a rota completa de retorno à largada `(map->start_x, map->start_y)`.
+ *
+ * @details
+ * Se `best_fwd_path` é válido e `(cur_x, cur_y)` pertence a ele, **inverte exatamente**
+ * a melhor rota encontrada célula a célula em sentido reverso até `(start_x, start_y)`,
+ * evitando explorar rotas diferentes ou dar a volta pelo outro lado do labirinto (especialmente
+ * visível em pistas sem paredes). Caso `(cur_x, cur_y)` não esteja sobre `best_fwd_path`,
+ * calcula o caminho ótimo conhecido (via Dijkstra/A* pessimista, com fallback otimista apenas
+ * se necessário) até a largada.
+ *
+ * @param[in]  map             Mapa topológico atual.
+ * @param[in]  best_fwd_path   Melhor rota conhecida (ida) encontrada antes do retorno (pode ser `NULL`).
+ * @param[in]  cur_x           Coordenada X atual do robô.
+ * @param[in]  cur_y           Coordenada Y atual do robô.
+ * @param[in]  cur_dir         Orientação cardeal atual do robô.
+ * @param[out] out_return_path Trajetória completa gerada do ponto atual até `(start_x, start_y)`.
+ * @return `ESP_OK` em sucesso, `ESP_ERR_NOT_FOUND` se inalcançável, ou `ESP_ERR_INVALID_ARG`.
+ */
+esp_err_t solver_plan_return_path(const maze_map_t *map,
+                                  const maze_path_t *best_fwd_path,
+                                  uint8_t cur_x, uint8_t cur_y, maze_dir_t cur_dir,
+                                  maze_path_t *out_return_path);
+
+/**
+ * @brief Calcula o próximo passo no retorno à largada `(start_x, start_y)`.
+ *
+ * @details
+ * Quando `map->fast_run_ready == true`, segue estritamente o caminho mínimo conhecido
+ * até `(start_x, start_y)` sem desvios para células desconhecidas. Mesmo antes da
+ * convergência completa, jamais aceita desvios que aumentem `d_start` (`ds <= d_cur_start`)
+ * ou que não tenham respaldo de melhoria possível na otimalidade global.
  *
  * @param[in]  map          Ponteiro `const` para o mapa.
  * @param[in]  cur_x        Coordenada X atual.

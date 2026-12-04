@@ -12,7 +12,9 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "maze_reloc.h"
 #include "topic_bus.h"
 
 static const char *TAG = "mm_maze_map";
@@ -47,9 +49,28 @@ static StackType_t s_mapper_stack[MAPPER_TASK_STACK_BYTES / sizeof(StackType_t)]
 static portMUX_TYPE s_shift_mux = portMUX_INITIALIZER_UNLOCKED;
 static maze_pose_shift_cb_t s_pose_shift_cb = NULL;
 static void *s_pose_shift_ctx = NULL;
+static maze_pose_correct_cb_t s_pose_correct_cb = NULL;
+static void *s_pose_correct_ctx = NULL;
 static float s_pending_shift_x_mm = 0.0f;
 static float s_pending_shift_y_mm = 0.0f;
 static int64_t s_handedness_resolve_ts_us = 0LL;
+
+/* Relocalizador topológico Bayesiano em BSS + mutex estático dedicado (evita hold longo em spinlock) */
+static maze_reloc_t s_reloc;
+static SemaphoreHandle_t s_reloc_mutex = NULL;
+static StaticSemaphore_t s_reloc_mutex_buf;
+static int64_t s_last_reloc_ir_us = 0LL;
+
+static void prv_ensure_reloc_mutex(void)
+{
+    if (s_reloc_mutex == NULL) {
+        portENTER_CRITICAL(&s_shift_mux);
+        if (s_reloc_mutex == NULL) {
+            s_reloc_mutex = xSemaphoreCreateMutexStatic(&s_reloc_mutex_buf);
+        }
+        portEXIT_CRITICAL(&s_shift_mux);
+    }
+}
 
 /* Rastreio da última célula efetivamente visitada para contabilizar `visited_count` sem duplicação. */
 static uint8_t s_last_visit_x = 0xFFU;
@@ -456,6 +477,13 @@ esp_err_t maze_map_reset(uint8_t size, maze_goal_mode_t goal_mode)
     s_last_visit_x = 0xFFU;
     s_last_visit_y = 0xFFU;
 
+    prv_ensure_reloc_mutex();
+    if ((s_reloc_mutex != NULL) && (xSemaphoreTake(s_reloc_mutex, portMAX_DELAY) == pdTRUE)) {
+        maze_reloc_reset(&s_reloc, size, map->start_x, map->start_y);
+        s_last_reloc_ir_us = 0LL;
+        (void)xSemaphoreGive(s_reloc_mutex);
+    }
+
     topic_bus_maze_release_write(true);
     prv_publish_cell_truth_snapshot(map, map->start_x, map->start_y, false);
     const char *mode_str = (goal_mode == GOAL_MODE_CENTER) ? "CENTRO"
@@ -632,6 +660,12 @@ esp_err_t maze_map_resolve_handedness(maze_map_t *map,
     /* Atualiza rastreio interno de última visita caso o robô estivesse na coluna 0 */
     if (s_last_visit_x == 0U) {
         s_last_visit_x = dst_x;
+    }
+
+    prv_ensure_reloc_mutex();
+    if ((s_reloc_mutex != NULL) && (xSemaphoreTake(s_reloc_mutex, portMAX_DELAY) == pdTRUE)) {
+        maze_reloc_apply_shift(&s_reloc, (int8_t)dst_x, 0);
+        (void)xSemaphoreGive(s_reloc_mutex);
     }
 
     portENTER_CRITICAL(&s_shift_mux);
@@ -825,6 +859,78 @@ esp_err_t maze_map_register_pose_shift_cb(maze_pose_shift_cb_t cb, void *user_ct
     s_pose_shift_ctx = user_ctx;
     portEXIT_CRITICAL(&s_shift_mux);
     return ESP_OK;
+}
+
+esp_err_t maze_map_register_pose_correct_cb(maze_pose_correct_cb_t cb, void *user_ctx)
+{
+    portENTER_CRITICAL(&s_shift_mux);
+    s_pose_correct_cb = cb;
+    s_pose_correct_ctx = user_ctx;
+    portEXIT_CRITICAL(&s_shift_mux);
+    return ESP_OK;
+}
+
+bool maze_map_try_relocalize(const msg_robot_pose_t *pose,
+                             float d_front_c_mm, bool f_wall,
+                             float d_left_c_mm, bool l_wall,
+                             float d_right_c_mm, bool r_wall,
+                             bool force_recover,
+                             float *out_x_mm, float *out_y_mm,
+                             uint8_t *out_cx, uint8_t *out_cy)
+{
+    if (pose == NULL) {
+        return false;
+    }
+
+    const maze_map_t *map = NULL;
+    if (topic_bus_maze_acquire_read(&map) != ESP_OK) {
+        return false;
+    }
+
+    if ((map->size < 2U) || (map->size > MAZE_MAX_SIZE)) {
+        topic_bus_maze_release_read();
+        return false;
+    }
+
+    const uint8_t est_x = (pose->cell_x < map->size) ? pose->cell_x : (uint8_t)(map->size - 1U);
+    const uint8_t est_y = (pose->cell_y < map->size) ? pose->cell_y : (uint8_t)(map->size - 1U);
+    const bool f_valid = (pose->sensor_health_mask & SENSOR_HEALTH_IR_FRONT) != 0U;
+    const bool l_valid = (pose->sensor_health_mask & SENSOR_HEALTH_IR_LEFT) != 0U;
+    const bool r_valid = (pose->sensor_health_mask & SENSOR_HEALTH_IR_RIGHT) != 0U;
+
+    prv_ensure_reloc_mutex();
+    maze_reloc_result_t res;
+    memset(&res, 0, sizeof(res));
+
+    if ((s_reloc_mutex != NULL) && (xSemaphoreTake(s_reloc_mutex, portMAX_DELAY) == pdTRUE)) {
+        if (force_recover) {
+            maze_reloc_predict_move(&s_reloc, map, pose->heading_dir, true);
+        }
+        maze_reloc_update_ir(&s_reloc, map, pose->heading_dir,
+                             f_valid, f_wall, l_valid, l_wall, r_valid, r_wall);
+        (void)maze_reloc_evaluate(&s_reloc, map, est_x, est_y, pose->heading_dir,
+                                  d_front_c_mm, f_wall, d_left_c_mm, l_wall,
+                                  d_right_c_mm, r_wall, force_recover, &res);
+        (void)xSemaphoreGive(s_reloc_mutex);
+    }
+
+    topic_bus_maze_release_read();
+
+    if (!res.pose_corrected) {
+        return false;
+    }
+
+    if (out_x_mm != NULL) { *out_x_mm = res.fix_x_mm; }
+    if (out_y_mm != NULL) { *out_y_mm = res.fix_y_mm; }
+    if (out_cx != NULL)   { *out_cx = res.best_x; }
+    if (out_cy != NULL)   { *out_cy = res.best_y; }
+
+    s_last_visit_x = res.best_x;
+    s_last_visit_y = res.best_y;
+    ESP_LOGW(TAG, "Relocalizacao topologica: est=(%u,%u) -> real=(%u,%u) pos=(%.1f,%.1f)mm conf=%.2f marg=%.2f",
+             (unsigned)est_x, (unsigned)est_y, (unsigned)res.best_x, (unsigned)res.best_y,
+             (double)res.fix_x_mm, (double)res.fix_y_mm, (double)res.confidence, (double)res.margin);
+    return true;
 }
 
 bool maze_map_consume_pending_pose_shift(float *out_dx_mm, float *out_dy_mm)
@@ -1110,10 +1216,16 @@ static void prv_task_mapper(void *arg)
         bool any_change = false;
         float total_shift_x_mm = 0.0f;
 
-        /* Verifica se o robô está atualmente em curva (gating ativo no estimador) */
+        /* Verifica se o robô está em curva, colisão ou buraco para proteger o mapa de leituras espúrias */
         msg_robot_pose_t pose_now = {0};
         const bool have_pose = (topic_bus_peek_robot_pose(&pose_now) == ESP_OK);
-        const bool pose_turning = have_pose && (pose_now.turn_gating_active || (fabsf(pose_now.omega_rad_s) > 0.25f));
+        const bool pose_turning = have_pose && (pose_now.turn_gating_active ||
+                                                pose_now.collision_detected ||
+                                                pose_now.bump_detected ||
+                                                (fabsf(pose_now.omega_rad_s) > 0.25f));
+        bool has_reloc_fix = false;
+        maze_reloc_result_t reloc_fix = {0};
+        float reloc_theta = 0.0f;
 
         /* 1. Drena todos os eventos discretos `CELL_EVENT` */
         msg_cell_event_t cevt;
@@ -1192,11 +1304,74 @@ static void prv_task_mapper(void *arg)
                 }
 
                 /* Publica verdade estrutural local da célula atual para o EKF (Core 1) */
-                prv_publish_cell_truth_snapshot(map, cx, pose_now.cell_y, prv_map_has_observed_walls(map));
+                const bool map_has_walls = prv_map_has_observed_walls(map);
+                prv_publish_cell_truth_snapshot(map, cx, pose_now.cell_y, map_has_walls);
+
+                /* Atualiza relocalizador topológico independente dos encoders (fora de curva/impacto) */
+                if (!pose_turning && map_has_walls &&
+                    ((s_reloc_mutex != NULL) && (xSemaphoreTake(s_reloc_mutex, 0) == pdTRUE))) {
+                    const uint8_t cur_cy = pose_now.cell_y;
+                    if ((cx != s_reloc.last_est_x) || (cur_cy != s_reloc.last_est_y)) {
+                        maze_dir_t mv_dir = pose_now.heading_dir;
+                        const int dx_c = (int)cx - (int)s_reloc.last_est_x;
+                        const int dy_c = (int)cur_cy - (int)s_reloc.last_est_y;
+                        if ((abs(dx_c) + abs(dy_c)) == 1) {
+                            if (dx_c == 1)      { mv_dir = DIR_EAST; }
+                            else if (dx_c == -1){ mv_dir = DIR_WEST; }
+                            else if (dy_c == 1) { mv_dir = DIR_NORTH; }
+                            else                { mv_dir = DIR_SOUTH; }
+                        }
+                        maze_reloc_predict_move(&s_reloc, map, mv_dir, false);
+                        s_reloc.last_est_x = cx;
+                        s_reloc.last_est_y = cur_cy;
+                    }
+
+                    const int64_t now_reloc_us = esp_timer_get_time();
+                    if (near_center && (f_ok || l_ok || r_ok) &&
+                        ((now_reloc_us - s_last_reloc_ir_us) >= 150000LL)) {
+                        s_last_reloc_ir_us = now_reloc_us;
+                        const float psi_r = prv_wrap_pi(pose_now.theta_rad - prv_dir_to_rad(pose_now.heading_dir));
+                        const float c_psi = cosf(psi_r);
+                        const float s_psi = sinf(psi_r);
+                        const float df_c = f_ok ? ((SENSOR_IR_L_FRONT_MM + ir.front.dist_mm) * c_psi) : 288.0f;
+                        const float dl_c = l_ok ? (((SENSOR_IR_W_SIDE_MM + ir.left.dist_mm) * c_psi) + (SENSOR_IR_L_SIDE_MM * s_psi)) : 256.0f;
+                        const float dr_c = r_ok ? (((SENSOR_IR_W_SIDE_MM + ir.right.dist_mm) * c_psi) - (SENSOR_IR_L_SIDE_MM * s_psi)) : 256.0f;
+                        const bool fw = f_ok && (df_c < WALL_DETECT_FRONT_THRESH_MM);
+                        const bool lw = l_ok && (dl_c < WALL_DETECT_SIDE_THRESH_MM);
+                        const bool rw = r_ok && (dr_c < WALL_DETECT_SIDE_THRESH_MM);
+
+                        maze_reloc_update_ir(&s_reloc, map, pose_now.heading_dir, f_ok, fw, l_ok, lw, r_ok, rw);
+                        if (maze_reloc_evaluate(&s_reloc, map, cx, cur_cy, pose_now.heading_dir,
+                                                df_c, fw, dl_c, lw, dr_c, rw, false, &reloc_fix) &&
+                            reloc_fix.cell_changed) {
+                            has_reloc_fix = true;
+                            reloc_theta = pose_now.theta_rad;
+                            s_last_visit_x = reloc_fix.best_x;
+                            s_last_visit_y = reloc_fix.best_y;
+                        }
+                    }
+                    (void)xSemaphoreGive(s_reloc_mutex);
+                }
             }
         }
 
         topic_bus_maze_release_write(any_change);
+
+        /* 3. Notifica correção silenciosa de relocalização FORA do mutex do mapa */
+        if (has_reloc_fix) {
+            maze_pose_correct_cb_t ccb = NULL;
+            void *cctx = NULL;
+            portENTER_CRITICAL(&s_shift_mux);
+            ccb = s_pose_correct_cb;
+            cctx = s_pose_correct_ctx;
+            portEXIT_CRITICAL(&s_shift_mux);
+            if (ccb != NULL) {
+                ccb(reloc_fix.fix_x_mm, reloc_fix.fix_y_mm, reloc_theta, cctx);
+                ESP_LOGW(TAG, "Relocalizacao continua sem encoders: -> (%u,%u) pos=(%.1f,%.1f)mm",
+                         (unsigned)reloc_fix.best_x, (unsigned)reloc_fix.best_y,
+                         (double)reloc_fix.fix_x_mm, (double)reloc_fix.fix_y_mm);
+            }
+        }
 
         /* 3. Notifica ajuste de pose FORA do mutex do mapa para prevenir deadlock */
         if (fabsf(total_shift_x_mm) > 1e-3f) {

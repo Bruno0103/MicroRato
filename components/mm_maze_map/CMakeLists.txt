@@ -7,7 +7,7 @@
 # e detecção de salas abertas 2x2.
 
 idf_component_register(
-    SRCS "src/maze_map.c"
+    SRCS "src/maze_map.c" "src/maze_reloc.c"
     INCLUDE_DIRS "include"
     REQUIRES freertos esp_timer log mm_config mm_topic_bus
 )

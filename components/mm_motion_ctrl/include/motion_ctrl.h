@@ -53,7 +53,7 @@ esp_err_t motion_ctrl_start_task(void);
 void motion_ctrl_abort(void);
 
 /**
- * @brief Limpa a flag travada de detecção de stall após manobra de recuperação.
+ * @brief Limpa as flags travadas de travamento (`stall`) e colisão (`collision`) após recuperação.
  */
 void motion_ctrl_clear_stall(void);
 
@@ -68,6 +68,13 @@ bool motion_ctrl_is_idle(void);
  * @return `true` se stall detectado e travado até chamada de `motion_ctrl_clear_stall()`.
  */
 bool motion_ctrl_is_stall_detected(void);
+
+/**
+ * @brief Consulta atômica do estado atual de colisão física confirmada.
+ * @return `true` se colisão física foi detectada (impacto IMU vs encoder ou patinagem em parede)
+ *         e o controlador travou os motores até chamada de `motion_ctrl_clear_stall()`.
+ */
+bool motion_ctrl_is_collision_detected(void);
 
 /**
  * @brief Retorna o `seq_id` do último segmento concluído completamente.

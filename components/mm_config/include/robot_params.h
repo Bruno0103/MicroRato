@@ -334,10 +334,57 @@ extern "C" {
 /** @{ */
 #define RLS_LAMBDA_FORGET           0.995f   /**< Fator de esquecimento exponencial do RLS */
 #define RLS_KV_INIT                 0.00190f /**< Estimativa inicial (~1 / 522 mm/s) para 100:1 + Ø66,5 mm */
-#define SLIP_RESIDUAL_THRESH_MM_S   95.0f    /**< Diferença máxima entre odometria e IMU/modelo */
+#define SLIP_RESIDUAL_THRESH_MM_S   95.0f    /**< Diferença máxima de velocidade entre odometria e IMU/modelo */
 #define STALL_PWM_MIN               0.30f    /**< Esforço mínimo para suspeitar de motor travado */
 #define STALL_VEL_MAX_MM_S          10.0f    /**< Velocidade abaixo da qual caracteriza stall */
 #define STALL_TIMEOUT_MS            250U     /**< Persistência contínua de stall para disparar proteção */
+/** @} */
+
+/** @name Detecção Física de Colisão / Patinagem / Buraco, ZUPT, Controle Aberto e Relocalização */
+/** @{ */
+/** @brief Resíduo longitudinal `|a_imu_x - a_enc_x|` (m/s²) para identificar patinagem instantânea das rodas. */
+#define ACC_SLIP_DIFF_THRESH_M_S2       2.2f
+/** @brief Diferença angular `|omega_enc - omega_gyro|` (rad/s) indicativa de derrapagem diferencial ou roda no ar. */
+#define OMEGA_SLIP_DIFF_THRESH_RAD_S    0.85f
+/** @brief Desaceleração longitudinal de pico no referencial do corpo (m/s²) associada a choque mecânico frontal. */
+#define COLLISION_ACC_PEAK_M_S2         4.8f
+/** @brief Aceleração lateral de pico fora de curva (m/s²) indicativa de impacto lateral contra parede ou poste. */
+#define COLLISION_ACC_LAT_PEAK_M_S2     5.5f
+/** @brief Impulso de queda abrupta de velocidade (mm/s) auxiliar na confirmação de colisão em movimento. */
+#define COLLISION_DV_IMPULSE_MM_S       110.0f
+/** @brief Divergência `|a_imu - a_enc|` (m/s²) característica de rodas patinando contra obstáculo rígido. */
+#define COLLISION_ACC_DIFF_THRESH_M_S2  3.8f
+/** @brief Tempo mínimo de persistência (ms) para confirmar colisão evitando falsos positivos em pequenos solavancos. */
+#define COLLISION_PERSIST_MS            18U
+/** @brief Limiar vertical `|a_body_z|` (m/s², sem gravidade) para distinguir passagem em buraco/desnível de colisão. */
+#define BUMP_ACC_Z_THRESH_M_S2          2.8f
+/** @brief Janela de retenção (ms) após pico em Z protegendo o giroscópio 3D contra puxão pelos encoders/IR no buraco. */
+#define BUMP_HOLD_MS                    80U
+
+/** @brief Velocidade máxima dos encoders (mm/s) admitida para declarar repouso físico no ZUPT oportunístico. */
+#define ZUPT_VEL_THRESH_MM_S            6.0f
+/** @brief Taxa angular residual máxima (rad/s) em torno de `b_wz` para validar repouso inercial no ZUPT. */
+#define ZUPT_GYRO_THRESH_RAD_S          0.06f
+/** @brief Aceleração linear residual máxima (m/s²) tolerada durante estabilização para habilitar ZUPT seguro. */
+#define ZUPT_ACC_THRESH_M_S2            0.45f
+/** @brief Tempo de imobilidade contínua (ms) em movimento antes de ativar atualização ZUPT (bias + v=0). */
+#define ZUPT_HOLD_MS                    35U
+/** @brief Caixa fechada de saturação do bias longitudinal residual `b_ax` (m/s²) estimado em ZUPT/cruzeiro limpo. */
+#define IMU_BIAS_AX_MAX_ABS_M_S2        0.85f
+
+/** @brief Ganho transversal em área aberta sem paredes para retornar suavemente à linha central cardeal. */
+#define CT_GAIN_K_OPEN                  2.6f
+/** @brief Ângulo máximo de ataque transversal (rad, ~16 deg) imposto pela correção cross-track em pista aberta. */
+#define CT_MAX_ANGLE_RAD                0.28f
+/** @brief Velocidade mínima efetiva (mm/s) usada no denominador de `atan2` para evitar oscilações em baixa marcha. */
+#define CT_SOFT_VEL_MM_S                120.0f
+
+/** @brief Contagem consecutiva de divergência topológica entre APDS-9960 e mapa antes de disparar relocalização. */
+#define RELOC_MISMATCH_TRIGGER_CNT      3U
+/** @brief Confiança mínima a posteriori `[0..1]` da célula vencedora para aceitar relocalização sem encoders. */
+#define RELOC_CONF_MIN                  0.62f
+/** @brief Margem mínima entre a maior e a segunda maior probabilidade do filtro Bayesiano de posição discreta. */
+#define RELOC_MARGIN_MIN                0.18f
 /** @} */
 
 /* ============================================================================

@@ -102,12 +102,14 @@ static const char *TAG = "mm_supervisor";
 #define SUP_STEP_SETTLE_US                                                     \
   40000LL /* 40 ms após fim de segmento antes de planejar próximo */
 #define SUP_STALL_RECOVERY_BACK_MM                                             \
-  45.0f /* Recuo seguro em mm ao detectar colisão/travamento */
+  35.0f /* Recuo curto seguro (35 mm) ao detectar bloqueio frontal/stall */
 #define SUP_STALL_RECOVERY_V_MM_S 150.0f /* Velocidade controlada de recuo */
 #define SUP_STALL_RECOVERY_TO_US                                               \
   1800000LL /* Timeout máximo de 1,8 s para concluir recuo */
+#define SUP_STALL_ZUPT_SETTLE_US                                               \
+  60000LL /* 60 ms após abort para ZUPT zerar v/w e consolidar leitura IR */
 #define SUP_MAX_STALL_RECOVERIES                                               \
-  3U /* Máximo de recuperações antes de declarar FAULT */
+  6U /* Máximo de recuperações antes de declarar FAULT */
 #define SUP_STALL_RESET_OK_US                                                  \
   6000000LL /* 6 s operando sem stall zera contador de falhas */
 #define SUP_STATE_HEARTBEAT_US                                                 \
@@ -165,10 +167,17 @@ typedef struct {
   uint16_t fast_sent_idx;
   uint32_t fast_last_seq;
 
-  /* Recuperação autônoma de stall */
+  /* Streaming contínuo do retorno ótimo de volta à largada (inverso exato) */
+  bool return_plan_compiled;
+  uint16_t return_total_segs;
+  uint16_t return_sent_idx;
+  uint32_t return_last_seq;
+
+  /* Recuperação autônoma de stall e colisão física */
   bool stall_recovering;
-  uint8_t stall_recovery_phase; /* 0 = aguardando abort Core1, 1 = executando
-                                   recuo */
+  bool stall_recovery_had_stall;
+  uint8_t stall_recovery_phase; /* 0 = aguardando abort/ZUPT, 1 = executando
+                                   recuo controlado */
   uint8_t stall_recovery_count;
   uint32_t stall_recovery_seq;
   int64_t stall_recovery_ts_us;
@@ -206,6 +215,7 @@ static StaticSemaphore_t s_sup_mutex_buf;
  * interna. Stacks, TCBs e mutexes permanecem em DRAM interna. */
 EXT_RAM_BSS_ATTR static maze_path_t s_planner_path;
 EXT_RAM_BSS_ATTR static maze_path_t s_fast_best_path;
+EXT_RAM_BSS_ATTR static maze_path_t s_return_path;
 static motion_segment_t s_step_segs[6U];
 EXT_RAM_BSS_ATTR static motion_segment_t s_fast_segs[SUP_MAX_FAST_SEGS];
 static calib_blob_t s_calib_tmp;
@@ -247,6 +257,24 @@ static void prv_on_maze_pose_shift(float dx_mm, float dy_mm, void *user_ctx) {
            "Quiralidade resolvida: offset aplicado ao estimador (dx=%.1f mm, "
            "dy=%.1f mm)",
            (double)dx_mm, (double)dy_mm);
+}
+
+/**
+ * @brief Callback chamado pelo filtro HMM topológico quando um desencontro de
+ *        corredor exige correção métrica `(X, Y)` independente dos encoders.
+ *
+ * @details Preserva a referência angular contínua do giroscópio 3D
+ *          (`update_theta = false`) enquanto restaura a posição cartesiana na
+ *          célula provável segundo as leituras dos 3 sensores APDS-9960.
+ */
+static void prv_on_maze_pose_correct(float x_mm, float y_mm, float theta_rad,
+                                     void *user_ctx) {
+  (void)user_ctx;
+  state_estimator_correct_pose(x_mm, y_mm, theta_rad, false);
+  ESP_LOGW(TAG,
+           "Relocalizacao topologica aplicada ao estimador (x=%.1f mm, "
+           "y=%.1f mm, theta=%.3f rad)",
+           (double)x_mm, (double)y_mm, (double)theta_rad);
 }
 
 /**
@@ -326,6 +354,9 @@ static void prv_transition_state_locked(robot_sys_state_t next_state,
     s_sup.countdown_ms = 0U;
     s_sup.calib_req = false;
     s_sup.fast_plan_compiled = false;
+    s_sup.return_plan_compiled = false;
+    s_sup.return_total_segs = 0U;
+    s_sup.return_sent_idx = 0U;
     s_sup.stall_recovering = false;
     break;
 
@@ -342,6 +373,9 @@ static void prv_transition_state_locked(robot_sys_state_t next_state,
     s_sup.explore_elapsed_ms = 0U;
     s_sup.fault_code = SUP_FAULT_NONE;
     s_sup.fallback_2x2_active = false;
+    s_sup.return_plan_compiled = false;
+    s_sup.return_total_segs = 0U;
+    s_sup.return_sent_idx = 0U;
     s_sup.stall_recovering = false;
     s_sup.stall_recovery_count = 0U;
     prv_reset_wave_detector(now_us);
@@ -353,6 +387,9 @@ static void prv_transition_state_locked(robot_sys_state_t next_state,
     s_sup.fast_plan_compiled = false;
     s_sup.fast_total_segs = 0U;
     s_sup.fast_sent_idx = 0U;
+    s_sup.return_plan_compiled = false;
+    s_sup.return_total_segs = 0U;
+    s_sup.return_sent_idx = 0U;
     s_sup.stall_recovering = false;
     s_sup.stall_recovery_count = 0U;
     prv_reset_wave_detector(now_us);
@@ -369,6 +406,9 @@ static void prv_transition_state_locked(robot_sys_state_t next_state,
     s_sup.profile = PROFILE_EXPLORE;
     s_sup.round_start_us = now_us;
     s_sup.explore_elapsed_ms = 0U;
+    s_sup.return_plan_compiled = false;
+    s_sup.return_total_segs = 0U;
+    s_sup.return_sent_idx = 0U;
     s_sup.stall_recovering = false;
     s_sup.stall_recovery_count = 0U;
     s_sup.last_clean_move_us = now_us;
@@ -376,6 +416,9 @@ static void prv_transition_state_locked(robot_sys_state_t next_state,
 
   case STATE_RETURNING_HOME:
     s_sup.profile = PROFILE_EXPLORE;
+    s_sup.return_plan_compiled = false;
+    s_sup.return_total_segs = 0U;
+    s_sup.return_sent_idx = 0U;
     s_sup.stall_recovering = false;
     break;
 
@@ -387,6 +430,9 @@ static void prv_transition_state_locked(robot_sys_state_t next_state,
     s_sup.fast_plan_compiled = false;
     s_sup.fast_total_segs = 0U;
     s_sup.fast_sent_idx = 0U;
+    s_sup.return_plan_compiled = false;
+    s_sup.return_total_segs = 0U;
+    s_sup.return_sent_idx = 0U;
     s_sup.stall_recovering = false;
     break;
 
@@ -400,6 +446,9 @@ static void prv_transition_state_locked(robot_sys_state_t next_state,
     s_sup.countdown_ms = 0U;
     s_sup.calib_req = false;
     s_sup.fast_plan_compiled = false;
+    s_sup.return_plan_compiled = false;
+    s_sup.return_total_segs = 0U;
+    s_sup.return_sent_idx = 0U;
     s_sup.stall_recovering = false;
     break;
   }
@@ -873,6 +922,54 @@ static void prv_process_wave_detector(robot_sys_state_t cur_state,
  * Supervisão de Stall e Recuperação Autônoma
  * ========================================================================== */
 
+/**
+ * @brief Tenta relocalizar o robô no mapa topológico após colisão/patinagem/stall
+ *        sem depender do acúmulo anterior dos encoders.
+ *
+ * @param reason Descrição curta do gatilho para log de diagnóstico.
+ */
+static void prv_try_relocalize_after_impact(const char *reason) {
+  msg_robot_pose_t pose = {0};
+  if (topic_bus_peek_robot_pose(&pose) != ESP_OK) {
+    return;
+  }
+
+  /* Em campo aberto sem paredes, não há topologia de paredes para HMM; preserva
+   * o alinhamento angular do giroscópio 3D e o estado ZUPT/CT atual. */
+  if ((pose.sensor_health_mask & SENSOR_HEALTH_WALLS) == 0U) {
+    ESP_LOGI(TAG,
+             "Pos-impacto (%s) em pista sem paredes: mantendo referencia "
+             "inercial (x=%.1f, y=%.1f)",
+             reason, (double)pose.x_mm, (double)pose.y_mm);
+    return;
+  }
+
+  state_est_spatial_metrics_t sp = {0};
+  state_estimator_get_spatial_metrics(&sp);
+
+  float fix_x = pose.x_mm;
+  float fix_y = pose.y_mm;
+  uint8_t fix_cx = pose.cell_x;
+  uint8_t fix_cy = pose.cell_y;
+
+  if (maze_map_try_relocalize(
+          &pose, sp.d_perp_front_mm, sp.front_wall_present, sp.d_perp_left_mm,
+          sp.left_wall_present, sp.d_perp_right_mm, sp.right_wall_present, true,
+          &fix_x, &fix_y, &fix_cx, &fix_cy)) {
+    /* Atualiza (X, Y) sem zerar ou perturbar a referência 3D do giroscópio */
+    state_estimator_correct_pose(fix_x, fix_y, pose.theta_rad, false);
+    ESP_LOGW(TAG,
+             "Relocalizacao pos-impacto (%s): cel (%u,%u) x=%.1f mm, y=%.1f mm",
+             reason, (unsigned)fix_cx, (unsigned)fix_cy, (double)fix_x,
+             (double)fix_y);
+  } else {
+    ESP_LOGW(TAG,
+             "Relocalizacao pos-impacto (%s) sem hipotese unica (conf "
+             "insuficiente); mantendo pose atual (%.1f, %.1f)",
+             reason, (double)pose.x_mm, (double)pose.y_mm);
+  }
+}
+
 static void prv_handle_stall_supervision_locked(int64_t now_us) {
   if (!prv_is_motion_state(s_sup.state)) {
     return;
@@ -880,11 +977,28 @@ static void prv_handle_stall_supervision_locked(int64_t now_us) {
 
   if (s_sup.stall_recovering) {
     if (s_sup.stall_recovery_phase == 0U) {
-      /* Aguarda 1 ciclo de 20 ms para que o Core 1 processe abort_req e
-       * clear_stall_req */
-      if ((now_us - s_sup.stall_recovery_ts_us) >= 20000LL) {
+      /* Aguarda janela de 60 ms para o Core 1 frear, acionar ZUPT (v=0) e
+       * estabilizar leituras dos 3 sensores APDS-9960 antes de decidir recuo */
+      if ((now_us - s_sup.stall_recovery_ts_us) >= SUP_STALL_ZUPT_SETTLE_US) {
         msg_robot_pose_t pose = {0};
         (void)topic_bus_peek_robot_pose(&pose);
+
+        state_est_spatial_metrics_t sp = {0};
+        state_estimator_get_spatial_metrics(&sp);
+
+        /* Só executa recuo se houver parede frontal próxima (< 30 mm livres do
+         * focinho) ou se o evento original foi stall/travamento mecânico. Em
+         * raspões laterais com frente livre, evita recuo para não entortar. */
+        const bool front_blocked =
+            sp.front_wall_present &&
+            (sp.d_perp_front_mm < (SENSOR_IR_L_FRONT_MM + 30.0f));
+        if (!front_blocked && !s_sup.stall_recovery_had_stall) {
+          prv_try_relocalize_after_impact("colisao lateral sem bloqueio");
+          s_sup.stall_recovering = false;
+          s_sup.last_idle_step_us = now_us;
+          s_sup.last_clean_move_us = now_us;
+          return;
+        }
 
         const uint32_t seq = ++s_sup.traj_seq_counter;
         const motion_segment_t back_seg = {
@@ -933,10 +1047,13 @@ static void prv_handle_stall_supervision_locked(int64_t now_us) {
       if (timed_out) {
         motion_ctrl_abort();
       }
+      prv_try_relocalize_after_impact("pos-recuo");
       s_sup.stall_recovering = false;
       s_sup.last_idle_step_us = now_us;
       s_sup.last_clean_move_us = now_us;
-      ESP_LOGW(TAG, "Recuperacao de stall concluida; retomando planejamento");
+      ESP_LOGW(TAG,
+               "Recuperacao de colisao/stall concluida; retomando "
+               "planejamento");
     }
     return;
   }
@@ -947,9 +1064,14 @@ static void prv_handle_stall_supervision_locked(int64_t now_us) {
     s_sup.stall_recovery_count = 0U;
   }
 
-  if (motion_ctrl_is_stall_detected()) {
+  const bool stall_now = motion_ctrl_is_stall_detected();
+  const bool collision_now = motion_ctrl_is_collision_detected();
+  if (stall_now || collision_now) {
     s_sup.stall_recovery_count++;
-    ESP_LOGW(TAG, "Stall detectado (ocorrencia %u/%u, estado=%d)",
+    ESP_LOGW(TAG,
+             "Impacto/travamento detectado (stall=%d, colisao=%d, ocorrencia "
+             "%u/%u, estado=%d)",
+             (int)stall_now, (int)collision_now,
              (unsigned)s_sup.stall_recovery_count,
              (unsigned)SUP_MAX_STALL_RECOVERIES, (int)s_sup.state);
 
@@ -961,10 +1083,15 @@ static void prv_handle_stall_supervision_locked(int64_t now_us) {
       return;
     }
 
-    /* Inicia recuperação controlada em EXPLORING / RETURNING_HOME */
+    /* Inicia recuperação controlada em EXPLORING / RETURNING_HOME e invalida
+     * plano contínuo de retorno para recompilar a partir da célula real */
     motion_ctrl_abort();
     motion_ctrl_clear_stall();
+    s_sup.return_plan_compiled = false;
+    s_sup.return_total_segs = 0U;
+    s_sup.return_sent_idx = 0U;
     s_sup.stall_recovering = true;
+    s_sup.stall_recovery_had_stall = stall_now;
     s_sup.stall_recovery_phase = 0U;
     s_sup.stall_recovery_ts_us = now_us;
   }
@@ -1323,6 +1450,59 @@ static void prv_planner_step_explore_or_return(robot_sys_state_t state,
                                                uint8_t grid_size,
                                                uint32_t elapsed_ms,
                                                int64_t now_us) {
+  /* Durante retorno contínuo compilado (`STATE_RETURNING_HOME`), alimentamos a
+   * fila de 32 segmentos sem esperar o robô parar em cada célula, seguindo a
+   * mesma estratégia sem perda de segmentos usada em `prv_planner_step_fast_run`. */
+  if (state == STATE_RETURNING_HOME) {
+    bool ret_compiled = false;
+    uint16_t ret_total = 0U;
+    uint16_t ret_sent = 0U;
+    uint32_t ret_last_seq = 0U;
+
+    if (xSemaphoreTake(s_sup_mutex, portMAX_DELAY) == pdTRUE) {
+      ret_compiled = s_sup.return_plan_compiled;
+      ret_total = s_sup.return_total_segs;
+      ret_sent = s_sup.return_sent_idx;
+      ret_last_seq = s_sup.return_last_seq;
+      (void)xSemaphoreGive(s_sup_mutex);
+    }
+
+    if (ret_compiled) {
+      while (ret_sent < ret_total) {
+        if (topic_bus_trajectory_cmd_waiting() >=
+            (TOPIC_BUS_TRAJECTORY_CMD_LEN - 2U)) {
+          break;
+        }
+        if (topic_bus_send_trajectory_cmd(&s_fast_segs[ret_sent], 0) !=
+            ESP_OK) {
+          break;
+        }
+        ret_sent++;
+      }
+
+      if (xSemaphoreTake(s_sup_mutex, portMAX_DELAY) == pdTRUE) {
+        s_sup.return_sent_idx = ret_sent;
+        (void)xSemaphoreGive(s_sup_mutex);
+      }
+
+      if ((ret_sent < ret_total) || !motion_ctrl_is_idle() ||
+          (motion_ctrl_get_last_done_seq() < ret_last_seq)) {
+        return;
+      }
+
+      /* Todos os segmentos do retorno contínuo concluídos: cai no fluxo normal
+       * para verificar chegada em `(start_x, start_y)`, alinhar ao Norte e salvar NVS */
+      if (xSemaphoreTake(s_sup_mutex, portMAX_DELAY) == pdTRUE) {
+        s_sup.return_plan_compiled = false;
+        s_sup.return_total_segs = 0U;
+        s_sup.return_sent_idx = 0U;
+        s_sup.prev_motion_idle = true;
+        s_sup.last_idle_step_us = now_us;
+        (void)xSemaphoreGive(s_sup_mutex);
+      }
+    }
+  }
+
   const bool idle_now = motion_ctrl_is_idle();
   if (!idle_now) {
     if (xSemaphoreTake(s_sup_mutex, portMAX_DELAY) == pdTRUE) {
@@ -1485,9 +1665,20 @@ static void prv_planner_step_explore_or_return(robot_sys_state_t state,
 
     const bool any_ir_online =
         (pose.sensor_health_mask & (SENSOR_HEALTH_IR_FRONT | SENSOR_HEALTH_IR_LEFT | SENSOR_HEALTH_IR_RIGHT)) != 0U;
-    if (fast_ready || (has_known && !any_ir_online) || (has_known && (elapsed_ms >= budget_ms))) {
+    const bool has_walls_map =
+        (pose.sensor_health_mask & SENSOR_HEALTH_WALLS) != 0U;
+    /* Em pista sem paredes (`!has_walls_map`), a melhor rota até a meta é
+     * imediata após `goal_confirmed` — não realiza explorações extras inúteis */
+    if (fast_ready ||
+        (has_known && (!any_ir_online || !has_walls_map ||
+                       (elapsed_ms >= budget_ms)))) {
+      if (has_known) {
+        /* Seguro sem mutex adicional: `task_nav_planner` é a única tarefa que
+         * lê/escreve `s_fast_best_path` sequencialmente entre EXPLORE/RETURN/FAST */
+        s_fast_best_path = s_planner_path;
+      }
       topic_bus_maze_release_read();
-      if (fast_ready) {
+      if (fast_ready || (has_known && !has_walls_map)) {
         maze_map_t *wmap = NULL;
         if (topic_bus_maze_acquire_write(&wmap) == ESP_OK) {
           wmap->fast_run_ready = true;
@@ -1499,15 +1690,25 @@ static void prv_planner_step_explore_or_return(robot_sys_state_t state,
         (void)xSemaphoreGive(s_sup_mutex);
       }
       ESP_LOGI(TAG,
-               "Rota otima atingida (ready=%d, T_known=%lu ms, T_opt=%lu ms) "
-               "-> RETURNING_HOME",
-               (int)fast_ready, (unsigned long)s_planner_path.t_known_ms,
+               "Rota otima atingida (ready=%d, walls=%d, T_known=%lu ms, "
+               "T_opt=%lu ms) -> RETURNING_HOME",
+               (int)fast_ready, (int)has_walls_map,
+               (unsigned long)s_planner_path.t_known_ms,
                (unsigned long)s_planner_path.t_opt_ms);
       return;
     }
 
-    /* Busca próximo passo em direção à célula desconhecida sugerida por
-     * solver_check_optimality */
+    /* Quando ainda há potencial de atalho em pista com paredes, prioriza o nó
+     * desconhecido mais próximo do caminho otimista em vez de vagar aleatoriamente */
+    uint8_t opt_tx = exp_tx, opt_ty = exp_ty;
+    if (solver_find_nearest_unknown_on_opt_path(map, map->start_x, map->start_y,
+                                                DIR_NORTH, cur_x, cur_y,
+                                                &opt_tx, &opt_ty) == ESP_OK) {
+      exp_tx = opt_tx;
+      exp_ty = opt_ty;
+    }
+
+    /* Busca próximo passo em direção à célula desconhecida prioritária */
     uint8_t nx = cur_x, ny = cur_y;
     maze_dir_t ndir = cur_dir;
     esp_err_t ff_err = solver_flood_fill_to_target(
@@ -1619,12 +1820,77 @@ static void prv_planner_step_explore_or_return(robot_sys_state_t state,
     return;
   }
 
-  /* Ainda retornando ao início: desvio oportunista ou caminho direto se perto
-   * do budget */
+  /* Ainda retornando ao início: usa exatamente a inversa da melhor rota
+   * encontrada (`s_fast_best_path`), compilando trajetória contínua sempre que
+   * `fast_run_ready` estiver ativo (sem desvios inúteis em campo sem paredes) */
+  esp_err_t ret_err = solver_plan_return_path(map, &s_fast_best_path, cur_x,
+                                              cur_y, cur_dir, &s_return_path);
+
+  if ((ret_err == ESP_OK) && map->fast_run_ready &&
+      (s_return_path.length >= 2U)) {
+    /* `trajectory_compile_path` pressupõe o robô alinhado a `dirs[0]`: executa
+     * primeiro um pivô estrito de 90° (ou 180° via dois pivôs) caso necessário */
+    if (cur_dir != s_return_path.dirs[0]) {
+      uint16_t seg_cnt = 0U;
+      esp_err_t tr_err = trajectory_build_explore_step(
+          map, cur_x, cur_y, cur_dir, cur_x, cur_y, s_return_path.dirs[0],
+          pose.x_mm, pose.y_mm, 0.0f, false, true, &seq_counter, s_step_segs,
+          6U, &seg_cnt);
+      topic_bus_maze_release_read();
+      if ((tr_err == ESP_OK) && (seg_cnt > 0U)) {
+        (void)prv_dispatch_segments(s_step_segs, seg_cnt);
+        if (xSemaphoreTake(s_sup_mutex, portMAX_DELAY) == pdTRUE) {
+          s_sup.traj_seq_counter = seq_counter;
+          s_sup.prev_motion_idle = false;
+          (void)xSemaphoreGive(s_sup_mutex);
+        }
+      }
+      return;
+    }
+
+    const float mu = ml_adaptive_get_mu_floor();
+    uint16_t ret_cnt = 0U;
+    uint32_t seq_tmp = seq_counter;
+    esp_err_t comp_err = trajectory_compile_path(
+        map, &s_return_path, PROFILE_EXPLORE, mu, &seq_tmp, s_fast_segs,
+        SUP_MAX_FAST_SEGS, &ret_cnt);
+    if ((comp_err == ESP_OK) && (ret_cnt > 0U)) {
+      topic_bus_maze_release_read();
+      uint16_t sent = 0U;
+      while (sent < ret_cnt) {
+        if (topic_bus_trajectory_cmd_waiting() >=
+            (TOPIC_BUS_TRAJECTORY_CMD_LEN - 2U)) {
+          break;
+        }
+        if (topic_bus_send_trajectory_cmd(&s_fast_segs[sent], 0) != ESP_OK) {
+          break;
+        }
+        sent++;
+      }
+      if (xSemaphoreTake(s_sup_mutex, portMAX_DELAY) == pdTRUE) {
+        s_sup.return_plan_compiled = true;
+        s_sup.return_total_segs = ret_cnt;
+        s_sup.return_sent_idx = sent;
+        s_sup.return_last_seq = s_fast_segs[ret_cnt - 1U].seq_id;
+        s_sup.traj_seq_counter = seq_tmp;
+        s_sup.prev_motion_idle = false;
+        (void)xSemaphoreGive(s_sup_mutex);
+      }
+      ESP_LOGI(TAG,
+               "Retorno continuo compilado pela melhor rota (%u celulas, %u "
+               "segmentos)",
+               (unsigned)s_return_path.length, (unsigned)ret_cnt);
+      return;
+    }
+  }
+
   uint8_t nx = cur_x, ny = cur_y;
   maze_dir_t ndir = cur_dir;
-  esp_err_t ret_err;
-  if (elapsed_ms >= budget_ms) {
+  if ((ret_err == ESP_OK) && (s_return_path.length >= 2U)) {
+    nx = s_return_path.cells[1][0];
+    ny = s_return_path.cells[1][1];
+    ndir = s_return_path.dirs[0];
+  } else if (elapsed_ms >= budget_ms) {
     ret_err =
         solver_flood_fill(map, cur_x, cur_y, cur_dir, false, &nx, &ny, &ndir);
   } else {
@@ -2629,6 +2895,7 @@ esp_err_t supervisor_init(void) {
   memset(&s_sup, 0, sizeof(s_sup));
   memset(&s_planner_path, 0, sizeof(s_planner_path));
   memset(&s_fast_best_path, 0, sizeof(s_fast_best_path));
+  memset(&s_return_path, 0, sizeof(s_return_path));
   memset(s_step_segs, 0, sizeof(s_step_segs));
   memset(s_fast_segs, 0, sizeof(s_fast_segs));
 
@@ -2643,8 +2910,10 @@ esp_err_t supervisor_init(void) {
   s_sup.boot_hw_fault_latched = false;
   prv_reset_wave_detector(now_us);
 
-  /* Conecta correção atômica de quiralidade do mapa diretamente no EKF */
+  /* Conecta correções atômicas do mapa (quiralidade + relocalização topológica)
+   * diretamente no estimador EKF/fusão cinemática */
   (void)maze_map_register_pose_shift_cb(prv_on_maze_pose_shift, NULL);
+  (void)maze_map_register_pose_correct_cb(prv_on_maze_pose_correct, NULL);
   prv_publish_system_state_locked(now_us);
 
   s_initialized = true;
